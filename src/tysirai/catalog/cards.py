@@ -28,6 +28,7 @@ import os
 import re
 import uuid
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
@@ -309,18 +310,29 @@ class Layer(_Strict):
     stored: Literal["uint8", "uint16", "uint32", "int8", "int16", "int32"] | None = None
     """For a label per point in a file beside the scan: the type of the stored labels, one per
     point, in the order of the points (`tysirai.data.arrays.read_point_labels`)."""
+    bits: tuple[Annotated[int, Field(ge=0)], Annotated[int, Field(ge=0)]] | None = None
+    """The first and the last bit of the label in the stored value, from the lowest bit 0, when
+    one value holds several labels: SemanticKITTI has the class in `[0, 15]` and the instance in
+    `[16, 31]`."""
 
     @model_serializer(mode="wrap")
     def _without_no_stored(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
-        if self.stored is None:  # the hash of a card is in the id of every run
-            data.pop("stored", None)
+        for name in ("stored", "bits"):  # the hash of a card is in the id of every run
+            if getattr(self, name) is None:
+                data.pop(name, None)
         return data
 
     @model_validator(mode="after")
     def _check(self) -> Layer:
         if self.stored is not None and self.level != "point":
             raise _Problems(["stored: only for labels of the level point"])
+        if self.bits is not None:
+            if self.stored is None or not self.stored.startswith("uint"):
+                raise _Problems(["bits: only with stored: uint8, uint16 or uint32"])
+            size = int(self.stored.removeprefix("uint"))
+            if not self.bits[0] <= self.bits[1] < size:
+                raise _Problems([f"bits: {list(self.bits)} is not a range in 0 to {size - 1}"])
         return self
 
 
@@ -446,11 +458,6 @@ class Variant(_Strict):
                 check_relative(rel)
             except IntegrityError as exc:
                 problems.append(f"files: {exc}")
-        shared = sorted(
-            {c for c in self.columns.values() if list(self.columns.values()).count(c) > 1}
-        )
-        if shared:
-            problems.append(f"columns: {shared} are mapped to more than one field")
         for split, names in self.splits.items():
             if not names:
                 problems.append(f"splits.{split}: no file")
@@ -520,6 +527,16 @@ class DatasetCard(_Strict):
             unmapped = sorted(fields - set(variant.columns) - absent)
             if unmapped:
                 problems.append(f"variants.{key}.columns: no column for {unmapped}")
+            shared = sorted(
+                column
+                for column in set(variant.columns.values())
+                if not self._separate([f for f, c in variant.columns.items() if c == column])
+                or (variant.format != "records" and list(variant.columns.values()).count(column) > 1)
+            )
+            if shared:
+                problems.append(
+                    f"variants.{key}.columns: {shared} are mapped to more than one field"
+                )
             extra = sorted(set(variant.columns) - fields)
             if extra:
                 problems.append(f"variants.{key}.columns: {extra} are not media or layers")
@@ -532,6 +549,19 @@ class DatasetCard(_Strict):
         if problems:
             raise _Problems(problems)
         return self
+
+    def _separate(self, names: list[str]) -> bool:
+        """Whether the fields `names` can share a column: layers of one stored type whose `bits`
+        do not overlap."""
+        if len(names) < 2:
+            return True
+        layers = [self.layers[n] for n in names if n in self.layers]
+        ranges = sorted(layer.bits for layer in layers if layer.bits is not None)
+        return (
+            len(ranges) == len(names)
+            and len({layer.stored for layer in layers}) == 1
+            and all(a[1] < b[0] for a, b in pairwise(ranges))
+        )
 
     @property
     def cluster(self) -> Cluster | ClusterList | None:

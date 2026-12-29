@@ -51,10 +51,16 @@ def read_array(value: Any, spec: ArraySpec, name: str = "array") -> torch.Tensor
 
 
 def read_point_labels(
-    labels: Any, stored: str, scan: Any, spec: ArraySpec, name: str = "scan"
+    labels: Any,
+    stored: str,
+    scan: Any,
+    spec: ArraySpec,
+    name: str = "scan",
+    bits: tuple[int, int] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """The points of a scan `(N, F)` as `read_array` gives them, and their labels `(N,)` as int64.
-    `stored` is the type of the labels in the card (`layers.<name>.stored`)."""
+    `stored` is the type of the labels in the card (`layers.<name>.stored`), and `bits` the first
+    and the last bit of the label in it (`layers.<name>.bits`; all of them by default)."""
     points = read_array(scan, spec, name)
     kind = ArraySpec.model_validate({"shape": [None], "stored": stored})
     found = _stored(labels, kind, name)
@@ -63,7 +69,10 @@ def read_point_labels(
         raise ArrayError(
             f"{name}: {len(found)} labels{files[0]} for {len(points)} points{files[1]}"
         )
-    return points, torch.from_numpy(found.astype(np.int64))
+    values = found.astype(np.int64)
+    if bits is not None:
+        values = values >> bits[0] & (1 << bits[1] - bits[0] + 1) - 1
+    return points, torch.from_numpy(values)
 
 
 def _stored(value: Any, spec: ArraySpec, name: str) -> np.ndarray:

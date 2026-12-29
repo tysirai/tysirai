@@ -21,7 +21,7 @@ A catalog is a folder with one sub-folder per dataset, named after the dataset:
 | `acquire` | How to obtain the data from its official source: `access` (`open`, `request_form`, `license_agreement`, `credentialed`), `source`, `instructions`. |
 | `governance` | `status` (`active`, `deprecated`, `withdrawn`, `restricted`), `access` (`public`, `licensed`, `credentialed`, `local_only`), `allowed_uses` (for example `research`, `no_redistribution`), `personal_data`. |
 | `samples` | `id`, the rule of the stable `sample_id` (for example `{split}/{row}`), `media`, the media names and their data types, and an optional `cluster`: the `unit` whose samples are not independent (`patient`, `subject`, `slide`, `image`) and a `pattern`, a regular expression searched in the `sample_id` whose first group (or whole match) is the cluster id, for example `([0-9]+)_[0-9]+\.png$` for the patient of an NIH image; when the `sample_id` does not name the unit, the file `clusters.tsv` gives it (Section 8). Board intervals resample whole clusters ([leaderboards](leaderboards.md), Section 4). |
-| `layers` | One entry per kind of label: `level` (`sample`, `instance`, ...), semantic `type` (for example `text.labels`), `scheme` (what was annotated and how), `coverage` (share of samples with the label), `sensitive`, and `stored` for labels per point (Section 13). |
+| `layers` | One entry per kind of label: `level` (`sample`, `instance`, ...), semantic `type` (for example `text.labels`), `scheme` (what was annotated and how), `coverage` (share of samples with the label), `sensitive`, and `stored` and `bits` for labels per point (Section 13). |
 | `splits` | One entry per split: `size` (number of samples), `official` (defined by the authors) and an optional `note`. |
 | `variants` | Known copies of the data. Each has `host` (kind of host backend), `repo`, `revision`, `format` (`parquet`, `image-folder`, `records`), `columns` (media and layers to columns), `splits` (the files of each split, in reading order) and `files` (SHA-256 of each file), or a `manifest` that lists them (Section 5). An optional `maker` writes these files from the official release (Section 9). An optional `without` lists the media and the layers that the copy does not have (Section 11). |
 | `notes` | Facts a user should know, such as a fix applied when reading, a quirk of a copy, or terms of the authors: one line each (optional). |
@@ -394,4 +394,9 @@ layers:
    (`.label`, `.bin` or `.npy`), one label per point. `tysirai.data.arrays.read_point_labels` gives
    the points and their labels, and refuses a label file of another length. No metric reads labels
    per point yet.
-6. TysirAI 0.1.8 and older refuse a card with these fields.
+6. `bits` gives the first and the last bit of a label, from the lowest bit 0, when one stored value
+   holds several labels. It needs an unsigned `stored`. SemanticKITTI has the class in the lower 16
+   bits and the instance in the upper 16 bits of a uint32: two layers with `bits: [0, 15]` and
+   `bits: [16, 31]`. Such layers can share a column of a `records` variant, if their bits do not
+   overlap. Give the bits of the layer to `read_point_labels`.
+7. TysirAI 0.1.8 and older refuse a card with these fields.

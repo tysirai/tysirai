@@ -116,6 +116,74 @@ def test_labels_per_point(tmp_path: Path, stored: str) -> None:
         read_point_labels(*where, ArraySpec(**KITTI), "s1")
 
 
+def test_two_labels_in_one_value(tmp_path: Path) -> None:
+    """SemanticKITTI: the class in the lower 16 bits, the instance in the upper 16 bits."""
+    np.zeros((3, 4), dtype="<f4").tofile(tmp_path / "a.bin")
+    classes, instances = [10, 252, 65535], [0, 7, 65535]
+    stored = [i << 16 | c for c, i in zip(classes, instances, strict=True)]
+    np.array(stored, dtype="<u4").tofile(tmp_path / "a.label")
+    where = str(tmp_path / "a.label"), "uint32", str(tmp_path / "a.bin"), ArraySpec(**KITTI)
+    assert read_point_labels(*where, bits=(0, 15))[1].tolist() == classes
+    assert read_point_labels(*where, bits=(16, 31))[1].tolist() == instances
+    assert read_point_labels(*where, bits=(0, 31))[1].tolist() == stored
+    assert read_point_labels(*where)[1].tolist() == stored
+
+
+@pytest.mark.parametrize(
+    ("change", "words"),
+    [
+        ({"stored": "int32"}, "only with stored"),
+        ({"stored": None}, "only with stored"),
+        ({"bits": [0, 32]}, "not a range in 0 to 31"),
+        ({"bits": [5, 4]}, "not a range"),
+        ({"bits": [-1, 4]}, "greater than or equal to 0"),
+    ],
+)
+def test_bits_that_do_not_fit_are_refused(change: dict[str, Any], words: str) -> None:
+    layer = {"type": "seg.mask", "scheme": "class", "level": "point", "stored": "uint32",
+             "bits": [0, 15]}  # fmt: skip
+    assert Layer.model_validate(layer).model_dump(mode="json")["bits"] == [0, 15]
+    with pytest.raises(ValueError, match=words):
+        Layer.model_validate({**layer, **change})
+    plain = Layer(type="seg.mask", scheme="class", level="point", stored="uint32")
+    assert "bits" not in plain.model_dump()  # the hash of the published cards stays
+
+
+def test_two_layers_share_a_column_by_their_bits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    base = {"scheme": "s", "level": "point", "stored": "uint8"}
+
+    def changed(first: Any, second: Any, form: str = "records") -> dict[str, Any]:
+        layers = {"label": {"type": "cls.label", "scheme": "odd frames"},
+                  "points": {**base, "type": "seg.mask", "bits": first},
+                  "things": {**base, "type": "seg.instance", "bits": second}}  # fmt: skip
+        columns = {"lidar": "scan", "label": "label", "points": "points", "things": "points"}
+        return {**data, "layers": layers, "variants": {
+            "v": {**data["variants"]["v"], "columns": columns, "format": form}}}  # fmt: skip
+
+    data = make(tmp_path, monkeypatch)
+    for wrong in (
+        changed([0, 3], [3, 7]),
+        changed([0, 3], None),
+        changed([0, 3], [4, 7], "parquet"),
+    ):
+        with pytest.raises(CardError, match=r"\['points'\] are mapped to more than one field"):
+            DatasetCard.parse(wrong)
+    card = DatasetCard.parse(changed([0, 1], [2, 7]))
+    card.save(tmp_path / "catalog" / "Scans")
+    rows = load_dataset("lab/Scans@v1", "test", needs=["lidar", "points", "things"])
+    assert DatasetCard.load(tmp_path / "catalog" / "Scans").layers["things"].bits == (2, 7)
+    spec, found = card.samples.arrays["lidar"], {}
+    for name in ("points", "things"):
+        layer = card.layers[name]
+        assert layer.stored is not None
+        found[name] = read_point_labels(
+            rows[0][name], layer.stored, rows[0]["lidar"], spec, bits=layer.bits
+        )[1].tolist()
+    assert found == {"points": [3, 3], "things": [1, 1]}  # 7 is stored: 0b111
+
+
 def make(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **changes: Any) -> dict[str, Any]:
     """A `records` copy with two frames of 2 and 3 points in `test`, one without a scan in
     `gaps`, registered; gives the data of its card."""
