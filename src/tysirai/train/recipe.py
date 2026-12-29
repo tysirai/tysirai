@@ -108,17 +108,20 @@ def training_data(
     init: str,
     data: list[dict[str, Any]],
     selected_on: list[dict[str, Any]],
+    arrays: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """The record that a trainer writes into the model folder for the leak check of an evaluation
     (`tysirai.eval.evaluator.TRAINING_RECORD`): the splits of `data` gave the weights, those of
     `selected_on` chose the epoch or a value of the recipe. A split has `dataset`, `split` and
-    `ids`, the hash of the file that names its samples (None: the whole split)."""
+    `ids`, the hash of the file that names its samples (None: the whole split). `arrays` has what
+    the values of a medium of numbers mean (`tysirai.data.arrays.array_meaning`)."""
     return {
         "training": "training/2",
         "model": model,
         "init": init,
         "data": data,
         "selected_on": selected_on,
+        **({"arrays": arrays} if arrays else {}),
     }
 
 

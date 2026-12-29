@@ -14,6 +14,7 @@ Built on: numpy, torch.
 from __future__ import annotations
 
 import math
+from itertools import zip_longest
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,7 @@ import torch
 
 from tysirai.catalog.cards import ArraySpec
 
-__all__ = ["ArrayError", "read_array", "read_point_labels"]
+__all__ = ["ArrayError", "array_meaning", "compare_meanings", "read_array", "read_point_labels"]
 
 RAW = (".bin", ".label")
 """Suffixes of the files that hold the values only, without a header."""
@@ -48,6 +49,40 @@ def read_array(value: Any, spec: ArraySpec, name: str = "array") -> torch.Tensor
     if not (np.isfinite(found) | gone).all():
         raise ArrayError(f"{name}: a value times the scale {spec.scale} is too large for float32")
     return torch.from_numpy(found)
+
+
+def array_meaning(spec: ArraySpec) -> dict[str, Any]:
+    """What the values of `read_array` mean, whatever the stored type and the scale: the unit (or
+    the `fields` with theirs) and the value of a missing cell. For `arrays` of `training.json`."""
+    unit = {"unit": spec.unit} if spec.fields is None else {"fields": dict(spec.fields)}
+    return {**unit, "missing": spec.missing}
+
+
+def compare_meanings(
+    trained: dict[str, Any], tested: dict[str, Any]
+) -> tuple[list[str], list[str]]:
+    """What differs between two `array_meaning`: the contradictions, and what cannot be told
+    because one side does not say it."""
+
+    def units(meaning: dict[str, Any]) -> list[tuple[str | None, str | None]]:
+        fields = meaning.get("fields")
+        return list(fields.items()) if fields else [(None, meaning.get("unit"))]
+
+    wrong: list[str] = []
+    unknown: list[str] = []
+    pairs: list[tuple[str, Any, Any]] = [
+        ("missing value", trained.get("missing"), tested.get("missing"))
+    ]
+    for (was, a), (now, b) in zip_longest(units(trained), units(tested), fillvalue=(None, None)):
+        name = now if now is not None else was
+        pairs.append(("unit" if name is None else f"unit of {name}", a, b))
+        if was != now:
+            unknown.append(f"field {was!r} in the training, {now!r} here")
+    for what, a, b in pairs:
+        if a != b:
+            said = f"{what} {a!r} in the training, {b!r} here"
+            (unknown if a is None or b is None else wrong).append(said)
+    return wrong, unknown
 
 
 def read_point_labels(
