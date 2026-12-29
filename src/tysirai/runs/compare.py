@@ -9,8 +9,10 @@
 2. `interval`: its percentile interval by paired bootstrap, the same resamples for both runs;
    a dataset whose card names a cluster (the patient of an X-ray) is resampled by whole
    clusters, as on the boards.
-3. `p_value`: the two-sided bootstrap p-value of a difference of 0, and `p_holm` the p-value
-   corrected with Holm's method over the pairs of the call.
+3. `p_value`: the two-sided bootstrap p-value of a difference of 0, `2 (1 + k) / (resamples + 1)`
+   with `k` the resamples on the rarer side of 0, and `p_holm` the p-value corrected with Holm's
+   method over the pairs of the call. A warning says when `resamples` is too low for any `p_holm`
+   to reach 0.05.
 4. `mcnemar`: for a metric that is right or wrong per sample (word accuracy, exact match, the
    single-label accuracy), McNemar's exact test over the samples of the averaged datasets:
    `b` the samples the first run gets right and the second wrong, `c` the reverse, the p-value
@@ -33,6 +35,7 @@ Built on: the board build (`tysirai.runs.leaderboard.build`), `tysirai.eval.stat
 
 from __future__ import annotations
 
+import warnings
 from collections.abc import Sequence
 from itertools import combinations
 from types import SimpleNamespace
@@ -263,6 +266,12 @@ def compare_runs(
     draws: dict[tuple[int, int], np.ndarray] = {}
     estimate: dict[tuple[int, int], float] = {}
     pairs = list(combinations(range(len(runs)), 2))
+    if resamples < (needed := 40 * len(pairs) - 1):  # 2 * pairs / (resamples + 1) <= 0.05
+        warnings.warn(
+            f"{resamples} resamples are too few for {len(pairs)} pairs: no p_holm of the bootstrap "
+            f"can reach 0.05; use {needed} or more",
+            stacklevel=2,
+        )
     if kind == "per_sample":
         for i, j in pairs:
             diff = [

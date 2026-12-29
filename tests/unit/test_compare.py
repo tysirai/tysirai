@@ -107,6 +107,9 @@ def test_single_label_accuracy_with_mcnemar_and_holm(setup: Any) -> None:
     assert compare.holm([p["p_value"] for p in result["pairs"]]) == [
         p["p_holm"] for p in result["pairs"]
     ]
+    with pytest.warns(UserWarning, match="100 resamples are too few for 3 pairs.*use 119"):
+        few = compare.compare_runs(runs, resamples=100)
+    assert min(p["p_value"] for p in few["pairs"]) >= 2 / 101
     table = compare.latex(result)
     assert "lab/r0@v1".replace("_", "\\_") in table and "McNemar" in table
     assert table.count("\\\\") == 4  # the header and three pairs

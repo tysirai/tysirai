@@ -284,12 +284,15 @@ def _groups(n: int, differ: np.ndarray) -> list[int]:
 
 
 def _p_value(draws: np.ndarray) -> float:
-    """Two-sided bootstrap p-value of a difference of 0 from its resampled values."""
+    """Two-sided bootstrap p-value of a difference of 0 from its resampled values: twice
+    `(1 + k) / (resamples + 1)`, `k` the resamples on the rarer side of 0, as in `_differ`. It is
+    never 0: the smallest value is `2 / (resamples + 1)`."""
     d = np.asarray(draws, dtype=np.float64)
     d = d[~np.isnan(d)]
     if d.size == 0:
         return 1.0
-    return float(min(1.0, 2 * min(np.mean(d <= 0), np.mean(d >= 0))))
+    k = min(np.count_nonzero(d <= 0), np.count_nonzero(d >= 0))
+    return float(min(1.0, 2 * (1 + k) / (d.size + 1)))
 
 
 def resampled_ci(values: np.ndarray, *, confidence: float = 0.95) -> tuple[float, float]:

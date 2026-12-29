@@ -215,6 +215,8 @@ def test_a_board_needs_enough_resamples_for_its_confidence() -> None:
 def test_bootstrap_p_value_is_two_sided() -> None:
     from tysirai.eval.stats import _p_value
 
-    assert _p_value(np.full(100, 0.5)) == 0.0
+    assert _p_value(np.full(100, 0.5)) == pytest.approx(2 / 101)  # never 0
+    assert _p_value(np.array([-1.0] * 3 + [1.0] * 97)) == pytest.approx(2 * 4 / 101)
+    assert _p_value(np.array([np.nan] + [1.0] * 99)) == pytest.approx(2 / 100)  # valid ones only
     assert _p_value(np.array([-1.0, 1.0] * 50)) == 1.0
     assert _p_value(np.array([np.nan, np.nan])) == 1.0
