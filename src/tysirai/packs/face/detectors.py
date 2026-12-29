@@ -38,6 +38,7 @@ from tysirai.packs.face.nodes import (
     DETECTIONS,
     _bgr,
     _cv2,
+    file_bytes,
     pad_detections,
 )
 
@@ -119,7 +120,7 @@ class _OnnxDetector(Node):
             if self.runtime == "onnxruntime":
                 self._net = _OrtNet(self.weights())
             else:
-                self._net = _cv2().dnn.readNetFromONNX(str(self.weights()))
+                self._net = _cv2().dnn.readNetFromONNX(file_bytes(self.weights()))
         return self._net
 
     def external_size(self) -> dict[str, int]:

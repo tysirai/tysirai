@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import math
 import os
+from pathlib import Path
 
 import numpy as np
 import pytest
@@ -12,6 +13,7 @@ import torch
 
 pytest.importorskip("cv2")
 
+from tysirai.packs.face import detectors, nodes, recognition
 from tysirai.packs.face.detectors import CenterFace, RetinaFace, UltraLight, _anchors, _nms
 
 
@@ -195,3 +197,24 @@ def test_the_pinned_file_loads_and_runs(node: type) -> None:
     detector = node()
     out = detector(images=[_image(120, 160)])  # downloads, checks and loads the real file
     assert out["valid"].shape[0] == 1
+
+
+def test_the_opencv_models_load_from_a_folder_with_other_letters(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """OpenCV on Windows cannot open such a path (#955); a small network stands for the models."""
+    onnx = pytest.importorskip("onnx")
+    h, kind = onnx.helper, onnx.TensorProto.FLOAT
+    ends = [h.make_tensor_value_info(n, kind, [1, 1]) for n in ("x", "y")]
+    graph = h.make_graph([h.make_node("Relu", ["x"], ["y"])], "g", ends[:1], ends[1:])
+    opset = h.make_opsetid("", 13)
+    file = tmp_path / "Zoë" / "net.onnx"
+    file.parent.mkdir()
+    net = h.make_model(graph, opset_imports=[opset], ir_version=8)
+    file.write_bytes(net.SerializeToString())
+    for module in (nodes, detectors, recognition):
+        monkeypatch.setattr(module, "fetch_pinned", lambda *a, **k: file)
+    assert nodes.YuNetDetectorAll().load() is not None
+    assert UltraLight().load() is not None and CenterFace().load() is not None
+    quality = recognition.EDifFIQA()(faces=torch.full((1, 3, 112, 112), 200, dtype=torch.uint8))
+    assert quality["quality"].shape == (1,)
