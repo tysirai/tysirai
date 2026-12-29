@@ -57,7 +57,8 @@ reads one as a mono float32 waveform at 16 kHz (decoded with soundfile: WAV of a
 or float, FLAC and the other formats of libsndfile; resampled with torchaudio when needed).
 Video media (type `video`) are also given undecoded; `tysirai.data.video.decode_video` reads one
 as uint8 RGB frames `(T, 3, H, W)`, every frame of the first video stream, with PyAV (the
-`video` extra). The
+`video` extra). The rotation tag that phones write is applied, so a frame is upright as in a
+player and in a pipeline. The
 files of the split are checked again before they are read: a file whose size or time changed is
 hashed, and a mismatch raises `ScanError`; `rehash=True` hashes every file of the split. These
 checks detect changes of your own copy; they do not protect files that another party can modify

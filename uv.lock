@@ -7822,7 +7822,7 @@ requires-dist = [
     { name = "accelerate", marker = "extra == 'train'", specifier = ">=1.15" },
     { name = "accelerate", marker = "extra == 'vlm'", specifier = ">=1.15" },
     { name = "ai-edge-litert", marker = "extra == 'tflite'", specifier = ">=2.1" },
-    { name = "av", marker = "extra == 'video'", specifier = ">=14" },
+    { name = "av", marker = "extra == 'video'", specifier = ">=14.1" },
     { name = "datasets", marker = "extra == 'data'", specifier = ">=5.0.1" },
     { name = "datasets", marker = "extra == 'generate'", specifier = ">=5.0.1" },
     { name = "datasets", marker = "extra == 'train'", specifier = ">=5.0.1" },

@@ -4,6 +4,7 @@ without decoding. The clips are made here; no real clip is used."""
 from __future__ import annotations
 
 import io
+import struct
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,49 @@ def test_decode_gives_every_frame_as_uint8_rgb(
     levels = video.float().mean(dim=(1, 2, 3)).numpy()
     assert np.allclose(levels, 20 * np.arange(frames), atol=6)  # lossy codec
     assert decode_video({"bytes": data, "path": None}).equal(video)
+
+
+def tagged(angle: int) -> bytes:
+    """A clip of 32 x 64 with a color in each corner, and the rotation tag that a phone writes."""
+    out = io.BytesIO()
+    picture = np.zeros((32, 64, 3), np.uint8)
+    picture[:16, :32], picture[:16, 32:], picture[16:, :32] = (255, 0, 0), (0, 255, 0), (0, 0, 255)
+    with av.open(out, mode="w", format="mp4") as container:
+        stream = container.add_stream("mpeg4", rate=10)
+        stream.width, stream.height, stream.pix_fmt = 64, 32, "yuv420p"
+        for _ in range(3):
+            container.mux(stream.encode(av.VideoFrame.from_ndarray(picture, format="rgb24")))
+        container.mux(stream.encode())
+    plain, one = out.getvalue(), 1 << 16
+    turn = {0: (one, 0, 0, one, 0, 0), 90: (0, one, -one, 0, 32, 0),
+            180: (-one, 0, 0, -one, 64, 32), 270: (0, -one, one, 0, 0, 64),
+            45: (46341, 46341, -46341, 46341, 0, 0)}[angle]  # fmt: skip
+    matrices = [
+        struct.pack(">9i", a, b, 0, c, d, 0, x << 16, y << 16, 1 << 30)
+        for a, b, c, d, x, y in ((one, 0, 0, one, 0, 0), turn)
+    ]
+    at = plain.index(matrices[0], plain.index(b"tkhd"))  # in the header; the frames stay
+    return plain[:at] + matrices[1] + plain[at + 36 :]
+
+
+@pytest.mark.parametrize("angle", [0, 90, 180, 270])
+def test_the_two_readers_apply_the_rotation_tag(angle: int, tmp_path: Path) -> None:
+    pytest.importorskip("cv2")
+    from tysirai.data.readers.video import read_video
+
+    path = tmp_path / "phone.mp4"
+    path.write_bytes(tagged(angle))
+    clip_ = decode_video(str(path))
+    assert clip_.shape == ((3, 3, 64, 32) if angle % 180 else (3, 3, 32, 64))
+    for mine, frame in zip(clip_, read_video(path), strict=True):  # #926
+        assert mine.shape == frame.image.shape
+        assert (mine.float() - frame.image.float()).abs().mean() < 4  # two color conversions
+
+
+def test_another_angle_is_left_with_a_warning() -> None:
+    with pytest.warns(UserWarning, match="45 degrees: not applied"):
+        turned = decode_video(tagged(45))
+    assert turned.equal(decode_video(tagged(0)))
 
 
 def test_decode_reads_a_path(tmp_path: Path) -> None:
