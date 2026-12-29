@@ -28,7 +28,8 @@ Only the metrics asked for are computed: `auroc` and `quadratic_kappa` need scik
 `score_multiclass` scores one dataset of a protocol: the predictions (one probability per
 class, or `None` when the model gave none) and the labels (the class numbers 0 to K-1), with
 `<primary>_interval`, the 95% percentile bootstrap interval of the primary metric (2,000
-resamples of the samples, NumPy `default_rng(0)`).
+resamples of the samples, NumPy `default_rng(0)`); for `accuracy`, the exact binomial interval
+(`tysirai.eval.stats.proportion_ci`).
 
 Built on: scikit-learn (`roc_auc_score`, through `class_aurocs`, and `cohen_kappa_score`), numpy.
 """
@@ -148,7 +149,7 @@ def score_multiclass(
     [0, 1], or a sum away from 1) are refused, never turned into probabilities: the AUROC of
     logits is not the AUROC of their softmax. With `clusters`, the cluster number of each sample
     (the patient), the interval draws whole clusters; one cluster gives no interval."""
-    from tysirai.eval.stats import resampled_ci, row_resamples
+    from tysirai.eval.stats import proportion_ci, resampled_ci, row_resamples
 
     total = len(predictions)
     if len(labels) != total:
@@ -168,7 +169,10 @@ def score_multiclass(
     found = {m: _metric(m, fill_missing(probs, truth, answered, m), truth) for m in metrics}
     values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
     interval = None
-    if resamples and (clusters is None or np.unique(clusters).size > 1):
+    if resamples and primary == "accuracy" and total:  # each sample is right or wrong: no draws
+        filled = fill_missing(probs, truth, answered, primary)
+        interval = proportion_ci(filled.argmax(axis=1) == truth, clusters)
+    elif resamples and (clusters is None or np.unique(clusters).size > 1):
         rng = np.random.default_rng(0)
         filled = fill_missing(probs, truth, answered, primary)
         draws = np.array(

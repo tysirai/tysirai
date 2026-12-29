@@ -269,6 +269,8 @@ def score_records(
     if scorer.interval:
         unit, clusters = _clusters(entry, records, cluster)
         scores = scorer.score(protocol, entry, records, clusters)
+        if scores.interval is not None and scores.interval[0] == scores.interval[1]:
+            scores.interval = None  # every resample gives the same value: the error is unknown
         if scores.interval is not None:
             scores = Drawn(scores, unit, None if clusters is None else int(clusters.max()) + 1)
     else:

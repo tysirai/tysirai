@@ -356,7 +356,7 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     scores = run.metrics["datasets"]["kin"]
     assert scores["eer"] == 0.0 and scores["tar@far10"] == 1.0
     assert (scores["positives"], scores["negatives"], scores["failures"]) == (2, 3, 0)
-    assert scores["eer_interval"] == [0.0, 0.0] and scores["resample_unit"] == "trial"
+    assert "eer_interval" not in scores  # no error in any resample: the interval is not known
     rows = [
         json.loads(x) for x in (run.path / "predictions" / "kin.jsonl").read_text().splitlines()
     ]
@@ -364,8 +364,12 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     assert rows[0]["prediction"] == pytest.approx(1.0, abs=0.01) and rows[2]["label"] == 0
     # with a speaker in the card, a trial has the speakers of its two samples
     speaker = Cluster(unit="speaker", pattern="([0-9]+)$")
-    drawn, _ = score_records(protocol, protocol.datasets[0], rows, cluster=speaker)
-    found = drawn.as_dict()
+    wrong = [{**rows[0], "label": 0}, *rows[1:]]  # one error, for an interval
+    entry = protocol.datasets[0]
+    assert (
+        score_records(protocol, entry, wrong, cluster=None)[0].as_dict()["resample_unit"] == "trial"
+    )
+    found = score_records(protocol, entry, wrong, cluster=speaker)[0].as_dict()
     people = {i for r in rows for i in r["samples"]}
     assert (found["resample_unit"], found["clusters"]) == ("speaker", len(people))
     again = evaluate(

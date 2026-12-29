@@ -248,7 +248,7 @@ def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     assert scores["n"] == 5 and scores["failures"] == 0
     assert scores["auroc_mean"] == pytest.approx(np.nanmean(want))
     assert scores["auroc_green"] == pytest.approx(want[1])
-    assert len(scores["auroc_mean_interval"]) == 2
+    assert "auroc_mean_interval" not in scores  # the same value in every resample: no interval
     assert run.metrics["averages"]["all"]["auroc_mean"] == pytest.approx(np.nanmean(want))
     lines = (run.path / "predictions" / "test.jsonl").read_text(encoding="utf-8").splitlines()
     first = json.loads(lines[0])
@@ -299,8 +299,7 @@ def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     )
     (row,) = report.rows
     assert row["primary"] == pytest.approx(np.nanmean(want))
-    low, high = row["ci"]
-    assert 0.0 <= low <= row["primary"] <= high <= 1.0
+    assert row["ci"] is None  # as in the run: the same value in every resample
     built = json.loads((out / "board.json").read_text(encoding="utf-8"))
     assert "AUROC computed again" in built["statistics"]["method"]
     assert row["training"] == ["lab/Findings"] and row["test_overlap"] is True

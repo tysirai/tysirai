@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.runs.leaderboard import build_board, load_board
-from tysirai.runs.leaderboard.build import RANK_GROUPS, SHARED_NOTE
+from tysirai.runs.leaderboard.build import PROPORTION_NOTE, RANK_GROUPS, SHARED_NOTE
 from tysirai.runs.store import RunStore
 
 COMPARED = ("run", "primary", "average", "groups", "datasets", "ci", "rank_group")
@@ -135,9 +135,11 @@ def main(argv: list[str] | None = None) -> int:
     board = json.loads((folder / "board.json").read_text(encoding="utf-8"))
     statistics = board["schema"] != "board-results/1"
     method = (board.get("statistics") or {}).get("method", "")
+    new = made["statistics"]["method"]
     # drawn once or not: the intervals and the groups change
-    intervals = (SHARED_NOTE in method) == (SHARED_NOTE in made["statistics"]["method"])
-    groups = RANK_GROUPS in method and intervals
+    shared = (SHARED_NOTE in method) == (SHARED_NOTE in new)
+    intervals = shared and (PROPORTION_NOTE in method) == (PROPORTION_NOTE in new)
+    groups = RANK_GROUPS in method and shared
     if statistics and not groups:
         print("note: published with another rule for the rank groups; they are not compared")
     if statistics and not intervals:

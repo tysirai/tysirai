@@ -1387,12 +1387,14 @@ def leaderboard_build(
     )  # fmt: skip
     scale = 1 if report["lower_is_better"] else 100  # errors in their unit, else percent
     for row in report["rows"]:
-        low, high = row["ci"]
+        # null: every resample gives the same value, so there is no interval
+        interval = " to ".join(f"{scale * bound:.2f}" for bound in row["ci"] or [])
         run = row["run"] if isinstance(row["run"], str) else ", ".join(row["run"].values())
         table.add_row(
             str(row["rank"] or "unranked"), str(row["rank_group"] or ""),
             escape(f"{row['model']}@{row['version']}"),
-            f"{scale * row['primary']:.2f}", f"{scale * low:.2f} to {scale * high:.2f}", run,
+            f"{scale * row['primary']:.2f}",
+            interval, run,
         )  # fmt: skip
     console.print(table)
     console.print(f"{len(report['rows'])} rows written to {escape(report['out'])}")

@@ -5,6 +5,8 @@ accuracy is the mean of 0 and 1 values). The bootstrap resamples the samples of 
 separately, so every resample keeps the datasets and their sizes:
 
 - `mean_of_means_ci`: percentile interval of the value of one row;
+- `proportion_ci`: the interval of one dataset where every sample is right or wrong. The bootstrap
+  is too narrow there when errors are rare, and has no width without one (#923);
 - `rank_groups`: rows in rank order share a group while they do not differ from the first row
   of the group. Comparing with the first row, not with the previous one, keeps a group from
   chaining rows that differ. Which rows differ is decided for all the pairs at once, with the
@@ -66,6 +68,7 @@ __all__ = [
     "cluster_index",
     "dataset_clusters",
     "mean_of_means_ci",
+    "proportion_ci",
     "rank_groups",
     "resampled_ci",
     "resampled_rank_groups",
@@ -226,6 +229,46 @@ def mean_of_means_ci(
     )
     low, high = result.confidence_interval
     return float(low), float(high)
+
+
+def proportion_ci(
+    values: Sequence[float] | np.ndarray[Any, Any],
+    clusters: Sequence[Any] | np.ndarray | None = None,
+    *,
+    confidence: float = 0.95,
+) -> tuple[float, float] | None:
+    """Exact binomial interval (Clopper-Pearson) of the mean of values that are 0 or 1; NaN values
+    are left out. With `clusters`, the number of samples is the effective one of Korn and Graubard
+    (1998): `m (1 - m)` over the variance of the mean between the clusters, corrected for few
+    clusters, and never more than the samples. When all values are equal that variance is unknown:
+    the samples of a cluster then count as one (for clusters of one size). One cluster gives
+    None."""
+    from scipy.stats import beta, t
+
+    x = np.asarray(values, dtype=np.float64)
+    keep = ~np.isnan(x)
+    x = x[keep]
+    if not x.size or not np.isin(x, (0, 1)).all():
+        raise ValueError("a proportion needs values that are 0 or 1")
+    n, mean, tail = x.size, float(x.mean()), (1 - confidence) / 2
+    size = float(n)
+    if clusters is not None:
+        _, index = np.unique(np.asarray(clusters)[keep], return_inverse=True)
+        counts = np.bincount(index)
+        k = counts.size
+        if k == 1:
+            return None
+        if mean in (0, 1):
+            size = n**2 / float((counts**2).sum())
+        elif k < n:  # clusters of one sample are single samples
+            variance = (np.bincount(index, x - mean) ** 2).sum() / n**2 * k / (k - 1)
+            few = t.ppf(tail, n - 1) / t.ppf(tail, k - 1)
+            if variance * n > mean * (1 - mean) * few**2:
+                size = float(mean * (1 - mean) / variance * few**2)
+    right = mean * size
+    low = float(beta.ppf(tail, right, size - right + 1)) if mean > 0 else 0.0
+    high = float(beta.ppf(1 - tail, right + 1, size - right)) if mean < 1 else 1.0
+    return low, high
 
 
 def _cluster_ci(

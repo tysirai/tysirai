@@ -353,7 +353,9 @@ def test_rows_are_ranked_by_the_primary_value(env: dict[str, Any]) -> None:  # n
             BoardError, match="lab/toy@v1 and lab/worse@v1 score no common sample on B"
         ):
             build(env, env["tmp"] / "other", board, models=cards.__getitem__)
-    assert all(len(r["ci"]) == 2 for r in rows)
+    by_model = {r["model"]: r["ci"] for r in rows}
+    assert len(by_model["lab/toy"]) == 2
+    assert by_model["lab/worse"] is None  # each dataset all right or all wrong: no interval
     assert sorted(p.name for p in (env["tmp"] / "board/predictions/lab").iterdir()) == [
         "toy",
         "worse",
@@ -398,7 +400,7 @@ def test_a_row_below_the_coverage_is_shown_and_not_ranked(env: dict[str, Any]) -
         (True, 1, 1),
         (False, None, None),
     ]
-    assert len(rows[1]["ci"]) == 2  # shown with its value and interval
+    assert "ci" in rows[1]  # shown with its value and interval
 
 
 def test_a_row_trained_on_the_test_data_is_shown_and_not_ranked(env: dict[str, Any]) -> None:  # noqa: F811
@@ -429,7 +431,7 @@ def test_a_row_trained_on_the_test_data_is_shown_and_not_ranked(env: dict[str, A
             rows = build(env, out, board, models=cards.__getitem__).rows
         ranks = {r["run"]: r["rank"] for r in rows}
         assert ranks == ({better.id: None, worse.id: 1} if overlap else {better.id: 1, worse.id: 2})
-        assert all(len(r["ci"]) == 2 for r in rows)
+        assert {r["model"]: r["ci"] is None for r in rows} == {"lab/toy": False, "lab/worse": True}
         assert rows[-1]["run"] == (better.id if overlap else worse.id)  # unranked rows come last
 
 

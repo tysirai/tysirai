@@ -271,12 +271,14 @@ function filterRows(rows, type, family = ALL, regime = ALL) {
 /** Header of the interval column, for example "95% CI"; null for boards without intervals
  * (board-results/1). */
 function ciHeader(board, rows) {
-  if (!rows.some((r) => Array.isArray(r.ci))) return null;
+  if (!rows.some((r) => r.ci !== undefined)) return null;
   const confidence = (board.statistics || {}).confidence;
   return confidence ? `${Math.round(100 * confidence)}% CI` : "CI";
 }
 
 function ciCell(row) {
+  // null: every resample gives the same value, so the bootstrap has no interval
+  if (row.ci === null) return { text: row.primary === 1 ? "no error seen" : "no interval" };
   if (!Array.isArray(row.ci)) return { text: "" };
   const [low, high] = row.ci.map((v) => asShown(v));
   return { text: `${low.toFixed(2)} to ${high.toFixed(2)}`, value: low };

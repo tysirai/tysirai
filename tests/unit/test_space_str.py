@@ -87,6 +87,9 @@ const t2 = B.table(board2, rows2, false);
 assert.deepStrictEqual(t2.headers.slice(0, 5), ["Rank", "Group", "Model", "Average", "95% CI"]);
 assert.deepStrictEqual(t2.rows[1][1], { text: "1", value: 1 });
 assert.deepStrictEqual(t2.rows[1][4], { text: "68.12 to 71.88", value: 68.12 });
+const none = B.table(board2, [row(1, "tysirai/A-STR", 1, 1, { rank_group: 1, ci: null })], false);
+assert.strictEqual(none.headers[4], "95% CI");
+assert.strictEqual(none.rows[0][4].text, "no error seen");
 assert.ok(B.summary(board2, rows2, "live").endsWith("first row of the group (paired bootstrap)."));
 assert.ok(B.ASCENDING.includes("Group"));
 

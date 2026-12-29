@@ -6,10 +6,11 @@ from typing import Any
 
 import numpy as np
 import pytest
+from scipy.stats import binomtest
 
 pytest.importorskip("scipy")
 
-from tysirai.eval.stats import NoCommonSamples, mean_of_means_ci, rank_groups
+from tysirai.eval.stats import NoCommonSamples, mean_of_means_ci, proportion_ci, rank_groups
 
 
 def correct(n: int, accuracy: float, seed: int) -> list[float]:
@@ -299,3 +300,53 @@ def test_samples_of_two_datasets_are_drawn_once() -> None:
     twice = _cluster_draws([data[0]] * 2, same or [], None, 50, 0)
     assert twice == pytest.approx(_cluster_draws(data[:1], (same or [])[:1], None, 50, 0))
     assert dataset_clusters(entries[:3], none[:3], ids.__getitem__) is None  # nothing is shared
+
+
+@pytest.mark.parametrize(("right", "n"), [(60, 60), (0, 7), (57, 60), (450, 1000)])
+def test_a_proportion_has_the_exact_interval_of_scipy(right: int, n: int) -> None:
+    values = np.arange(n) < right
+    found = proportion_ci(values)
+    assert found is not None and found[0] < found[1]
+    assert found == pytest.approx(tuple(binomtest(right, n).proportion_ci(method="exact")))
+    assert proportion_ci(values, np.arange(n)) == found  # clusters of one sample
+    assert proportion_ci([*values, np.nan]) == found
+
+
+def test_a_proportion_with_clusters_agrees_with_the_r_package_survey() -> None:
+    sizes, right = [5, 1, 8, 3, 6, 4, 2, 7], [5, 1, 7, 3, 3, 4, 2, 6]
+    values = np.concatenate([np.arange(n) < r for n, r in zip(sizes, right, strict=True)])
+    people = np.repeat(np.arange(8), sizes)
+    # survey 4.5: confint(svyciprop(~x, svydesign(ids=~g, weights=~1), method="beta"))
+    assert proportion_ci(values, people) == pytest.approx(
+        (0.61269688497645, 0.97733668332394), abs=1e-9
+    )
+    # no error: n**2 / sum(size**2) samples; one cluster: no interval
+    size = 36**2 / sum(n**2 for n in sizes)
+    assert proportion_ci(np.ones(36), people) == pytest.approx((0.025 ** (1 / size), 1.0))
+    assert proportion_ci(np.ones(5), np.zeros(5)) is None
+    with pytest.raises(ValueError, match="0 or 1"):
+        proportion_ci([0.5, 1.0])
+
+
+def test_a_high_accuracy_of_few_patients_is_held_more_often_than_by_the_bootstrap() -> None:
+    rng = np.random.default_rng(0)
+    people, true, times = np.repeat(np.arange(45), 12), 0.98, 150
+    exact = percentile = 0
+    for seed in range(times):
+        values = (rng.random(540) < rng.beta(true * 7 / 3, (1 - true) * 7 / 3, 45)[people]) * 1.0
+        low, high = proportion_ci(values, people) or (0.0, 0.0)
+        exact += low <= true <= high
+        low, high = mean_of_means_ci([values], resamples=300, seed=seed, clusters=[people])
+        percentile += low <= true <= high
+    assert exact / times > 0.85 > percentile / times
+
+
+def test_the_run_and_the_boards_give_one_interval_for_accuracy() -> None:
+    from tysirai.eval.metrics.multiclass import score_multiclass
+
+    right = np.arange(20) < 17
+    probs = [[0.9, 0.1] if r else [0.1, 0.9] for r in right]
+    people = np.repeat(np.arange(10), 2)
+    args: Any = {"k": 2, "metrics": ["accuracy"], "primary": "accuracy"}
+    found = score_multiclass(probs, [0] * 20, clusters=people, **args)
+    assert found.interval == proportion_ci(right, people)

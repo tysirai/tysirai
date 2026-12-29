@@ -196,7 +196,7 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    computed again, `resamples` times: the unweighted mean over the datasets
    (`mean_over_datasets`), or, for `mean_over_protocols`, the mean with each dataset weighted
    by 1 over the number of averaged datasets of its protocol, so that every protocol has the
-   same weight (the five UTKFace splits count as much as FG-NET).
+   same weight (the five UTKFace splits count as much as FG-NET). Item 18 has the exception.
 2. **Rank groups.** Rows are taken in rank order. A row joins the group of the row before it
    when it does not differ significantly from the first row of that group (item 13); otherwise it
    starts a new group. Comparing with the first row of the group, not with the row just above,
@@ -303,6 +303,18 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    refused: a new version of a card is a new edition. A version that differs only in the
    treatment of missing answers (`same_when_answered`) is accepted when the run answered every
    sample; the refusal names the datasets with a sample without an answer.
+18. **Right or wrong answers.** The bootstrap interval is too narrow near 0 and 1, above all with few
+   samples or patients, and it has no width for a model without an error (#923). When every sample
+   is right or wrong (`accuracy`, `word_accuracy`, `exact_match`) and the board averages one dataset,
+   `ci` is therefore the exact binomial interval (Clopper-Pearson). With clusters (item 12) the
+   number of samples is replaced by the effective number of Korn and Graubard (1998), as
+   `svyciprop(method = "beta")` of the R package `survey` does; without any error the images of one
+   patient count as one. `statistics.method` says when a board has this interval. The rank
+   groups stay those of item 2. All other metrics, and a mean over several datasets, keep the
+   bootstrap, so read their intervals with care near 0 and 1. When every resample gives the same
+   value, `ci` is null: the interval is not known, and the Space says "no error seen" for a
+   perfect score. In simulations with 45 patients the exact interval still holds the true
+   value in 90% to 94% of the test sets, not 95%.
 
 Building needs the extra `report` (`pip install "tysirai[report]"`: `scipy`, and `rapidfuzz` and
 `scikit-learn` to score the predictions again). An earlier build in `--out`, of schema `board-results/1` or 2, is

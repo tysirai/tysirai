@@ -476,6 +476,7 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
         assert 0.0 <= low <= row["primary"] <= high <= 1.0
         built = json.loads((out / "board.json").read_text(encoding="utf-8"))
         assert "metric computed again" in built["statistics"]["method"]
+        assert ("exact binomial" in built["statistics"]["method"]) == (metric == "accuracy")
         views = json.loads((out / "samples.json").read_text(encoding="utf-8"))
         test = views["datasets"]["test"]
         assert test["right"] == [1, 4] and views["errors"] == {

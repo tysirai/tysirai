@@ -96,6 +96,7 @@ from tysirai.eval.stats import (
     Shared,
     _draw_batches,
     mean_of_means_ci,
+    proportion_ci,
     rank_groups,
     resampled_ci,
     resampled_rank_groups,
@@ -149,6 +150,11 @@ METHOD_NOTE = (
 """Appended to every method text of `board.json`."""
 SHARED_NOTE = "; samples that two averaged datasets share are drawn once"
 """Added to the method of a board on which it happens."""
+PROPORTION_NOTE = (
+    "; ci is not from the bootstrap: every sample is right or wrong, so it is the exact binomial "
+    "interval (Clopper-Pearson), with the effective sample size of Korn and Graubard for clusters"
+)
+"""Added to the method of a board with these intervals (#923)."""
 COVERAGE = 0.95
 """Share of the samples of each averaged dataset a row must answer to be ranked (decision 64)."""
 
@@ -1010,6 +1016,24 @@ def _cluster_ids(
         raise BoardError([str(exc)]) from None
 
 
+def _right_or_wrong(samples: list[list[Any]], family: str, metric: str) -> list[Any] | None:
+    """Per row, 1 or 0 for each sample of the averaged dataset, when the primary value is a share of
+    right samples of one dataset; else None (several datasets, or another metric)."""
+    import numpy as np
+
+    if any(len(row) != 1 for row in samples) or card_for(family, metric).unit != "share":
+        return None
+    if family == "multiclass" and pack_card(family, metric) is None:
+        if metric != "accuracy":
+            return None
+        return [(row[0][0].argmax(axis=1) == row[0][1]).astype(float) for row in samples]
+    if family in _RESAMPLED and pack_card(family, metric) is None:
+        return None
+    values = [np.asarray(row[0], dtype=np.float64) for row in samples]
+    known = (v[~np.isnan(v)] for v in values)
+    return values if all(np.isin(v, (0, 1)).all() for v in known) else None
+
+
 def _statistic(protocol: Protocol, metric: str) -> str | None:
     """How a board of `metric` gets its statistics: a family of `_RESAMPLED` (from the first
     protocol: such a board has one), `per_sample` when the metric is a mean of per-sample
@@ -1565,7 +1589,9 @@ def build_board(
             [resampled[i] for i in ranked],
             confidence=stats.confidence,
         )
-        cis = [resampled_ci(r, confidence=stats.confidence) for r in resampled]
+        cis: list[tuple[float, float] | None] = [
+            resampled_ci(r, confidence=stats.confidence) for r in resampled
+        ]
     else:
         try:
             groups = rank_groups(
@@ -1596,12 +1622,17 @@ def build_board(
             )
             for values in samples
         ]
+    right = _right_or_wrong(samples, first_family, spec.primary.metric)
+    if right is not None:
+        groups_of = None if ids is None else ids[0]
+        cis = [proportion_ci(r, groups_of, confidence=stats.confidence) for r in right]
     group_of = dict(zip(ranked, groups, strict=True))
     for i, (row, ci) in enumerate(zip(rows, cis, strict=True)):
         row["ranked"] = i in group_of
         row["rank"] = ranked.index(i) + 1 if i in group_of else None
         row["rank_group"] = group_of.get(i)
-        row["ci"] = list(ci)
+        # no width: every resample gives the same value, which says nothing about the error
+        row["ci"] = None if ci is None or ci[1] - ci[0] < 1e-12 else list(ci)
     views = _sample_views(  # the ranked rows, in rank order (rows are in primary order here)
         parts,
         [(f"{rows[i]['model']}@{rows[i]['version']}", chosen[i][2]) for i in ranked],
@@ -1634,7 +1665,8 @@ def build_board(
             "statistics": {
                 "method": (_RESAMPLED[family][2] if resampled_metric else STATISTICS_METHOD)
                 + METHOD_NOTE
-                + (SHARED_NOTE if any(isinstance(c, Shared) for c in ids or []) else ""),
+                + (SHARED_NOTE if any(isinstance(c, Shared) for c in ids or []) else "")
+                + (PROPORTION_NOTE if right is not None else ""),
                 **settings,
             },
         }
