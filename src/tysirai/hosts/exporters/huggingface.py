@@ -17,7 +17,8 @@ Hub) carries:
   board row on every dataset and the board average, with the run and the board snapshot as
   source. The values come from the built board, never from hand.
 
-The body shows how to load and run the model (from the interface of the card), and lists the
+The body shows how to load and run the model (from the interface of the card, on an image of
+`tysirai/examples` when one fits the model: `EXAMPLE_IMAGES`), and lists the
 interface, the lineage, the models loaded from other repositories (with their commit and
 license), the licenses, the notes and the fidelity tolerances.
 `check_readme` reports every disagreement between a README and its card.
@@ -189,11 +190,40 @@ HUB_TASKS = {
     "str/recognition": "image-to-text",
     "face/detection": "object-detection",
     "face/age/group": "image-classification",
+    "image-classification": "image-classification",
+    "medical/classification/multiclass": "image-classification",
     "medical/classification/multilabel": "image-classification",
+    "medical/brain/embedding": "image-feature-extraction",
+    "medical/chest_xray/embedding": "image-feature-extraction",
+    "medical/histopathology/embedding": "image-feature-extraction",
+    "medical/retina/embedding": "image-feature-extraction",
+    "medical/vqa": "visual-question-answering",
 }
 """Hub task of a TysirAI task (https://huggingface.co/tasks). A task without one (the real and
 apparent age are regressions, which the Hub has no task for) gets no Hub task and keeps its own
 name in the tags and in `model-index`."""
+EXAMPLE_TAG = "images-v1"
+"""Tag of `tysirai/examples` at which the usage example reads its image: a fixed tag, so that a
+changed set of images never changes or breaks a page."""
+EXAMPLE_IMAGES = (
+    (r"str/recognition .*", "str/word.png"),
+    (r"face/detection .*", "face/portrait.jpg"),
+    (r"face/age/\w+ .*", "face/face.png"),
+    (r"image-classification .*-CIFAR-100?", "cifar/cat.jpg"),
+    (r"medical/chest_xray/embedding .*", "cxr/chest-pa.jpg"),
+    (r"medical/histopathology/embedding .*", "histo/colon.png"),
+    (r"medical/retina/embedding .*", "retina/normal.jpg"),
+    (r"medical/brain/embedding .*", "brain/meningioma.jpg"),
+    (r"medical/vqa .*", "cxr/chest-pa.jpg"),
+    (r"medical/classification/\w+ .*-CXR", "cxr/chest-pa.jpg"),
+    (r"medical/classification/\w+ .*-NCT-CRC", "histo/colon.png"),
+    (r"medical/classification/\w+ .*-PCam", "histo/lymph-node.png"),
+    (r"medical/classification/\w+ .*-(IDRiD|RFMiD)(-\w+)?", "retina/diabetic-retinopathy.jpg"),
+    (r"medical/classification/\w+ .*-(Figshare(-fold\d)?|Brain)", "brain/meningioma.jpg"),
+)
+"""Image of the usage example (`images/` of `tysirai/examples`) by a pattern of `<task> <name>`,
+the first that matches. The name is needed because `medical/classification/multiclass` is one task
+for tissue, retina and brain images. A model that matches none gets the example without an image."""
 METRIC_NAMES = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED"}
 
 
@@ -287,7 +317,7 @@ def export_readme(
     if results:
         extra = {"model_name": card.name, "eval_results": results}
     data = ModelCardData(**readme_metadata(card), **extra)
-    body = _body(card)
+    body = _body(card, image=_example_image(card))
     if training is not None:
         body += "\n" + training_section(training, card)
     return f"---\n{data.to_yaml()}\n---\n\n{body}"
@@ -619,10 +649,10 @@ def check_readme(text: str, card: ModelCard, training: dict[str, Any] | None = N
         if key in found and key not in readme_metadata(card):
             problems.append(f"{README_NAME}: {key} is not in the card")
     body = HubCard(text.replace("\r\n", "\n")).text  # a README saved with CRLF as well
-    want = _body(card)
-    if training is not None:
-        want += "\n" + training_section(training, card)
-    if _normalize(body) != _normalize(want):
+    end = "\n" + training_section(training, card) if training is not None else ""
+    # a page written before the example images has the example without one
+    wants = [_normalize(_body(card, image=image) + end) for image in (_example_image(card), None)]
+    if _normalize(body) not in wants:
         problems.append(f"{README_NAME}: the body differs from the one generated from the card")
     return problems
 
@@ -654,16 +684,12 @@ def _code(value: str) -> str:
     return f"{fence} {line} {fence}"
 
 
-def _body(card: ModelCard) -> str:
+def _body(card: ModelCard, *, image: str | None = None) -> str:
     lines = [GENERATED, "", f"# {card.name} {card.version}", ""]
     lines += [
         f"A {_code(card.kind)} model for the task {_code(card.task)}, published by TysirAI.",
         "",
-        "```python",
-        "import tysirai",
-        "",
-        f'model = tysirai.load("hf://{card.name}@{card.version}")',
-        *_usage(card),
+        *_example(card, image),
         "## Interface",
         "",
         "| Slot | Name | Type |",
@@ -732,6 +758,69 @@ def _body(card: ModelCard) -> str:
             for name, tol in card.fidelity.tolerances.items()
         ]
     return "\n".join(lines) + "\n"
+
+
+def _example_image(card: ModelCard) -> str | None:
+    """The image of the usage example; None when the model takes other inputs than an image, and
+    questions for a VQA model, or when no image is known for it."""
+    kinds = dict(card.interface.inputs)
+    if kinds.pop("questions", "text") != "text" or kinds not in (
+        {"images": "image"},
+        {"images": "face"},
+    ):
+        return None
+    key = f"{card.task} {card.name.split('/')[-1]}"
+    return next((path for pattern, path in EXAMPLE_IMAGES if re.fullmatch(pattern, key)), None)
+
+
+def _example(card: ModelCard, image: str | None) -> list[str]:
+    """The usage example, up to the next heading: complete with an image, or the call alone."""
+    load = f'model = tysirai.load("hf://{card.name}@{card.version}")'
+    if image is None:
+        return ["```python", "import tysirai", "", load, *_usage(card)]
+    base = "https://raw.githubusercontent.com/tysirai/examples"
+    page = f"https://github.com/tysirai/examples/blob/{EXAMPLE_TAG}/images"
+    lines = [
+        "```python",
+        "from urllib.request import urlopen",
+        "",
+        "import tysirai",
+        "from PIL import Image",
+        "from torchvision.transforms.functional import pil_to_tensor",
+        "",
+        f'url = "{base}/{EXAMPLE_TAG}/images/{image}"',
+        'images = pil_to_tensor(Image.open(urlopen(url)).convert("RGB"))[None]  # (1, 3, H, W)',
+    ]
+    if "questions" in card.interface.inputs:
+        lines.append('questions = ["Is there a pleural effusion?"]')
+    lines += ["", load, *_usage(card)]
+    about = f"The image is [{image}]({page}/{image}); [its source and license]({page}/README.md)."
+    if card.task.startswith("medical/"):
+        about += " This is a software example: the output is not a diagnosis."
+    lines += [about, ""]
+    if card.rebuild is not None:
+        lines += [_rebuild_note(card), ""]
+    return lines
+
+
+def _rebuild_note(card: ModelCard) -> str:
+    """Where the weights of a `rebuild` model come from, by the rule of `tysirai.load`."""
+    from tysirai.api import _HUB_FILE  # here: tysirai.api imports the hosts
+
+    urls = [s.url for s in (card.rebuild.sources if card.rebuild else None) or [] if s.url]
+    if urls and all(_HUB_FILE.fullmatch(url) for url in urls):
+        return (
+            "This repository has no copy of the original weights: the first load downloads them "
+            "from Hugging Face and makes the model from them."
+        )
+    links = ", ".join(_link(url) for url in urls)
+    return (
+        "This repository has no copy of the original weights. Before the first load, make the "
+        f"model from the original files with `tysirai models rebuild {card.name}@{card.version} "
+        "--original FILE`"
+        + (", with one `--original` per file" if len(urls) > 1 else "")
+        + (f". Original files, in this order: {links}." if links else ".")
+    )
 
 
 def _usage(card: ModelCard) -> list[str]:
