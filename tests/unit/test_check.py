@@ -133,6 +133,30 @@ def test_a_recipe_that_passes_the_check_trains(place: Path) -> None:
     assert result.exit_code == 0, result.output
 
 
+def test_the_check_names_the_trained_weights_without_decay(
+    place: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`no_decay: [model]`: a frozen weight is not in the optimizer, so it is not named."""
+    from tysirai.nodes.heads import LinearHead
+
+    monkeypatch.setattr(LinearHead, "no_weight_decay", lambda self: {"fc.weight"}, raising=False)
+    nodes = {
+        **GRAPH["nodes"],
+        "mid": {"type": "cls.LinearHead@1", "args": {"in_features": 48, "num_classes": 48},
+                "inputs": {"features": "flat:out"}},
+        "head": {**GRAPH["nodes"]["head"], "inputs": {"features": "mid:logits"}},
+    }  # fmt: skip
+    (place / "graph.json").write_text(json.dumps({**GRAPH, "nodes": nodes}), encoding="utf-8")
+    optimizer = {"name": "adamw", "lr": 0.01, "weight_decay": 0.1, "no_decay": ["model"]}
+    said = []
+    for freeze in ([], ["mid"]):
+        code, by = _train(place, _recipe(place, optimizer=optimizer, freeze=freeze))
+        assert code == 0, by
+        said.append(by["no weight decay"][0]["detail"])
+    assert "mid" in said[0] and "head" in said[0]
+    assert "mid" not in said[1] and "head" in said[1]
+
+
 def test_the_check_warns_of_one_draw_for_the_whole_run(place: Path) -> None:
     recipe = yaml.safe_load(Path(_recipe(place)).read_text(encoding="utf-8"))
     for redraw, warned in (("per_run", True), ("per_epoch", False)):

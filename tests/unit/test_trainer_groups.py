@@ -242,6 +242,19 @@ def test_a_module_of_our_own_names_its_weights() -> None:
     model["node"].token.requires_grad_(False)  # a frozen weight is no match
     assert trainer.named_without_decay(model) == names[1:]
 
+    class Outer(torch.nn.Module):
+        def __init__(self) -> None:
+            super().__init__()
+            self.token = torch.nn.Parameter(torch.zeros(1, 2))
+            self.child = Net()
+
+        def no_weight_decay(self) -> set[str]:
+            return {"token"}
+
+    # the child is not asked, whether the outer module is the model or a part of it
+    assert trainer.named_without_decay(Outer()) == ["token"]
+    assert trainer.named_without_decay(torch.nn.ModuleDict({"n": Outer()})) == ["n.token"]
+
 
 @pytest.mark.parametrize(
     ("optimizer", "words"),

@@ -1910,7 +1910,8 @@ def named_without_decay(model: torch.nn.Module) -> list[str]:
     found: set[int] = set()
     for prefix, module in model.named_modules():
         listed = getattr(module, "no_weight_decay", None)
-        if not callable(listed) or any(prefix.startswith(f"{a}.") for a in asked):
+        # "" is the model itself, which every other module is inside of
+        if not callable(listed) or any(not a or prefix.startswith(f"{a}.") for a in asked):
             continue
         asked.append(prefix)
         patterns = list(listed())
