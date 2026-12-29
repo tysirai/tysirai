@@ -25,7 +25,8 @@ The output folder:
     results.jsonl                       one row per model, ranked by the primary value, with
                                         its confidence interval (`ci`) and rank group
     predictions/<org>/<name>/<version>/<dataset>.jsonl
-                                        sample_id, prediction (no label: the labels belong
+                                        sample_id, prediction (null where the prefix found no
+                                        face; no label: the labels belong
                                         to the datasets, whose terms do not allow
                                         redistribution); with `sample_ids: sha256` the id is
                                         `hashed_id` of the card and the sample id
@@ -1663,7 +1664,13 @@ def build_board(
                 _write_jsonl(
                     folder / f"{item.name}.jsonl",
                     [
-                        {"sample_id": i, "prediction": r["prediction"]}
+                        # no face found: the model saw no face, and the sample is not scored
+                        {
+                            "sample_id": i,
+                            "prediction": None
+                            if r.get("found", True) is False
+                            else r["prediction"],
+                        }
                         for i, r in zip(ids, records, strict=True)
                     ],
                 )

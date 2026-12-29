@@ -177,7 +177,7 @@ tysirai leaderboard build age --out board/
 
 ## 5. Results
 
-Snapshot `2026.4` of the board, on the official releases. MAE in years, lower is better; the interval is the 95% bootstrap interval of the mean MAE.
+Snapshot `2026.5` of the board, on the official releases. MAE in years, lower is better; the interval is the 95% bootstrap interval of the mean MAE.
 
 | Rank | Model | Mean MAE | 95% interval | Rank group | FG-NET | UTKFace | CACD | APPA-REAL (not averaged) |
 |---:|---|---:|---|---:|---:|---:|---:|---:|

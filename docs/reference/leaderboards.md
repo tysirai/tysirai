@@ -116,7 +116,7 @@ build fails, the skipped runs are listed with the reasons.
                                                     datasets with the details of their
                                                     cards, and the statistics settings
 <out>/results.jsonl                                 one row per model, ranked
-<out>/predictions/<org>/<name>/<version>/<dataset>.jsonl   sample_id, prediction
+<out>/predictions/<org>/<name>/<version>/<dataset>.jsonl   sample_id, prediction (null: not scored, e.g. no face found)
 <out>/samples.json                                  per-sample views, VQA and single-label
                                                     boards only
 ```
@@ -389,7 +389,7 @@ with the results in
 [tysirai/Facial-Age-Estimation-Leaderboard-results](https://huggingface.co/datasets/tysirai/Facial-Age-Estimation-Leaderboard-results)
 (CC BY 4.0; first snapshot `2026.1`: MiVOLO v2 and five VLMs; `2026.2` has the same models on the
 `@v2` protocols of UTKFace and APPA-REAL, with hashed sample ids; `2026.3` adds two classical models; `2026.4` has the
-new dataset names, the training regimes and the seeds, with the same models and ranks). It is published with:
+new dataset names, the training regimes and the seeds, with the same models and ranks; `2026.5` changes only the prediction files: `null` for the images without a face, which the earlier files give a number). It is published with:
 
 ```bash
 python scripts/publish_space.py --folder boards/spaces/age --space tysirai/Facial-Age-Estimation-Leaderboard
