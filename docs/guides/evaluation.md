@@ -399,7 +399,7 @@ The file has one JSON object per line, as `predictions/<name>.jsonl` of a run:
    `tysirai compare` reads it. No model ran, so `leaderboard build` and `tysirai report` never
    take it. The same file with the same `--name` on the same data reuses the run.
 
-## 7. Decision thresholds from a validation run
+## 7. Decision thresholds and a temperature from a validation run
 
 A multi-label model gives one score per finding. The AUROC says how well the scores rank, not at
 which score a finding is reported. The threshold is chosen on a validation run and then applied to
@@ -432,3 +432,23 @@ tysirai runs score TEST_RUN --fit screening.json sensitivity_mean specificity_me
    another threshold.
 7. A sample without a prediction is a wrong decision at every threshold. The values are printed
    and not written to the run, and boards do not show them.
+
+### Temperature
+
+A single-label model can predict the right class with a probability that is too high. One number,
+the temperature `T`, corrects this without a change of the predicted classes: the probabilities
+become `softmax(log(p) / T)`, and `T` above 1 makes them less sure.
+
+```bash
+tysirai fit-scores VAL_RUN --temperature --out temperature.json
+tysirai runs score TEST_RUN --fit temperature.json ece brier
+```
+
+1. `T` is the one with the lowest negative log-likelihood on the validation run. The file has it
+   before and after (`nll_before`, `nll`).
+2. `before` in the output gives `ece` and `brier` of the probabilities as they were. A temperature
+   from another set of samples can make them worse; the output shows it and does not hide it.
+3. It is applied to `ece` and `brier` only. The accuracy cannot change.
+4. The refusals and the other points above are the same. When every prediction of the validation
+   run is right, no temperature fits, and the command says so.
+5. It needs SciPy: `pip install 'tysirai[report]'`.

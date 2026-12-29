@@ -1197,7 +1197,7 @@ def runs_score(
     ],
     fit: Annotated[
         Path | None,
-        typer.Option(help="Thresholds of `tysirai fit-scores`, e.g. for sensitivity_mean."),
+        typer.Option(help="File of `tysirai fit-scores`: thresholds or a temperature."),
     ] = None,
 ) -> None:
     """Score a run again from its stored predictions with other metrics of its protocol family,
@@ -1456,15 +1456,20 @@ def compare_command(
 @app.command("fit-scores")
 def fit_scores(
     run_id: Annotated[str, typer.Argument(help="Id of a run on a validation split.")],
-    threshold: Annotated[
-        str, typer.Option(help="Rule: f1, sensitivity=0.95 or specificity=0.9, for example.")
-    ],
     out: Annotated[Path, typer.Option(help="JSON file to write.")],
+    threshold: Annotated[
+        str | None,
+        typer.Option(help="Rule: f1, sensitivity=0.95 or specificity=0.9, for example."),
+    ] = None,
+    temperature: Annotated[
+        bool, typer.Option("--temperature", help="Fit the temperature of the probabilities.")
+    ] = False,
 ) -> None:
-    """Choose a decision threshold per class of a multi-label model on a stored validation run,
-    for `tysirai runs score --fit`. The model does not run; a test split is refused."""
+    """Fit on a stored validation run, for `tysirai runs score --fit`: a decision threshold per
+    class of a multi-label model, or the temperature of a single-label model. The model does not
+    run; a test split is refused."""
     try:
-        typer.echo(json.dumps(service.fit_scores(run_id, out, threshold), indent=2))
+        typer.echo(json.dumps(service.fit_scores(run_id, out, threshold, temperature), indent=2))
     except ServiceError as exc:
         _fail(exc)
 

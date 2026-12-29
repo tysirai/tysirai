@@ -66,7 +66,7 @@ def multiclass_scores(
 ) -> dict[str, float]:
     """The `metrics` of `(N, K)` probabilities against `(N,)` class numbers; `auroc` is NaN
     when no class has both label values."""
-    p, y = _check(probs, labels)
+    p, y = check_probabilities(probs, labels)
     return {m: _metric(m, p, y) for m in metrics}
 
 
@@ -165,7 +165,7 @@ def score_multiclass(
     rows = [p if ok else uniform for p, ok in zip(predictions, answered, strict=True)]
     if any(np.shape(r) != (k,) for r in rows):
         raise ValueError(f"expected {k} probabilities per sample, one per class")
-    probs, truth = _check(np.array(rows, dtype=np.float64), np.array(labels))
+    probs, truth = check_probabilities(np.array(rows, dtype=np.float64), np.array(labels))
     found = {m: _metric(m, fill_missing(probs, truth, answered, m), truth) for m in metrics}
     values = {m: (None if np.isnan(found[m]) else found[m]) for m in metrics}
     interval = None
@@ -213,7 +213,8 @@ def fill_missing(
     return out
 
 
-def _check(probs: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def check_probabilities(probs: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """`(N, K)` probabilities and `(N,)` class numbers, refused when they are not."""
     p = np.asarray(probs, dtype=np.float64)
     raw = np.asarray(labels)
     if p.ndim != 2 or p.shape[1] < 2 or raw.shape != (len(p),):

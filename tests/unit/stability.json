@@ -117,6 +117,7 @@
   ],
   "fit-scores": [
    "--out",
+   "--temperature",
    "--threshold",
    "run_id"
   ],
@@ -553,7 +554,8 @@
   "fit_scores": [
    "run_id",
    "out",
-   "threshold"
+   "threshold",
+   "temperature"
   ],
   "leaderboard_build": [
    "spec",

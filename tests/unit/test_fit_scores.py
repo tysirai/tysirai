@@ -12,7 +12,7 @@ import yaml
 
 from tysirai import service
 from tysirai.catalog.cards import DatasetCard
-from tysirai.eval.fit import Fit, _choose, score_with_fit
+from tysirai.eval.fit import Fit, _choose, _nll, _scaled, fit_temperature, score_with_fit
 from tysirai.eval.protocol import Protocol, ProtocolError
 from tysirai.runs.store import RunStore, run_id, write_json
 
@@ -20,15 +20,20 @@ CLASSES = ["Edema", "Pleural Effusion", "Hernia"]
 MODEL = {"graph": "g", "weights": "w"}
 
 
-def protocol(split: str, name: str = "toy/x", classes: list[str] = CLASSES) -> Protocol:
+def protocol(
+    split: str, name: str = "toy/x", classes: list[str] = CLASSES, single: bool = False
+) -> Protocol:
+    kind = {"prediction": "cls:probs", "metrics": ["accuracy"], "primary": "accuracy",
+            "multiclass": {"classes": classes}} if single else {
+            "prediction": "multilabel:probs", "metrics": ["auroc_mean"], "primary": "auroc_mean",
+            "multilabel": {"classes": classes}}  # fmt: skip
     return Protocol.parse(
         {
             "protocol": "protocol/2", "name": name, "version": "v1", "title": "Toy",
             "task": "toy/findings", "inputs": {"images": "image"}, "target": "findings",
-            "prediction": "multilabel:probs", "preprocessing": "none",
-            "metrics": ["auroc_mean"], "primary": "auroc_mean", "groups": {"all": {"title": "All"}},
-            "multilabel": {"classes": classes},
+            "preprocessing": "none", "groups": {"all": {"title": "All"}},
             "datasets": [{"name": "d", "dataset": "lab/F@v1", "split": split, "group": "all"}],
+            **kind,
         }
     )  # fmt: skip
 
@@ -96,6 +101,18 @@ def runs(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:
         return rid
 
     return make
+
+
+def single(seed: int, n: int, prefix: str, sharp: float = 3.0) -> list[dict[str, Any]]:
+    """Probabilities of three classes that are too sure: the logits are `sharp` times too large."""
+    rng = np.random.default_rng(seed)
+    z = rng.normal(size=(n, 3))
+    y = [int(rng.choice(3, p=q)) for q in np.exp(z) / np.exp(z).sum(1, keepdims=True)]
+    p = np.exp(sharp * z) / np.exp(sharp * z).sum(1, keepdims=True)
+    return [
+        {"sample_id": f"{prefix}{i // 2}_{i}", "prediction": p[i].tolist(), "label": y[i]}
+        for i in range(n)
+    ]
 
 
 def _search(s: np.ndarray, y: np.ndarray, rule: str) -> float:
@@ -231,3 +248,85 @@ def test_a_missing_answer_is_wrong_at_every_threshold() -> None:
         rows = [{"sample_id": "a", "prediction": None, "label": [1, 0]}]
         found = score_with_fit(rows, fit, ["sensitivity_a", "specificity_b"])
         assert found["sensitivity_a"] == 0 and found["specificity_b"] == 0
+
+
+def test_the_temperature_equals_the_one_of_scikit_learn(runs: Any) -> None:
+    pytest.importorskip("sklearn", minversion="1.8")
+    from sklearn.calibration import CalibratedClassifierCV
+    from sklearn.frozen import FrozenEstimator
+    from sklearn.linear_model import LogisticRegression
+
+    rng = np.random.default_rng(3)
+    x = rng.normal(size=(900, 5))
+    y = np.argmax(x[:, :3] + rng.normal(size=(900, 3)), axis=1)
+    model = FrozenEstimator(LogisticRegression().fit(x[:60], y[:60]))  # too sure
+    p, unseen = model.predict_proba(x[60:600]), model.predict_proba(x[600:])
+    theirs = CalibratedClassifierCV(model, method="temperature", ensemble=False).fit(
+        x[60:600], y[60:600]
+    )
+    rows = [
+        {"sample_id": f"v{i}", "prediction": q.tolist(), "label": int(c)}
+        for i, (q, c) in enumerate(zip(p, y[60:600], strict=True))
+    ]
+    rid = runs("val", rows, single=True)
+    found = fit_temperature(RunStore().get(rid), protocol("val", single=True)).temperature
+    assert found is not None and found.value > 1.1
+    np.testing.assert_allclose(
+        _scaled(unseen, found.value), theirs.predict_proba(x[600:]), atol=1e-6
+    )
+    log_loss = pytest.importorskip("sklearn.metrics").log_loss
+    assert found.nll_before == pytest.approx(log_loss(y[60:600], p))
+    assert found.nll == pytest.approx(log_loss(y[60:600], _scaled(p, found.value)))
+    steps = np.linspace(found.value - 0.2, found.value + 0.2, 41)
+    assert min(_nll(p, y[60:600], t) for t in steps) >= found.nll - 1e-12
+
+
+def test_a_temperature_goes_from_the_validation_run_to_the_test_run(
+    runs: Any, tmp_path: Path
+) -> None:
+    val, test = single(0, 2000, "v"), single(1, 1000, "t")
+    val[0]["prediction"] = test[0]["prediction"] = None
+    a, b = runs("val", val, single=True), runs("test", test, single=True)
+    out = tmp_path / "t.json"
+    made = service.fit_scores(a, out, temperature=True)
+    assert made == json.loads(out.read_text(encoding="utf-8")) and "threshold" not in made
+    assert made["temperature"]["value"] == pytest.approx(3, rel=0.1)  # `sharp`
+    assert sum(c["positives"] for c in made["n"].values()) == 1999
+    found = service.runs_score(b, ["ece", "brier"], out)
+    scores = found["datasets"]["d"]
+    plain = service.runs_score(b, ["ece", "brier"])["datasets"]["d"]
+    assert scores["before"] == {"ece": plain["ece"], "brier": plain["brier"]}
+    assert scores["ece"] < plain["ece"] / 2 and scores["brier"] < plain["brier"]
+    for m in ("ece", "brier"):
+        assert scores[f"{m}_interval"][0] < scores[f"{m}_interval"][1]
+    assert (scores["n"], scores["total"], scores["failures"]) == (999, 1000, 1)
+    assert found["fit"]["temperature"] == made["temperature"] and "threshold" not in found["fit"]
+
+
+def test_a_temperature_is_refused(runs: Any, tmp_path: Path) -> None:
+    val, out = single(0, 300, "v"), tmp_path / "t.json"
+    a = runs("val", val, single=True)
+    for given in ({}, {"threshold": "f1", "temperature": True}):
+        with pytest.raises(service.UsageError, match="one of them"):
+            service.fit_scores(a, out, **given)
+    with pytest.raises(service.UsageError, match="not a multi-label protocol"):
+        service.fit_scores(a, out, "f1")
+    with pytest.raises(service.UsageError, match="not a single-label protocol"):
+        service.fit_scores(runs("val", records(0, 50, "v")), out, temperature=True)
+    with pytest.raises(service.UsageError, match="scored by toy/official"):
+        service.fit_scores(runs("held_out", val, single=True), out, temperature=True)
+    right = [r | {"label": int(np.argmax(r["prediction"]))} for r in val]
+    with pytest.raises(service.UsageError, match="no temperature fits"):
+        service.fit_scores(runs("val", right, single=True), out, temperature=True)
+    logits = [r | {"prediction": [3.0, -1.0, 0.5]} for r in val]
+    with pytest.raises(service.ServiceError, match="not probabilities"):
+        service.fit_scores(runs("val", logits, single=True), out, temperature=True)
+    assert not out.exists()
+    service.fit_scores(a, out, temperature=True)
+    b = runs("test", single(1, 300, "t"), single=True)
+    with pytest.raises(service.UsageError, match="ece and brier only"):
+        service.runs_score(b, ["accuracy"], out)
+    with pytest.raises(service.UsageError, match="not a single-label protocol"):
+        service.runs_score(runs("test", records(1, 50, "t")), ["ece"], out)
+    with pytest.raises(service.UsageError, match="also in the validation run"):
+        service.runs_score(runs("test", val, single=True), ["ece"], out)

@@ -1351,18 +1351,29 @@ def _run_and_protocol(run_id: str) -> tuple[Any, Any]:
         return run, load_protocol(run.record["protocol"])
 
 
-def fit_scores(run_id: str, out: Path, threshold: str) -> dict[str, Any]:
-    """Choose a decision threshold per class on a stored run of a validation split, by the rule
-    `threshold` (`f1`, `sensitivity=0.95` or `specificity=0.9`), and write it to the new file `out`
-    (`fit/1`, see `tysirai.eval.fit`) for `runs_score`."""
-    from tysirai.eval.fit import FitError, fit_thresholds
+def fit_scores(
+    run_id: str, out: Path, threshold: str | None = None, temperature: bool = False
+) -> dict[str, Any]:
+    """Fit on a stored run of a validation split, and write the new file `out` (`fit/1`, see
+    `tysirai.eval.fit`) for `runs_score`: with `threshold` a decision threshold per class of a
+    multi-label protocol, by the rule `f1`, `sensitivity=0.95` or `specificity=0.9`; with
+    `temperature` the temperature of the probabilities of a single-label protocol."""
+    from tysirai.eval.fit import FitError, fit_temperature, fit_thresholds
     from tysirai.runs.store import write_json
 
+    if (threshold is None) == (not temperature):
+        raise UsageError("give a threshold rule or the temperature, one of them")
     if out.exists():
         raise UsageError(f"{out} exists")
     run, protocol = _run_and_protocol(run_id)
-    with _raised(usage=(FitError,), failed=(OSError, ValueError)):
-        made: dict[str, Any] = fit_thresholds(run, protocol, threshold).model_dump(mode="json")
+    with _raised(usage=(FitError,), failed=(ImportError, OSError, ValueError)):
+        fit = (
+            fit_temperature(run, protocol)
+            if threshold is None
+            else fit_thresholds(run, protocol, threshold)
+        )
+        made: dict[str, Any] = fit.model_dump(mode="json", exclude_none=False)
+        made.pop("temperature" if threshold else "threshold")
         write_json(out, made)
     return made
 
@@ -1389,9 +1400,10 @@ def _score_with_fit(run: Any, protocol: Any, metrics: list[str], path: Path) -> 
             scores[entry.name] = score_with_fit(records, fit, metrics, clusters)
             scores[entry.name]["resample_unit"] = unit
     about = {"file": path.name, "sha256": hashlib.sha256(data).hexdigest()}
-    note = "the intervals take the thresholds as known; `n` has the samples they come from"
-    return {"fit": about | fit.model_dump(mode="json", exclude={"model"}) | {"note": note},
-            "datasets": scores}  # fmt: skip
+    note = "the intervals take the fitted values as known; `n` has the samples they come from"
+    unused = "temperature" if fit.threshold else "threshold"
+    shown = fit.model_dump(mode="json", exclude={"model", unused})
+    return {"fit": about | shown | {"note": note}, "datasets": scores}
 
 
 def runs_score(run_id: str, metrics: list[str], fit: Path | None = None) -> dict[str, Any]:
@@ -1401,8 +1413,8 @@ def runs_score(run_id: str, metrics: list[str], fit: Path | None = None) -> dict
     protocols: always the interval of `auroc_mean`, which takes minutes on a large split).
 
     The metrics at a decision threshold of a multi-label protocol (`sensitivity_<class>`,
-    `specificity_<class>`, `f1_<class>` and their means) need `fit`, a file of `fit_scores`."""
-    from tysirai.eval.metrics.multilabel import is_threshold_metric
+    `specificity_<class>`, `f1_<class>` and their means) need `fit`, a file of `fit_scores`. A
+    file with a temperature gives `ece` and `brier` of the scaled probabilities."""
     from tysirai.eval.protocol import Protocol, ProtocolError
     from tysirai.eval.scorers import score_records
 
@@ -1410,9 +1422,6 @@ def runs_score(run_id: str, metrics: list[str], fit: Path | None = None) -> dict
         raise UsageError("name at least one metric")
     run, protocol = _run_and_protocol(run_id)
     if fit is not None:
-        others = [m for m in metrics if not is_threshold_metric(m)]
-        if others:
-            raise UsageError(f"{others} take no threshold: score them without a fit")
         return {"id": run.id, "protocol": protocol.ref,
                 **_score_with_fit(run, protocol, metrics, fit)}  # fmt: skip
     data = protocol.model_dump(exclude_unset=True) | {"metrics": metrics, "primary": metrics[0]}
