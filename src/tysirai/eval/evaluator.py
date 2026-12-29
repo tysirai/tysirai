@@ -86,6 +86,7 @@ from tysirai.eval.overlap_reports import Compared, Without, read_reports
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import RecordFile, count_records, score_records
+from tysirai.files import replace
 from tysirai.nodes import oracle
 from tysirai.runs.plugins import changed, plugins
 from tysirai.runs.provenance import autocast, code, environment, precision, run_codes
@@ -1620,7 +1621,7 @@ def _evaluate_into(
                         sample_input = {input_name: batch[:1].clone()}
             # the part file holds every record now: it becomes the file of the dataset
             if part.is_file():
-                part.replace(target)
+                replace(part, target)
             else:
                 _write_jsonl(target, [])
             progress.update(done, final=True)
@@ -1751,7 +1752,7 @@ def _interleave(files: list[Path], n: int, target: Path) -> None:
         ]
         for p in range(n):
             out.write(next(lines[p % len(files)]).rstrip("\n") + "\n")
-    tmp.replace(target)
+    replace(tmp, target)
 
 
 def _claim_count(root: Path, count: int) -> None:
@@ -1892,7 +1893,7 @@ def _write_jsonl(target: Path, records: list[dict[str, Any]]) -> None:
         encoding="utf-8",
         newline="\n",
     )
-    tmp.replace(target)
+    replace(tmp, target)
 
 
 def _read_all(srcs: list[SplitSource], registry: Registry) -> Any:

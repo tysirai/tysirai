@@ -9,10 +9,10 @@ import hashlib
 import logging
 import os
 import shutil
-import time
 from pathlib import Path, PurePosixPath
 
 from tysirai.core.model import IntegrityError
+from tysirai.files import replace
 
 logger = logging.getLogger(__name__)
 
@@ -82,26 +82,13 @@ def check_files(folder: str | Path, expected: dict[str, str]) -> None:
             raise IntegrityError(f"{rel} does not match its recorded SHA-256")
 
 
-def _rename(tmp: Path, target: Path) -> None:
-    """`os.replace`, tried again for about 3 s when it is not permitted: on Windows a virus
-    scanner or an indexer holds new files for a moment, and their folder cannot be renamed."""
-    for wait in (0.1, 0.2, 0.4, 0.8, 1.6):
-        try:
-            return os.replace(tmp, target)
-        except PermissionError:
-            if target.is_dir():  # another process was first
-                raise
-            time.sleep(wait)
-    os.replace(tmp, target)
-
-
 def commit_folder(tmp: Path, target: Path, expected: dict[str, str]) -> None:
     """Move a checked download `tmp` into place as `target`. When another process put a
     complete copy there first (two runs fetching the same version at once), keep that copy,
     after checking its files, and drop `tmp`. When that copy is gone by then (another process
     removed a damaged one), move `tmp` in place after all."""
     try:
-        _rename(tmp, target)
+        replace(tmp, target)
     except OSError:
         if not target.is_dir():
             os.replace(tmp, target)  # raises again if the rename fails for another reason

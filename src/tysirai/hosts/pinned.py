@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
-import os
 import re
 import time
 import urllib.error
@@ -26,6 +25,7 @@ from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 from typing import Any
 
+from tysirai.files import replace
 from tysirai.hosts.base import HostError
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import IntegrityError, check_relative
@@ -127,7 +127,7 @@ def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path
         tmp.write_bytes(_download(url))
         if _digest(tmp) != sha256:
             raise ValueError(f"{repository}@{revision}/{path} does not match its SHA-256")
-        os.replace(tmp, target)
+        replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
     return target
@@ -168,7 +168,7 @@ def fetch_url(url: str, sha256: str) -> Path:
                 out.write(chunk)
         if digest.hexdigest() != sha256:
             raise ValueError(f"{url} does not match its SHA-256")
-        os.replace(tmp, target)
+        replace(tmp, target)
     finally:
         tmp.unlink(missing_ok=True)
     return target

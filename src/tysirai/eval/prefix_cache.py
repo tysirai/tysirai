@@ -22,7 +22,6 @@ Built on: safetensors.
 
 from __future__ import annotations
 
-import os
 import uuid
 from pathlib import Path
 from typing import Any
@@ -31,6 +30,7 @@ import torch
 from safetensors import safe_open
 from safetensors.torch import save_file
 
+from tysirai.files import replace
 from tysirai.hosts.config import cache_dir
 from tysirai.runs.store import canonical_hash
 
@@ -101,6 +101,6 @@ class PrefixCache:
         shard = self.folder / f"{uuid.uuid4().hex}.safetensors"
         tmp = shard.with_suffix(".tmp")
         save_file(tensors, str(tmp))
-        os.replace(tmp, shard)  # a reader never sees a half-written shard
+        replace(tmp, shard)  # a reader never sees a half-written shard
         for sid in outputs:
             self._where[sid] = shard

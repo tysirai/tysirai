@@ -167,7 +167,10 @@ def test_two_slots_run_two_jobs_at_once(home: Path) -> None:
 
 
 def test_a_file_held_by_another_process_is_tried_again(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(jobs.time, "sleep", lambda s: None)
+    from tysirai import files
+
+    waits: list[float] = []
+    monkeypatch.setattr(files.time, "sleep", waits.append)
     calls = []
 
     def held() -> str:
@@ -176,7 +179,7 @@ def test_a_file_held_by_another_process_is_tried_again(monkeypatch: pytest.Monke
             raise PermissionError("held")
         return "read"
 
-    assert jobs._retried(held) == "read" and len(calls) == 3
+    assert files.retried(held, 0.2) == "read" and len(calls) == 3
 
     calls.clear()
 
@@ -185,8 +188,8 @@ def test_a_file_held_by_another_process_is_tried_again(monkeypatch: pytest.Monke
         raise PermissionError("held")
 
     with pytest.raises(PermissionError):
-        jobs._retried(always)
-    assert len(calls) == jobs._ATTEMPTS  # tried to the last attempt
+        files.retried(always, 0.2)
+    assert len(calls) == 5 and sum(waits[2:]) == pytest.approx(0.2)
 
 
 def test_an_uploaded_file_is_deleted_when_its_job_ends(home: Path) -> None:

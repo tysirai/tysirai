@@ -27,6 +27,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import re
 import shutil
@@ -41,6 +42,7 @@ import fsspec
 from fsspec import AbstractFileSystem
 from fsspec.implementations.local import LocalFileSystem
 
+from tysirai.files import replace, retried
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import (
@@ -55,6 +57,8 @@ from tysirai.hosts.integrity import (
 from tysirai.hosts.names import LATEST, check_version, version_number
 
 MANIFEST = HOST_MANIFEST
+logger = logging.getLogger(__name__)
+
 _VERSION_DIR = re.compile(r"v[1-9][0-9]*")
 
 
@@ -215,14 +219,25 @@ class FilesystemHost:
             if self.fs.exists(final):  # an unfinished publish of this version: replace it
                 self.fs.rm(final, recursive=True)
             try:
-                os.rename(tmp, final)  # atomic; fails if another publisher committed first
+                replace(tmp, final)  # atomic; fails if another publisher committed first
             except OSError as exc:
-                raise VersionExistsError(
-                    f"{repo}@{version} was published concurrently on {self.name!r}"
-                ) from exc
+                if self.fs.exists(final):
+                    raise VersionExistsError(
+                        f"{repo}@{version} was published concurrently on {self.name!r}"
+                    ) from exc
+                if isinstance(exc, PermissionError):
+                    raise HostError(
+                        f"cannot move the files of {repo}@{version} into place on {self.name!r}: "
+                        "another program, for example a virus scanner, has one of them open, or "
+                        "the folder is not writable"
+                    ) from exc
+                raise
         except BaseException:
-            if self.fs.exists(tmp):
-                self.fs.rm(tmp, recursive=True)
+            try:  # must not hide the error of the publish
+                if self.fs.exists(tmp):
+                    retried(lambda: self.fs.rm(tmp, recursive=True), 3.0)
+            except OSError:
+                logger.warning("could not remove the unfinished copy %s", tmp)
             raise
 
     def _publish_remote(

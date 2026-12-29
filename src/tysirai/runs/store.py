@@ -41,6 +41,7 @@ from typing import Any
 
 from filelock import FileLock, Timeout
 
+from tysirai.files import replace
 from tysirai.hosts.config import home
 from tysirai.hosts.integrity import sha256_file
 
@@ -264,7 +265,7 @@ class RunStore:
             assert run is not None
             shutil.rmtree(work, ignore_errors=True)
             return run
-        os.replace(work, target)
+        replace(work, target)
         run = self.get(rid)
         assert run is not None
         run.reused = False
@@ -278,7 +279,7 @@ def write_json(path: Path, value: Any) -> None:
         tmp.write_text(
             json.dumps(value, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
         )
-        os.replace(tmp, path)
+        replace(tmp, path)
     except BaseException:
         tmp.unlink(missing_ok=True)
         raise
@@ -331,7 +332,7 @@ def merge_runs(source: RunStore, target: RunStore) -> MergeReport:
             try:
                 shutil.copytree(folder, tmp)
                 check_run_files(tmp, record)
-                os.replace(tmp, existing)
+                replace(tmp, existing)
             except BaseException:
                 shutil.rmtree(tmp, ignore_errors=True)
                 raise
@@ -404,7 +405,7 @@ def _copy_shards(
                     tmp = there.with_name(f".{there.name}.{uuid.uuid4().hex}.tmp")
                     try:
                         shutil.copyfile(file, tmp)
-                        os.replace(tmp, there)
+                        replace(tmp, there)
                     finally:
                         tmp.unlink(missing_ok=True)
                 except FileNotFoundError:
@@ -419,7 +420,7 @@ def _write_text(path: Path, text: str) -> None:
     tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8")
-        os.replace(tmp, path)
+        replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
 

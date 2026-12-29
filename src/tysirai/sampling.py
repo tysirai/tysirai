@@ -25,6 +25,7 @@ import numpy as np
 import torch
 
 from tysirai.core.model import GraphModel
+from tysirai.files import replace
 
 if TYPE_CHECKING:
     from datasets import Dataset
@@ -166,7 +167,7 @@ def _write_part(path: Path, sampler: Sampler, seeds: range, batch_size: int) -> 
             writer = writer or pa.ipc.new_stream(file, table.table.schema)
             writer.write_table(table.table)
         writer.close()
-    part.replace(path)
+    replace(part, path)
 
 
 def _read(out: Path) -> dict[str, Any]:

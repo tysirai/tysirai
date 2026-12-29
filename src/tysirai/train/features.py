@@ -29,6 +29,8 @@ from typing import Any
 import numpy as np
 import torch
 
+from tysirai.files import replace
+
 __all__ = ["SplitFeatures", "encoded", "feature_key", "source_identity", "split_features"]
 
 
@@ -117,7 +119,7 @@ def _keep(path: Path, ids: list[str], features: np.ndarray) -> None:
     try:  # one staging file per call, written whole, then renamed
         with os.fdopen(handle, "wb") as stream:
             np.savez(stream, ids=np.array(ids), features=features)
-        os.replace(tmp, path)
+        replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise

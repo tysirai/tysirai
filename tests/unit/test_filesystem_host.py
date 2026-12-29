@@ -6,6 +6,7 @@ import json
 import os
 import uuid
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -271,6 +272,7 @@ def test_a_folder_held_for_a_moment_is_renamed_again(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: int
 ) -> None:
     """A virus scanner on Windows holds the new files (#779); a lasting refusal still raises."""
+    from tysirai import files
     from tysirai.hosts import integrity
 
     tmp, target = tmp_path / "tmp", tmp_path / "v1"
@@ -284,11 +286,61 @@ def test_a_folder_held_for_a_moment_is_renamed_again(
         real(src, dst)
 
     monkeypatch.setattr(integrity.os, "replace", held)
-    monkeypatch.setattr(integrity.time, "sleep", waits.append)
+    monkeypatch.setattr(files.time, "sleep", waits.append)
     if failures == 2:
         integrity.commit_folder(tmp, target, {})
-        assert target.is_dir() and waits == [0.1, 0.2]
+        assert target.is_dir() and waits == [0.02, 0.04]
     else:
         with pytest.raises(PermissionError):
             integrity.commit_folder(tmp, target, {})
         assert sum(waits) < 4
+
+
+@pytest.mark.parametrize("failures", [2, 99])
+def test_a_publish_waits_for_a_file_that_is_open(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, failures: int
+) -> None:
+    """Only another publisher is "published concurrently" (#954)."""
+    from tysirai import files
+
+    model = tmp_path / "model"
+    make_folder(model)
+    host = FilesystemHost("local", str(tmp_path / "store"), cache=tmp_path / "cache")
+    real, calls = os.replace, []
+
+    def held(src: str, dst: str) -> None:
+        calls.append(src)
+        if len(calls) <= failures:
+            raise PermissionError(13, "held")
+        real(src, dst)
+
+    monkeypatch.setattr(files.os, "replace", held)
+    monkeypatch.setattr(files.time, "sleep", lambda s: None)
+    if failures == 2:
+        host.publish(model, "lab/Net", "v1")
+        assert host.versions("lab/Net") == ["v1"]
+    else:
+        with pytest.raises(HostError, match="another program") as caught:
+            host.publish(model, "lab/Net", "v1")
+        assert not isinstance(caught.value, VersionExistsError)
+        assert isinstance(caught.value.__cause__, PermissionError)
+    assert not list((tmp_path / "store").rglob(".tmp-*"))
+
+
+@pytest.mark.skipif(os.name != "nt", reason="only Windows refuses to rename a folder in use")
+def test_a_publish_waits_for_a_program_that_reads_a_new_file(tmp_path: Path) -> None:
+    import threading
+
+    model = tmp_path / "model"
+    make_folder(model)
+    host = FilesystemHost("local", str(tmp_path / "store"), cache=tmp_path / "cache")
+    write = host._write_manifest
+
+    def read_by_another(dest: str, record: dict[str, Any]) -> None:
+        write(dest, record)
+        handle = open(Path(dest) / "sub" / "model.bin", "rb")  # noqa: SIM115
+        threading.Timer(0.3, handle.close).start()
+
+    host._write_manifest = read_by_another  # type: ignore[method-assign]
+    host.publish(model, "lab/Net", "v1")
+    assert host.versions("lab/Net") == ["v1"]

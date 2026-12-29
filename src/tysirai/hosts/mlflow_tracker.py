@@ -23,6 +23,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from tysirai.files import replace
 from tysirai.hosts.config import home
 from tysirai.hosts.names import redact_text
 
@@ -76,7 +77,7 @@ class MLflowTracker:
         out.mkdir(parents=True, exist_ok=True)
         tmp = file.with_name(f".{file.name}.tmp")
         tmp.write_text(json.dumps({"run_id": self.run_id}) + "\n", encoding="utf-8")
-        os.replace(tmp, file)  # kept before anything else, so a retry finds the run
+        replace(tmp, file)  # kept before anything else, so a retry finds the run
         from mlflow.entities import Param
 
         try:

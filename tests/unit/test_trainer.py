@@ -668,6 +668,61 @@ def test_a_nan_loss_names_the_node_and_the_rows(tmp_path: Path) -> None:
     assert len(rows) == 4 and all(0 <= int(r) < 16 for r in rows)  # the batch, by row number
 
 
+def test_a_checkpoint_in_the_middle_that_is_held_does_not_stop_the_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Windows refuses to rename a folder while another program reads a file in it (#941)."""
+    from tysirai.train import checkpoint
+
+    recipe = _recipe(tmp_path, steps=6, checkpoint_every=2)
+    train(recipe, tmp_path / "whole", data=_data(), device="cpu")
+    real, held = checkpoint.replace, {"step-000000002"}
+
+    def refuse(source: Path, target: Path, seconds: float) -> None:
+        if target.name in held:
+            raise PermissionError(13, "held")
+        real(source, target, seconds)
+
+    monkeypatch.setattr(checkpoint, "replace", refuse)
+    said: list[str] = []
+    train(recipe, tmp_path / "run", data=_data(), device="cpu", progress=said.append)
+    folder = tmp_path / "run" / "checkpoints"
+    assert sorted(p.name for p in folder.iterdir()) == ["step-000000004", "step-000000006"]
+    assert _losses(tmp_path / "run") == _losses(tmp_path / "whole")
+    assert any("no checkpoint" in s and "virus scanner" in s for s in said)
+    held.add("step-000000006")  # the last one is needed
+    with pytest.raises(checkpoint.HeldCheckpointError, match="step-000000006"):
+        train(recipe, tmp_path / "last", data=_data(), device="cpu")
+
+
+def test_a_checkpoint_that_cannot_be_replaced_is_kept(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train import checkpoint
+
+    model = torch.nn.Linear(1, 1)
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.1)
+    schedule = torch.optim.lr_scheduler.ConstantLR(optimizer)
+    first = checkpoint.save(tmp_path, 1, model, optimizer, schedule)
+    before = (first / checkpoint.WEIGHTS).read_bytes()
+    real = checkpoint.replace
+
+    def refuse(source: Path, target: Path, seconds: float) -> None:
+        if source.suffix == ".tmp":
+            raise PermissionError(13, "held")
+        real(source, target, seconds)
+
+    with monkeypatch.context() as patch, torch.no_grad():
+        patch.setattr(checkpoint, "replace", refuse)
+        model.weight.add_(1)
+        with pytest.raises(checkpoint.HeldCheckpointError):
+            checkpoint.save(tmp_path, 1, model, optimizer, schedule)
+    assert (first / checkpoint.WEIGHTS).read_bytes() == before
+    checkpoint.save(tmp_path, 1, model, optimizer, schedule)
+    assert (first / checkpoint.WEIGHTS).read_bytes() != before
+    assert [p.name for p in tmp_path.iterdir()] == ["step-000000001"]
+
+
 def test_a_damaged_last_checkpoint_resumes_from_the_one_before(tmp_path: Path) -> None:
     from tysirai.train import checkpoint
 

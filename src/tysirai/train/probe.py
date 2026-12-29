@@ -64,7 +64,6 @@ Built on: scikit-learn, numpy, torch.
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 import tempfile
@@ -76,6 +75,7 @@ import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
+from tysirai.files import replace
 from tysirai.train.recipe import TrainSplit, training_data, val_on_test
 
 __all__ = ["HEAD", "ProbeData", "ProbeRecipe", "fit_probe", "is_probe_recipe", "load_probe_recipe"]
@@ -289,7 +289,7 @@ def fit_probe(
         (staging / "probe.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
         if target.exists():
             target.rmdir()  # empty, checked above; fails if another fit wrote into it since
-        os.rename(staging, target)  # fails if another fit created it since
+        replace(staging, target)  # fails if another fit created it since
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)
         raise

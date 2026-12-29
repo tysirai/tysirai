@@ -80,6 +80,7 @@ from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.data.arrays import ArrayError, read_array
 from tysirai.data.images import rgb
+from tysirai.files import replace
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
 from tysirai.train.losses import counted, make_loss, target_filter
@@ -319,12 +320,12 @@ def _train(
     elif main:  # from step 0 (also over a failed attempt): this model is the first one
         part = mark.with_name(mark.name + ".tmp")
         part.write_text(source + "\n", encoding="utf-8")
-        os.replace(part, mark)
+        replace(part, mark)
     graph = out / "graph.json"
     if main and not (restoring and graph.is_file()):  # the graph of a resume is the same one
         part = graph.with_name(graph.name + ".tmp")
         part.write_text(model._pinned_json(), encoding="utf-8", newline="\n")
-        os.replace(part, graph)
+        replace(part, graph)
     lists = _read_ids(recipe, data, val_data)  # read once: the bytes hashed are those used
     ids = {k: hashlib.sha256(v).hexdigest() for k, v in lists.items()}
     _check_ids(out / "ids.json", ids, restoring, main)
@@ -450,7 +451,7 @@ def _train(
         tmp = saved.with_name(saved.name + ".tmp")  # an interrupted write keeps the old file
         dump = json.dumps(recipe.model_dump(mode="json", by_alias=True), indent=2)
         tmp.write_text(dump + "\n", encoding="utf-8")
-        os.replace(tmp, saved)
+        replace(tmp, saved)
     attempt.begin(step)
     end = total if stop_after is None else min(total, step + stop_after)
     model.train()
@@ -664,19 +665,25 @@ def _train(
                     # sharded: every process takes part in gathering the whole state
                     full = checkpoint.full_state(inner, model, optimizer) if fsdp else None
                     if main:
-                        checkpoint.save(
-                            ckpt_dir,
-                            step,
-                            inner,
-                            optimizer,
-                            schedule,
-                            accelerator.scaler,
-                            accelerator.device,
-                            every,
-                            full=full,
-                            keep=kept,
-                            average=average,
-                        )
+                        try:
+                            checkpoint.save(
+                                ckpt_dir,
+                                step,
+                                inner,
+                                optimizer,
+                                schedule,
+                                accelerator.scaler,
+                                accelerator.device,
+                                every,
+                                full=full,
+                                keep=kept,
+                                average=average,
+                            )
+                        except checkpoint.HeldCheckpointError as exc:
+                            chosen_from = scored and recipe.select is not None
+                            if step == end or stopping or chosen_from:
+                                raise
+                            say(f"step {step}: no checkpoint, the training goes on: {exc}")
                     accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
                     say(
                         f"step {step}: loss {value:.4f}; data: {waited / timed:.2f} s of "
@@ -1093,7 +1100,7 @@ def _prefix_features(
     try:  # one staging file per call, written whole, then renamed
         with os.fdopen(handle, "wb") as stream:
             np.savez(stream, *[found[ref].numpy() for ref in boundary])  # arr_0, arr_1, ...
-        os.replace(tmp, path)
+        replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
@@ -1405,7 +1412,7 @@ def _check_ids(mark: Path, ids: dict[str, str], restoring: bool, write: bool = T
         return
     part = mark.with_name(mark.name + ".tmp")
     part.write_text(json.dumps(ids, indent=2, sort_keys=True) + "\n", encoding="utf-8")
-    os.replace(part, mark)
+    replace(part, mark)
 
 
 def select_ids(rows: Any, column: str, path: Path) -> Any:
@@ -1562,7 +1569,7 @@ def _cut_val(val_log: Path, step: int) -> None:
             kept.append(line)
     tmp = val_log.with_name(val_log.name + ".tmp")
     tmp.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n")
-    os.replace(tmp, val_log)
+    replace(tmp, val_log)
 
 
 def _to(inputs: Any, device: Any) -> Any:
@@ -1923,7 +1930,7 @@ def _cut_log(log: Path, step: int) -> None:
             raise TrainingError(f"{log}: line {i} is not the record of step {i}")
     tmp = log.with_name(log.name + ".tmp")
     tmp.write_text("".join(f"{line}\n" for line in kept), encoding="utf-8", newline="\n")
-    os.replace(tmp, log)  # the log is replaced whole or not at all
+    replace(tmp, log)  # the log is replaced whole or not at all
 
 
 def restore_error(model: GraphModel, recipe: Recipe, images: Any) -> float:

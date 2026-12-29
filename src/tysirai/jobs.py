@@ -41,6 +41,7 @@ from typing import Any
 from filelock import FileLock, Timeout
 
 from tysirai import service
+from tysirai.files import replace, retried
 from tysirai.service import NotFoundError, UsageError
 from tysirai.signals import exit_on_signals
 
@@ -93,27 +94,14 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-_ATTEMPTS = 10
-
-
-def _retried(action: Callable[[], Any]) -> Any:
-    """Run `action`, again for up to 0.2 s on `PermissionError`: on Windows a file cannot be
-    opened while another process replaces it, nor replaced while another process reads it, for
-    the moment of the other call. A file refused for longer is refused, so a listing of many
-    such files does not stall."""
-    for attempt in range(_ATTEMPTS):
-        try:
-            return action()
-        except PermissionError:
-            if attempt == _ATTEMPTS - 1:
-                raise
-            time.sleep(0.02)
-    raise AssertionError("unreachable")
+_HELD = 0.2
+"""Seconds to try again on a `job.json` that another process reads or replaces: short, so that a
+listing of many such files does not stall."""
 
 
 def _read(folder: Path) -> dict[str, Any]:
     data: dict[str, Any] = json.loads(
-        _retried(lambda: (folder / "job.json").read_text(encoding="utf-8"))
+        retried(lambda: (folder / "job.json").read_text(encoding="utf-8"), _HELD)
     )
     return data
 
@@ -121,7 +109,7 @@ def _read(folder: Path) -> dict[str, Any]:
 def _write(folder: Path, job: dict[str, Any]) -> None:
     part = folder / "job.json.part"
     part.write_text(json.dumps(job, indent=2, default=str), encoding="utf-8")
-    _retried(lambda: part.replace(folder / "job.json"))  # a reader never sees half a file
+    replace(part, folder / "job.json", _HELD)  # a reader never sees half a file
 
 
 def _update(

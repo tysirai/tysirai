@@ -5,7 +5,8 @@ the rest of the state (`state.pt`: step, optimizer, schedule, random states, and
 scaler of fp16 runs; in a run on several processes, the random states of each process; with
 `ema`, the averaged weights),
 written to a
-temporary folder first and renamed, so an interrupted save leaves the last good checkpoint.
+temporary folder first and renamed, so an interrupted save leaves the last good checkpoint. On
+Windows another program can hold a new file: see `HeldCheckpointError`.
 `state.pt` holds tensors and plain values only and is read with `weights_only=True`: no
 pickled object is ever loaded.
 
@@ -32,9 +33,12 @@ from safetensors.torch import load_file, save_file
 from torch import nn
 
 from tysirai.devices import get_rng_states, set_rng_states
+from tysirai.files import replace
 
 WEIGHTS = "model.safetensors"
 STATE = "state.pt"
+HELD = 10.0
+"""Seconds to try again to rename a checkpoint: a scan of several GB takes some."""
 
 
 def save(
@@ -83,9 +87,29 @@ def save(
         found = average.state_dict()  # with the number of its updates
         state["average"] = {k: v.detach().to("cpu", copy=True) for k, v in found.items()}
     torch.save(state, tmp / STATE)
-    shutil.rmtree(target, ignore_errors=True)
-    tmp.rename(target)
+    old = folder / f".step-{step:09d}.old"
+    shutil.rmtree(old, ignore_errors=True)
+    try:
+        if target.exists():  # kept until the new one is in place
+            replace(target, old, HELD)
+        try:
+            replace(tmp, target, HELD)
+        except OSError:
+            if old.exists():
+                replace(old, target, HELD)
+            raise
+    except PermissionError as exc:
+        shutil.rmtree(tmp, ignore_errors=True)
+        raise HeldCheckpointError(
+            f"the checkpoint {target} cannot be moved into place: another program, for example a "
+            "virus scanner or a search indexer, has one of its files open"
+        ) from exc
+    shutil.rmtree(old, ignore_errors=True)
     return target
+
+
+class HeldCheckpointError(PermissionError):
+    """A written checkpoint that the system does not let us rename."""
 
 
 class DamagedCheckpointError(ValueError):
