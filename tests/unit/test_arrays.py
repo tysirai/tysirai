@@ -354,7 +354,11 @@ def test_training_reads_the_arrays_of_the_evaluation(
         said_now: list[str] = []
         where = {"media": "depth", "target": "label"}
         if match is None:
-            evaluate(model, plan, device="cpu", store=store, progress=said_now.append)
+            run = evaluate(model, plan, device="cpu", store=store, progress=said_now.append)
+            meant = {"unit": spec.get("unit"), "missing": 0.0}
+            assert run.record["arrays"] == {
+                "D": {"depth": {"test": meant, "model": record["arrays"]["depth"]}}
+            }
             warned = [s for s in said_now if "may differ from the training: unit 'm'" in s]
             assert len(warned) == (name == "Unsaid"), said_now
             continue

@@ -111,7 +111,8 @@ name these splits.
 For a model trained on numeric arrays, `training.json` also has `arrays`: the unit and the missing
 value of the training data, or the unit of each field of a lidar scan. A test set with another unit
 or missing value is refused before the first batch ([dataset cards](../reference/dataset-cards.md),
-section 12).
+section 12). `run.json` has both descriptions in `arrays`, per dataset and medium (`test` and
+`model`, which is `null` for a model without the record); the id of the run does not change.
 
 When the model was trained on another dataset, a reviewed overlap report
 ([data](data.md), section 7) says which test images are also in its training data. `leak_check`
