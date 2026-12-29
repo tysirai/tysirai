@@ -36,9 +36,9 @@ tysirai models check ./my-model --json     # a local folder
 
 1. The card is checked first, with the checksums of every file of the set.
 2. The model runs on the inputs, and every expected output is compared:
-   - integer, boolean and text outputs must be equal;
-   - floating-point outputs must agree within the `atol` and `rtol` of the card for that output, and exactly when the card gives none;
-   - shapes and dtypes must be equal.
+    - integer, boolean and text outputs must be equal;
+    - floating-point outputs must agree within the `atol` and `rtol` of the card for that output, and exactly when the card gives none;
+    - shapes and dtypes must be equal.
 3. The command exits with 0 when every output agrees, and with 1 otherwise, listing the outputs that differ and the largest difference. An invalid name exits with 2.
 
 The command runs the model on CPU. On a GPU the outputs can differ by more than the tolerances of the card. On recent NVIDIA GPUs, PyTorch runs convolutions in TF32, a lower precision, by default. On an NVIDIA L4, the largest difference of the logits of `tysirai/TIAToolbox-ResNet18-PCam@v3` was 9.4e-4 by default and 4.8e-7 without TF32; the labels were equal in both cases. For an exact comparison on such a GPU, turn it off first:

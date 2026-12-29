@@ -247,7 +247,7 @@ outputs: {velocity: "net:velocity", sample: "restore:images"}
 8. **`generation.json`** in the saved model has the objective, the times of the data and of the noise, and the shape of a sample in the space of the model. For `ddpm` with the `linear` schedule it also has `beta_start` and `beta_end`; for a model without them the sampler takes 0.0001 and 0.02, which every number of steps had before they were written.
 9. **Own objectives.** A package adds one with an entry point of the group `tysirai.objectives`: a function or class that takes the settings and returns `(run, batch, draws) -> loss`, where `run(x, t)` runs the network and `draws` holds one random generator per row. `train.json` records the package in `plugins`.
 
-Not yet: FSDP2, a condition (a class, a text) and the moving average of the weights. The outputs of frozen nodes are not cached with an objective.
+Not yet: FSDP2 and a condition (a class, a text). The moving average of the weights is in Section 1.11. The outputs of frozen nodes are not cached with an objective.
 
 ### 1.9 Samples of a generative model
 
