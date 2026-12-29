@@ -171,7 +171,9 @@ the weights, and the FLOPs of one forward pass on the first sample of the protoc
 model and input shape (later runs with the same shape reuse it; the protocol is recorded), counted by
 `torch.utils.flop_counter` (operations outside PyTorch, such as Pillow resizing, are not
 counted). The count depends on the PyTorch version, which is recorded with it
-(`flops_counter`).
+(`flops_counter`). One multiply-add is two FLOPs. The fused kernels of PyTorch for attention and
+LSTM layers are off during the count, since the counter would take them as 0. A value kept by a
+version that counted in another way is measured again.
 
 `tysirai runs list` lists the runs of the store. To find the runs that used something:
 

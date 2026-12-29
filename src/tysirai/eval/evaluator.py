@@ -79,7 +79,7 @@ from tysirai.data.arrays import ArrayError, read_array
 from tysirai.data.images import rgb
 from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
-from tysirai.eval.complexity import complexity
+from tysirai.eval.complexity import METHOD, complexity
 from tysirai.eval.generated import draw_sets, encoder_of, score_generated
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.overlap_reports import Compared, Without, read_reports
@@ -1928,7 +1928,8 @@ def _complexity(
     if inputs is None:
         return None
     shape = list(next(iter(inputs.values())).shape)
-    key = canonical_hash({"model": identity, "input_shape": shape})  # FLOPs depend on the shape
+    # FLOPs depend on the shape, and a value of an older way to count is measured again
+    key = canonical_hash({"model": identity, "input_shape": shape, "method": METHOD})
     path = store.root / ".complexity" / f"{key[:16]}.json"
     if path.is_file():
         cached = json.loads(path.read_text(encoding="utf-8"))
