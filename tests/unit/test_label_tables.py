@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import io
+import zipfile
 from pathlib import Path
 from typing import Any
 
@@ -143,6 +144,64 @@ def test_a_table_in_a_matlab_file(where: Any) -> None:
             load_dataset(NAME, "test")
     with pytest.raises(ValueError, match="structure of a"):
         TreeEntry.model_validate(entry | {"path": "labels.csv"})
+
+
+def excel(*sheets: list[list[Any]]) -> bytes:
+    """A small `.xlsx`: a zip of XML files."""
+    main = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+    office = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+    buffer, names, links = io.BytesIO(), "", ""
+    with zipfile.ZipFile(buffer, "w") as book:
+        for i, sheet in enumerate(sheets, start=1):
+            rows = ""
+            for y, row in enumerate(sheet, start=1):
+                rows += f'<row r="{y}">'
+                for x, value in enumerate(row):
+                    if isinstance(value, str):
+                        text = f'r="{chr(65 + x)}{y}" t="inlineStr"><is><t>{value}</t></is>'
+                    elif value is not None:
+                        text = f'r="{chr(65 + x)}{y}"><v>{value}</v>'
+                    rows += "" if value is None else f"<c {text}</c>"
+                rows += "</row>"
+            data = f'<worksheet xmlns="{main}"><sheetData>{rows}</sheetData></worksheet>'
+            book.writestr(f"xl/worksheets/sheet{i}.xml", data)
+            names += f'<sheet name="s{i}" sheetId="{i}" r:id="r{i}"/>'
+            links += (
+                f'<Relationship Id="r{i}" Type="{office}/worksheet"'
+                f' Target="worksheets/sheet{i}.xml"/>'
+            )
+        book.writestr(
+            "xl/workbook.xml",
+            f'<workbook xmlns="{main}" xmlns:r="{office}"><sheets>{names}</sheets></workbook>',
+        )
+        package = "http://schemas.openxmlformats.org/package/2006/relationships"
+        root = f'<Relationship Id="r1" Type="{office}/officeDocument" Target="xl/workbook.xml"/>'
+        for path, inside in (("_rels/.rels", root), ("xl/_rels/workbook.xml.rels", links)):
+            book.writestr(path, f'<Relationships xmlns="{package}">{inside}</Relationships>')
+    return buffer.getvalue()
+
+
+def test_a_table_in_an_excel_file(where: Any) -> None:
+    pytest.importorskip("python_calamine")
+    first = [["A title"], [None, None, "Age", "Mean"], ["1.png ", None, 20, 21.5]]
+    second = [["2.png", None, 30]]  # another sheet, with fewer columns
+    table = {"of": "{split}/{A}", "columns": {"age": "C", "apparent": "D"}}
+    entry = {"path": "labels_{split}.xlsx", "table": table}
+    tree = [*TREE[:2], entry]
+    build(*where, tree=tree, more={"labels_test.xlsx": excel(first, second)})
+    service.data_scan([where[1]])
+    one, two = load_dataset(NAME, "test")
+    assert (one["age"], one["apparent"], two["age"], two["apparent"]) == (20, 21.5, 30, None)
+    for data, error in (
+        (excel([["1.png"]]), r"no column \['C', 'D'\]; it has \['A'\]"),
+        (excel([["1.png", None, 999, 1]]), "the row of test/1.png: age is '999'"),
+        (excel(first, first), "a second row"),
+        (b"no workbook", "not a readable Excel file"),
+    ):
+        build(*where, tree=tree, more={"labels_test.xlsx": data})
+        service.data_scan([where[1]])
+        with pytest.raises(DataNotFoundError, match=error):
+            load_dataset(NAME, "test")
 
 
 def test_labels_of_a_table_with_the_images_of_an_alternative(where: Any, tmp_path: Path) -> None:

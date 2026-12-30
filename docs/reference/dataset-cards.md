@@ -597,6 +597,9 @@ sha256:                               # the files beside the card that belong to
    card does not have and a missing column are errors. A table has an empty `split` in the list.
    A `.mat` file of MATLAB (before version 7.3) also needs `variable`, the structure that has one
    field per column: `table: {variable: images, of: "photos/{name}", columns: {year: year}}`.
+   The columns of an Excel file (`.xls`, `.xlsx`) are named by their letters:
+   `table: {of: "{A}", columns: {rated_age: D, rated_age_std: E}}`. All its sheets are read, with
+   the same columns, and a row that names no image, such as a title, is passed over.
 5. `protocols.yaml`, beside the card, has the protocols of the dataset. `tysirai evaluate MODEL
    --protocol org/dataset/age@v2` runs one. `tysirai data scan FOLDER --protocol age@v2` checks
    only the files that it needs, and records nothing; the exit code is 0 when one folder has all.

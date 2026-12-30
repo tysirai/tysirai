@@ -42,6 +42,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [pydantic](https://github.com/pydantic/pydantic) | MIT | core |
 | [pytest](https://docs.pytest.org/en/latest/) | MIT | dev |
 | [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/changelog.html) | MIT | dev |
+| [python-calamine](https://github.com/dimastbk/python-calamine) | MIT | data |
 | [PyYAML](https://pyyaml.org/) | MIT; MIT License | core |
 | [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) | MIT | text, report, ui |
 | [regex](https://github.com/mrabarnett/mrab-regex) | Apache-2.0 AND CNRI-Python | core |

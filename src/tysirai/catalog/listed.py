@@ -27,6 +27,7 @@ import re
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
+from itertools import zip_longest
 from pathlib import Path
 from string import Formatter
 from typing import Annotated, Any, Literal
@@ -146,9 +147,13 @@ class DatasetFiles(_Strict):
 Column = NonEmpty | list[NonEmpty | list[NonEmpty]]
 
 
+EXCEL = (".xls", ".xlsx")
+
+
 class LabelTable(_Strict):
-    """How a CSV or TSV file with a header, or a table in a MATLAB file, gives labels to the
-    images."""
+    """How a CSV or TSV file with a header, an Excel file, or a table in a MATLAB file, gives
+    labels to the images. The columns of an Excel file are named by their letters, `A`, `B`, and
+    all its sheets are read; a row that names no image, such as a title, is passed over."""
 
     of: NonEmpty
     """The path of the image of a row, for example `images/{split}/{file_name}`: each `{name}` is a
@@ -278,8 +283,11 @@ class Listed:
             used = {n for _, n, _, _ in Formatter().parse(table.of) if n} - parts.keys()
             used |= {name for column in table.columns.values() for name in _names(column)}
             rows: Iterable[dict[str, str]]
+            excel = path.endswith(EXCEL)
             if table.variable is not None:
                 fields, rows = _read_mat(root / path, table.variable, used)
+            elif excel:
+                fields, rows = _read_excel(root / path)
             else:
                 text = (root / path).read_text(encoding="utf-8-sig")
                 tab = Path(path).suffix == ".tsv"
@@ -288,10 +296,11 @@ class Listed:
             if lost := sorted(used - set(fields)):
                 raise ValueError(f"{path} has no column {lost}; it has {fields}")
             for number, row in enumerate(rows, start=2):
-                if (labels := out.get(table.of.format_map(row | parts))) is None:
+                image = table.of.format_map(row | parts)
+                if (labels := out.get(image)) is None:
                     continue  # an image of another split
                 for name, column in table.columns.items():
-                    where = f"{path}, line {number}"
+                    where = f"{path}, " + (f"the row of {image}" if excel else f"line {number}")
                     value = _cell(row, column, table.missing, name, layers[name], where)
                     if table.rows == "many":
                         labels.setdefault(name, []).append(value)
@@ -384,6 +393,39 @@ def _read_mat(
         raise ValueError(f"{path.name}: the columns {sorted(cells)} have other lengths")
     rows = zip(*cells.values(), strict=True)
     return fields, [dict(zip(cells, map(str, row), strict=True)) for row in rows]
+
+
+def _read_excel(path: Path) -> tuple[list[str], list[dict[str, str]]]:
+    """The letters of the columns of an Excel file, and the rows of all its sheets as text."""
+    try:
+        from python_calamine import CalamineError, CalamineWorkbook
+    except ImportError as exc:  # pragma: no cover - depends on the environment
+        raise ImportError(
+            f"{path.name} needs python-calamine: pip install 'tysirai[data]'"
+        ) from exc
+    try:
+        with CalamineWorkbook.from_path(str(path)) as book:
+            sheets = [
+                book.get_sheet_by_name(name, load_merged_cells=False).to_python(skip_empty_area=False)
+                for name in book.sheet_names
+            ]
+    except CalamineError as exc:
+        raise ValueError(f"{path.name} is not a readable Excel file: {exc}") from exc
+    rows = [[_excel_text(cell) for cell in row] for sheet in sheets for row in sheet]
+    letters: list[str] = []
+    for number in range(1, max(map(len, rows), default=0) + 1):
+        letter = ""
+        while number:
+            number, last = divmod(number - 1, 26)
+            letter = chr(65 + last) + letter
+        letters.append(letter)
+    # a sheet can have fewer columns than the widest one: its missing cells are empty
+    return letters, [dict(zip_longest(letters, row, fillvalue="")) for row in rows]
+
+
+def _excel_text(cell: Any) -> str:
+    """Excel has every number as a float: 3.0 is the text `3`."""
+    return str(int(cell) if isinstance(cell, float) and cell.is_integer() else cell).strip()
 
 
 def _names(column: Any) -> list[str]:
