@@ -282,7 +282,7 @@ def cmd_stage(options: argparse.Namespace) -> None:
             fidelity={
                 "set": FIDELITY,
                 "tolerances": {
-                    "faces": {"atol": 1},  # of 255: the rounding of the interpolation
+                    "faces": {"atol": 8},  # of 255; 4 measured between Windows and Linux
                     "found": {},
                     "landmarks": {"atol": 0.05},
                 }

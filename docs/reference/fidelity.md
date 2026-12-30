@@ -36,7 +36,7 @@ tysirai models check ./my-model --json     # a local folder
 
 1. The card is checked first, with the checksums of every file of the set.
 2. The model runs on the inputs, and every expected output is compared:
-    - integer, boolean and text outputs must be equal;
+    - integer, boolean and text outputs must be equal, except a `uint8` image to which the card gives a tolerance: the same crop differs by a few values of 255 between two versions of OpenCV;
     - floating-point outputs must agree within the `atol` and `rtol` of the card for that output, and exactly when the card gives none;
     - shapes and dtypes must be equal.
 3. The command exits with 0 when every output agrees, and with 1 otherwise, listing the outputs that differ and the largest difference. An invalid name exits with 2.
