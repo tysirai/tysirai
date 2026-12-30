@@ -89,6 +89,9 @@ To choose the fields, the samples and the parts yourself, write a small YAML fil
 `tysirai.load_dataset("my.yaml", split="train")`. The form is in
 [A protocol of your own](../reference/dataset-cards.md#16-a-protocol-of-your-own).
 
+Some releases have a JPEG photo whose file is cut short. It is not left out and not an error: the
+part that is there is read, the missing part is grey, and a `DamagedImageWarning` names the file.
+
 ### 2.1 Several datasets, and random parts
 
 A list of datasets gives one table. `needs` names the fields; without it, the samples have the

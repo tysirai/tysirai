@@ -171,7 +171,8 @@ def _read(name: str, split: str) -> tuple[dict[str, Any], Hashes]:
         raise ValueError(f"{name}: comparing needs one image per sample, the card has {fields}")
     source = resolve_split(name, split, registry=registry, needs=fields)
     data = read_split(source, registry).select_columns(["sample_id", fields[0]])
-    data = data.cast_column(fields[0], datasets.Image())  # a parquet copy can hold plain bytes
+    if not isinstance(data.features[fields[0]], datasets.Image):
+        data = data.cast_column(fields[0], datasets.Image())  # a parquet copy can hold plain bytes
     hashes = hash_images((row["sample_id"], row[fields[0]]) for row in data)
     head = {"dataset": f"{card.name}@{card.version}", "split": split, "n": len(hashes.ids)}
     return head | {"card_sha256": canonical_hash(card.model_dump(mode="json"))}, hashes

@@ -611,6 +611,8 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
     """A folder of images: one row per file of the split, the fields from the label reader."""
     import datasets
 
+    from tysirai.data.photos import Photo
+
     card, copy, split = source.card, source.copy, source.split
     variant = card.variants[copy.variant]
     rels = list(source.files)
@@ -669,7 +671,7 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
     data = datasets.Dataset.from_dict(columns)
     for name, kind in card.media.items():
         if kind == "image" and name in names:
-            data = data.cast_column(name, datasets.Image())
+            data = data.cast_column(name, Photo())
     return data.select_columns(["sample_id", *names])
 
 
@@ -677,6 +679,8 @@ def _read_records(source: SplitSource, paths: list[Path]) -> Any:
     """Rows from the records reader of the variant; image fields become images of the files
     of the split, checked like every other file, and so are the files of arrays and scans."""
     import datasets
+
+    from tysirai.data.photos import Photo
 
     card, copy, split = source.card, source.copy, source.split
     variant = card.variants[copy.variant]
@@ -710,7 +714,7 @@ def _read_records(source: SplitSource, paths: list[Path]) -> Any:
     data = datasets.Dataset.from_dict(columns)
     for name, kind in card.samples.media.items():
         if kind == "image" and name in variant.columns:
-            data = data.cast_column(name, datasets.Image())
+            data = data.cast_column(name, Photo())
     return data.select_columns(["sample_id", *variant.columns, *more])
 
 
