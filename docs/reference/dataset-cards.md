@@ -490,7 +490,7 @@ archives:
 | `into` | Folder for the content; it can use the parts of the name. |
 | `strip` | First folder inside the archive that is left out. |
 | `flat` | `true`: only the file names count, the folders inside the archive are left out. |
-| `only` | `listed`: only the files that the list of the card names, for a dataset that uses a part of a larger release. |
+| `only` | `listed`: only the files that the list of the card names, for a dataset that uses a part of a larger release; the names must be readable. `tree`: only the files with a place in the folder tree, which leaves out what a computer added to the archive, such as `__MACOSX`. |
 
 1. No file is replaced or deleted. A file with another content stops the command.
 2. A download gets its name only when its SHA-256 is that of the card. A second call continues
@@ -573,6 +573,9 @@ sha256:                               # the files beside the card that belong to
    second image of the same sample, which is another medium of the card, such as the face that the
    authors cut out.
 
+   A label can also come from several parts of a name. `labels` then gives the parts of each layer:
+   `labels: {age: age, box: [x1, y1, x2, y2]}`.
+
    Labels in a CSV or TSV file with a header have a place with `table`:
 
    ```yaml
@@ -602,6 +605,26 @@ sha256:                               # the files beside the card that belong to
    The columns of an Excel file (`.xls`, `.xlsx`) are named by their letters:
    `table: {of: "{A}", columns: {rated_age: D, rated_age_std: E}}`. All its sheets are read, with
    the same columns, and a row that names no image, such as a title, is passed over.
+   A text file without a header needs `header: false`, and its columns have letters too. `C:BT` is
+   a list of all columns from `C` to `BT`. `separator` (`comma`, `tab` or `blanks`) says what is
+   between the columns, when it is not a comma in a `.csv` file, blanks in a `.txt` file without a
+   header, and a tab in others. Some releases have the names, the ages and other labels in
+   files of their own, where line 7 of each is the same image. `beside` puts them side by side:
+
+   ```yaml
+   tree:
+     - path: "list/{split}_name.txt"      # one column, A
+       table:
+         of: "{split}/{A}"
+         header: false
+         beside: ["list/{split}_age.txt", "list/{split}_votes.txt"]
+         columns: {age: B, votes: "C:F"}
+     - {path: "list/{split}_age.txt"}
+     - {path: "list/{split}_votes.txt"}
+   ```
+
+   Files with other numbers of lines are an error. In a `.mat` file a cell can have several numbers,
+   such as a box; its label is a list.
 5. `protocols.yaml`, beside the card, has the protocols of the dataset. `tysirai evaluate MODEL
    --protocol org/dataset/age@v2` runs one. `tysirai data scan FOLDER --protocol age@v2` checks
    only the files that it needs, and records nothing; the exit code is 0 when one folder has all.

@@ -27,7 +27,7 @@ import re
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
 from functools import lru_cache
-from itertools import zip_longest
+from itertools import chain, zip_longest
 from pathlib import Path
 from string import Formatter
 from typing import Annotated, Any, Literal
@@ -38,7 +38,17 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from tysirai.core.schema import load_yaml
 from tysirai.hosts.integrity import check_relative
 
-__all__ = ["Alternative", "Archive", "DatasetFiles", "EarlierVersion", "Listed", "file_code", "name_pattern", "read_listed", "read_tree"]
+__all__ = [
+    "Alternative",
+    "Archive",
+    "DatasetFiles",
+    "EarlierVersion",
+    "Listed",
+    "file_code",
+    "name_pattern",
+    "read_listed",
+    "read_tree",
+]
 
 TREE_FILE = "files.yaml"
 Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
@@ -156,22 +166,31 @@ EXCEL = (".xls", ".xlsx")
 
 
 class LabelTable(_Strict):
-    """How a CSV or TSV file with a header, an Excel file, or a table in a MATLAB file, gives
-    labels to the images. The columns of an Excel file are named by their letters, `A`, `B`, and
-    all its sheets are read; a row that names no image, such as a title, is passed over."""
+    """How a text file (CSV, TSV), an Excel file, or a table in a MATLAB file, gives labels to the
+    images. The columns of an Excel file, and of a text file without a header, are named by their
+    letters, `A`, `B`. All sheets of an Excel file are read; a row that names no image, such as a
+    title, is passed over."""
 
     of: NonEmpty
     """The path of the image of a row, for example `images/{split}/{file_name}`: each `{name}` is a
     part of the path of the table, or a column."""
     columns: dict[NonEmpty, Column] = Field(min_length=1)
     """Layer to column. A list of columns gives a list, such as a box from `[x1, y1, x2, y2]`, and
-    points are a list of pairs."""
+    points are a list of pairs. `C:BT` is all columns from one letter to another."""
     rows: Literal["one", "many"] = "one"
     """`many`: an image has several rows, and its labels are lists, such as the votes of people."""
     missing: tuple[str, ...] = ()
     """The texts that mean no value, such as `-1`; an empty cell always does."""
     variable: NonEmpty | None = None
     """Of a `.mat` file: the structure with one field per column."""
+    header: bool = True
+    """False for a text file whose first line is a row."""
+    separator: Literal["comma", "tab", "blanks"] | None = None
+    """What is between the columns of a text file, when it is not a comma in a `.csv` file, blanks
+    in a `.txt` file without a header, and a tab in others."""
+    beside: list[NonEmpty] = Field(default_factory=list)
+    """Files without a header whose lines belong to the lines of this one: their columns follow,
+    in this order. `{part}` is a part of the path of the table."""
 
 
 class TreeEntry(_Strict):
@@ -183,8 +202,9 @@ class TreeEntry(_Strict):
     such as `001A02`."""
     field: NonEmpty | list[NonEmpty] | None = None
     """The media or layers that the files hold."""
-    labels: Literal["in the name"] | None = None
-    """The parts with the name of a layer are its labels."""
+    labels: Literal["in the name"] | dict[NonEmpty, Column] | None = None
+    """`in the name`: the parts with the name of a layer are its labels. Or layer to part, where a
+    list of parts gives a list, such as a box from `[x1, y1, x2, y2]`."""
     read: NonEmpty | None = None
     """The function that reads the layer `field` from the file, for example `points.pts@1`. The
     file belongs to the image whose name has the same parts and the same text at each `*`. `file`
@@ -202,7 +222,40 @@ class TreeEntry(_Strict):
             raise ValueError("table: its columns name the layers, so no field, labels or read")
         if self.table is not None and (self.table.variable is None) == self.path.endswith(".mat"):
             raise ValueError("table: `variable` names the structure of a .mat file, of no other")
+        if (table := self.table) is not None:
+            excel = self.path.endswith(EXCEL)
+            if not table.header and (excel or table.variable):
+                raise ValueError("table: `header: false` is for a text file")
+            if table.separator == "blanks" and table.header:
+                raise ValueError("table: `separator: blanks` is for a file with `header: false`")
+            if table.beside and table.header:
+                raise ValueError("table: `beside` is for text files with `header: false`")
+            if excel or not table.header:
+                table.columns = {name: _letters(c) for name, c in table.columns.items()}
         return self
+
+
+def _letters(column: Any) -> Any:
+    """A column, with `C:E` as the list `C`, `D`, `E`."""
+    if not isinstance(column, str):
+        return [_letters(part) for part in column]
+    if (ends := re.fullmatch("([A-Z]+):([A-Z]+)", column)) is None:
+        return column
+    first, last = (
+        sum((ord(c) - 64) * 26**i for i, c in enumerate(reversed(e))) for e in ends.groups()
+    )
+    if first >= last:
+        raise ValueError(f"table: {column} is not a range of columns")
+    return [_letter(number) for number in range(first, last + 1)]
+
+
+def _letter(number: int) -> str:
+    """The name of a column in Excel: 1 is `A`, 27 is `AA`."""
+    letter = ""
+    while number:
+        number, last = divmod(number - 1, 26)
+        letter = chr(65 + last) + letter
+    return letter
 
 
 def name_pattern(text: str, words: Collection[str] = ()) -> re.Pattern[str]:
@@ -263,11 +316,13 @@ class Listed:
         entry, found = next(fits, (None, None))
         if entry is None or found is None or entry.labels is None:
             return {}
-        out: dict[str, Any] = {}
-        for name, text in found.groupdict().items():
-            if (layer := layers.get(name)) is not None:
-                out[name] = _label(text, name, layer, path)
-        return out
+        parts = found.groupdict()
+        named = entry.labels if isinstance(entry.labels, dict) else {n: n for n in parts}
+        return {
+            name: _cell(parts, column, (), name, layers[name], path)
+            for name, column in named.items()
+            if name in layers
+        }
 
     def tables(self, paths: Iterable[str]) -> dict[str, TreeEntry]:
         """Those of `paths` that are tables with labels."""
@@ -287,20 +342,22 @@ class Listed:
             parts: dict[str, str] = dict(t for t in found[1] if isinstance(t, tuple))
             used = {n for _, n, _, _ in Formatter().parse(table.of) if n} - parts.keys()
             used |= {name for column in table.columns.values() for name in _names(column)}
-            rows: Iterable[dict[str, str]]
+            rows: Iterable[dict[str, Any]]
             excel = path.endswith(EXCEL)
             if table.variable is not None:
                 fields, rows = _read_mat(root / path, table.variable, used)
             elif excel:
                 fields, rows = _read_excel(root / path)
+            elif not table.header:
+                files = [path, *(p.format_map(parts) for p in table.beside)]
+                fields, rows = _read_lines(root, files, table.separator)
             else:
                 text = (root / path).read_text(encoding="utf-8-sig")
-                tab = Path(path).suffix == ".tsv"
-                rows = csv.DictReader(io.StringIO(text), delimiter="\t" if tab else ",")
+                rows = csv.DictReader(io.StringIO(text), delimiter=_between(path, table.separator))
                 fields = [*(rows.fieldnames or [])]
             if lost := sorted(used - set(fields)):
                 raise ValueError(f"{path} has no column {lost}; it has {fields}")
-            for number, row in enumerate(rows, start=2):
+            for number, row in enumerate(rows, start=1 + table.header):
                 image = table.of.format_map(row | parts)
                 if (labels := out.get(image)) is None:
                     continue  # an image of another split
@@ -378,10 +435,9 @@ def read_tree(folder: Path, card: str) -> dict[str, Any]:
     return data
 
 
-def _read_mat(
-    path: Path, variable: str, used: set[str]
-) -> tuple[list[str], list[dict[str, str]]]:
-    """The fields of a structure in a MATLAB file, and its rows with the fields `used` as text."""
+def _read_mat(path: Path, variable: str, used: set[str]) -> tuple[list[str], list[dict[str, Any]]]:
+    """The fields of a structure in a MATLAB file, and its rows with the fields `used` as text; a
+    cell with several numbers, such as a box, is a list of texts."""
     try:
         from scipy.io import loadmat
     except ImportError as exc:  # pragma: no cover - depends on the environment
@@ -397,7 +453,41 @@ def _read_mat(
     if len({len(c) for c in cells.values()}) > 1:
         raise ValueError(f"{path.name}: the columns {sorted(cells)} have other lengths")
     rows = zip(*cells.values(), strict=True)
-    return fields, [dict(zip(cells, map(str, row), strict=True)) for row in rows]
+    return fields, [dict(zip(cells, map(_mat_text, row), strict=True)) for row in rows]
+
+
+def _mat_text(cell: Any) -> str | list[str]:
+    if (values := getattr(cell, "reshape", None)) is None:
+        return str(cell)
+    return [str(v) for v in values(-1).tolist()] or ""
+
+
+def _between(path: str, separator: str | None) -> str:
+    comma = separator == "comma" or (separator is None and path.endswith(".csv"))
+    return "," if comma else "\t"
+
+
+def _read_lines(
+    root: Path, paths: list[str], separator: str | None
+) -> tuple[list[str], list[dict[str, str]]]:
+    """The letters of the columns of text files without a header, side by side, and their rows."""
+    files: list[list[list[str]]] = []
+    for path in paths:
+        if not (root / path).is_file():
+            raise ValueError(f"{path} is missing")
+        lines = (root / path).read_text(encoding="utf-8-sig").splitlines()
+        blanks = separator == "blanks" or (separator is None and path.endswith(".txt"))
+        reader = csv.reader(lines, delimiter=_between(path, separator))
+        files.append([line.split() for line in lines] if blanks else [*reader])
+    if len({len(f) for f in files}) > 1:
+        raise ValueError(f"{paths} have other numbers of lines: {[len(f) for f in files]}")
+    widths = [max(map(len, f), default=0) for f in files]
+    for path, file, width in zip(paths, files, widths, strict=True):
+        if short := [i for i, row in enumerate(file, start=1) if len(row) != width]:
+            raise ValueError(f"{path}, line {short[0]}: a column is missing")
+    letters = [_letter(n) for n in range(1, sum(widths) + 1)]
+    rows = zip(*files, strict=True)
+    return letters, [dict(zip(letters, chain(*row), strict=True)) for row in rows]
 
 
 def _read_excel(path: Path) -> tuple[list[str], list[dict[str, str]]]:
@@ -411,19 +501,15 @@ def _read_excel(path: Path) -> tuple[list[str], list[dict[str, str]]]:
     try:
         with CalamineWorkbook.from_path(str(path)) as book:
             sheets = [
-                book.get_sheet_by_name(name, load_merged_cells=False).to_python(skip_empty_area=False)
+                book.get_sheet_by_name(name, load_merged_cells=False).to_python(
+                    skip_empty_area=False
+                )
                 for name in book.sheet_names
             ]
     except CalamineError as exc:
         raise ValueError(f"{path.name} is not a readable Excel file: {exc}") from exc
     rows = [[_excel_text(cell) for cell in row] for sheet in sheets for row in sheet]
-    letters: list[str] = []
-    for number in range(1, max(map(len, rows), default=0) + 1):
-        letter = ""
-        while number:
-            number, last = divmod(number - 1, 26)
-            letter = chr(65 + last) + letter
-        letters.append(letter)
+    letters = [_letter(n) for n in range(1, max(map(len, rows), default=0) + 1)]
     # a sheet can have fewer columns than the widest one: its missing cells are empty
     return letters, [dict(zip_longest(letters, row, fillvalue="")) for row in rows]
 
@@ -438,7 +524,7 @@ def _names(column: Any) -> list[str]:
 
 
 def _cell(
-    row: dict[str, str], column: Any, missing: tuple[str, ...], name: str, layer: Any, where: str
+    row: dict[str, Any], column: Any, missing: tuple[str, ...], name: str, layer: Any, where: str
 ) -> Any:
     """The label of one row; of several columns, None when one of them has no value."""
     if not isinstance(column, str):
@@ -446,6 +532,8 @@ def _cell(
         return None if any(part is None for part in parts) else parts
     if (cell := row[column]) is None:
         raise ValueError(f"{where}: a column is missing")
+    if isinstance(cell, list):
+        return None if {*missing} & {*cell} else [_label(text, name, layer, where) for text in cell]
     return None if cell == "" or cell in missing else _label(cell, name, layer, where)
 
 

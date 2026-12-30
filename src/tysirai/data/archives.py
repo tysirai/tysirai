@@ -81,8 +81,9 @@ class Entry(_Strict):
     """First folder inside the archive that is left out."""
     flat: bool = False
     """Only the file names count; the folders inside the archive are left out."""
-    only: Literal["listed"] | None = None
-    """`listed`: only the files of the list of the card, whose names must be readable."""
+    only: Literal["listed", "tree"] | None = None
+    """`listed`: only the files of the list of the card, whose names must be readable. `tree`: only
+    the files that have a place in the folder tree, so not those that a computer added."""
 
     @model_validator(mode="after")
     def _check(self) -> Entry:
@@ -114,6 +115,14 @@ class Release:
     alternatives: dict[str, Alternative] = field(default_factory=dict)
     listed: frozenset[str] = frozenset()
     """The paths of the list of the card, when an entry has `only: listed`."""
+    places: tuple[re.Pattern[str], ...] = ()
+    """The places of the folder tree."""
+
+    def takes(self, entry: Entry, path: str) -> bool:
+        """Whether a file of an archive of `entry` is extracted."""
+        if entry.only == "tree":
+            return any(place.fullmatch(path) for place in self.places)
+        return entry.only is None or path in self.listed
 
     def alternative(self, name: str) -> Release:
         """The release with the archives of an alternative in place of the official ones."""
@@ -171,21 +180,24 @@ def read(name: str) -> Release:
         for other in others.values():
             for key in other.archives:
                 _name(key)
-        entries = [Entry.model_validate(e) for e in read_tree(folder, label).get("archives") or []]
+        files = read_tree(folder, label)
+        entries = [Entry.model_validate(e) for e in files.get("archives") or []]
+        tree = [str(e["path"]) for e in files.get("tree") or []]
         terms, acquire = card.get("license") or {}, card.get("acquire") or {}
         paths: frozenset[str] = frozenset()
-        if any(e.only for e in entries):
+        if any(e.only == "listed" for e in entries):
             header, lines = read_table(folder / str((card.get("files") or {}).get("list")))
             if "path" not in header:
                 raise ValueError("only: listed needs a list with readable names")
             paths = frozenset(line[header.index("path")] for line in lines)
         return Release(
             label, str(terms.get("name")), str(acquire.get("source")), archives, entries, others,
-            paths,
+            paths, tuple(name_pattern(p, re.findall(r"\{(\w+)", p)) for p in tree),
         )  # fmt: skip
     except (
         AttributeError,
         EOFError,
+        KeyError,
         OSError,
         TypeError,
         ValueError,
@@ -368,7 +380,7 @@ def plan_extract(release: Release, source: Path, target: Path) -> Plan:
         )
         for name, size in inside:
             path = _path(name, entry, parts, archive.name)
-            if path is None or (entry.only and path not in release.listed):
+            if path is None or not release.takes(entry, path):
                 continue
             if (other := owner.setdefault(path.lower(), archive.name)) != archive.name:
                 raise ArchiveError(f"{archive.name} and {other} both have {path}")

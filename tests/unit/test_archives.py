@@ -160,6 +160,20 @@ def test_only_listed_files_and_a_single_file(tmp_path: Path) -> None:
         Entry.model_validate({"name": "a.csv", "use": "copy", "only": "listed"})
 
 
+def test_only_files_with_a_place_in_the_tree(tmp_path: Path) -> None:
+    source = tmp_path / "in"
+    source.mkdir()
+    inside = {"a/x1.jpg": b"1", "__MACOSX/a/._x1.jpg": b"2", "a/.DS_Store": b"3", "a.csv": b"4"}
+    (source / "all.zip").write_bytes(zipped(inside))
+    name = card(tmp_path, {}, {"name": "all.zip", "use": "extract", "only": "tree"})
+    path = tmp_path / "Toy/files.yaml"
+    files = yaml.safe_load(path.read_text(encoding="utf-8"))
+    tree = [{"path": "{folder}/{word}.jpg"}, {"path": "a.csv"}]
+    path.write_text(yaml.safe_dump(files | {"tree": tree}), encoding="utf-8")
+    assert service.data_extract(name, source, tmp_path / "out", yes=True)["done"]
+    assert written(tmp_path / "out") == {"a/x1.jpg": b"1", "a.csv": b"4"}
+
+
 def test_an_archive_without_an_address(tmp_path: Path, web: dict[str, bytes]) -> None:
     data = zipped({"x": b"1"})
     name, to = card(tmp_path, {"part1.zip": data}), tmp_path / "in"

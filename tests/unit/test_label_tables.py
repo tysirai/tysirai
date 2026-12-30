@@ -16,7 +16,7 @@ from test_listed_cards import catalog, sha, write  # noqa: F401  (fixture)
 from tysirai import service
 from tysirai.catalog.cards import CardError, DatasetCard
 from tysirai.catalog.listed import TreeEntry, file_code
-from tysirai.data.functions import crop_box
+from tysirai.data.functions import age_of_matlab_date, crop_box
 from tysirai.data.loaders import DataNotFoundError, load_dataset
 
 NAME = "lab/Tables@v1"
@@ -121,17 +121,20 @@ def test_a_table_in_a_matlab_file(where: Any) -> None:
         "file": np.array(["1.png", "2.png"], dtype=object),
         "years": np.array([20, 30], np.uint8),
         "mean": np.array([21.5, np.nan]),
+        "place": np.array([[1.5, 2, 3, 4], [1, 2, 3, np.inf]], dtype=object),
     }
+    images["place"] = np.array([np.array(p, float) for p in images["place"]] + [0], object)[:2]
     buffer = io.BytesIO()
     savemat(buffer, {"images": images, "other": [1, 2]})
-    table = {"of": "{split}/{file}", "variable": "images", "missing": ["nan"]}
-    columns = {"age": "years", "apparent": "mean"}
+    table = {"of": "{split}/{file}", "variable": "images", "missing": ["nan", "inf"]}
+    columns = {"age": "years", "apparent": "mean", "box": "place"}
     entry = {"path": "labels_{split}.mat", "table": table | {"columns": columns}}
     more = {"labels_test.mat": buffer.getvalue()}
     build(*where, tree=[*TREE[:2], entry], more=more)
     service.data_scan([where[1]])
     one, two = load_dataset(NAME, "test")
     assert (one["age"], one["apparent"], two["age"], two["apparent"]) == (20, 21.5, 30, None)
+    assert (one["box"], two["box"]) == ([1.5, 2, 3, 4], None)
     for change, error in (
         ({"variable": "pictures"}, "no structure 'pictures'"),
         ({"variable": "other"}, "no structure 'other'"),
@@ -144,6 +147,12 @@ def test_a_table_in_a_matlab_file(where: Any) -> None:
             load_dataset(NAME, "test")
     with pytest.raises(ValueError, match="structure of a"):
         TreeEntry.model_validate(entry | {"path": "labels.csv"})
+
+
+def test_the_age_on_a_matlab_date() -> None:
+    birth = 723672  # 6 May 1981
+    assert [age_of_matlab_date(birth, y) for y in (1980, 1981, 2010, 2099)] == [None, 0, 29, None]
+    assert age_of_matlab_date(birth + 90, 2010) == 28 and age_of_matlab_date(0, 2010) is None
 
 
 def excel(*sheets: list[list[Any]]) -> bytes:
@@ -202,6 +211,64 @@ def test_a_table_in_an_excel_file(where: Any) -> None:
         service.data_scan([where[1]])
         with pytest.raises(DataNotFoundError, match=error):
             load_dataset(NAME, "test")
+
+
+def test_text_files_without_a_header(where: Any) -> None:
+    table = {"of": "{split}/{A}", "header": False, "beside": ["l/{split}_age.txt", "l/{split}.txt"]}
+    entry = {
+        "path": "l/{split}_name.txt",
+        "table": table | {"columns": {"age": "B", "votes": "C:E"}},
+    }
+    tree = [*TREE[:2], entry, *({"path": path} for path in table["beside"])]
+    more = {
+        "l/test_name.txt": b"1.png\n2.png\n", "l/test_age.txt": b"20\n30\n",
+        "l/test.txt": b"1 2 3\n4 5.5 6\n",
+    }  # fmt: skip
+    build(*where, tree=tree, more=more)
+    (copy,) = service.data_scan([where[1]])["copies"]
+    assert copy["extra"] == []
+    one, two = load_dataset(NAME, "test", needs=["age", "votes"])
+    assert (one["age"], one["votes"], two["age"], two["votes"]) == (20, [1, 2, 3], 30, [4, 5.5, 6])
+    for change, error in (
+        ({"l/test_age.txt": b"20\n"}, r"other numbers of lines: \[2, 1, 2\]"),
+        ({"l/test.txt": b"1 2 3\n4 5\n"}, r"l/test\.txt, line 2: a column is missing"),
+        ({"l/test_age.txt": b"20\n999\n"}, "line 2: age is '999'"),
+    ):
+        build(*where, tree=tree, more=more | change)
+        service.data_scan([where[1]])
+        with pytest.raises(DataNotFoundError, match=error):
+            load_dataset(NAME, "test")
+    for wrong, error in (
+        ({"path": "l.xlsx"}, "is for a text file"),
+        ({"table": entry["table"] | {"header": True}}, "beside"),
+        ({"table": entry["table"] | {"header": True, "separator": "blanks"}}, "blanks"),
+        ({"table": entry["table"] | {"columns": {"votes": "E:C"}}}, "not a range"),
+    ):
+        with pytest.raises(ValueError, match=error):
+            TreeEntry.model_validate(entry | wrong)
+    wide = {"path": "a.xls", "table": {"of": "{A}", "columns": {"votes": "Y:AB"}}}
+    found = TreeEntry.model_validate(wide).table
+    assert found is not None and found.columns == {"votes": ["Y", "Z", "AA", "AB"]}
+
+
+@pytest.mark.parametrize(
+    ("separator", "path", "text"),
+    [("blanks", "a.csv", "1.png 20"), ("comma", "a.txt", "1.png,20"), (None, "a.csv", "1.png,20"),
+     (None, "a.txt", "1.png 20"), (None, "a.tsv", "1.png\t20"), ("tab", "a.csv", "1.png\t20")],
+)  # fmt: skip
+def test_what_is_between_the_columns(where: Any, separator: str, path: str, text: str) -> None:
+    table = {"of": "test/{A}", "header": False, "separator": separator, "columns": {"age": "B"}}
+    build(*where, tree=[*TREE[:2], {"path": path, "table": table}], more={path: text.encode()})
+    service.data_scan([where[1]])
+    assert load_dataset(NAME, "test", needs=["age"])["age"][:] == [20, None]
+
+
+def test_a_label_from_several_parts_of_a_name(where: Any) -> None:
+    labels = {"age": "n", "box": ["n", "n", "n", "n"], "points": [["n", "n"]]}
+    build(*where, tree=[TREE[0] | {"labels": labels}, TREE[1]])
+    service.data_scan([where[1]])
+    two = load_dataset(NAME, "test")[1]
+    assert (two["age"], two["box"], two["points"]) == (2, [2, 2, 2, 2], [[2, 2]])
 
 
 def test_labels_of_a_table_with_the_images_of_an_alternative(where: Any, tmp_path: Path) -> None:

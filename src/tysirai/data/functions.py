@@ -6,6 +6,7 @@ Built on: Pillow.
 
 from __future__ import annotations
 
+import datetime as dt
 import re
 from typing import Any
 
@@ -64,6 +65,18 @@ def read_xy(data: bytes) -> list[list[float]]:
     if not points or any(len(p) != 2 for p in points):
         raise ValueError("not a file with one x y per line")
     return points
+
+
+@register_function("age.matlab_date@1")
+def age_of_matlab_date(birth: float, year: int, largest: int = 100) -> int | None:
+    """The age in whole years on 1 July of `year`, from a birth date as the day number of MATLAB,
+    the rule of the authors of IMDB-WIKI. No value for an age that is negative or over `largest`,
+    which a wrong date gives."""
+    if not 366 < birth < 800000:
+        return None
+    born = dt.date.fromordinal(int(birth) - 366)  # MATLAB counts from the year 0
+    age = int(year) - born.year - ((born.month, born.day) > (7, 1))
+    return age if 0 <= age <= largest else None
 
 
 @register_function("number.round@1")
