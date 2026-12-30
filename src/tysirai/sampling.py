@@ -7,9 +7,10 @@
    from its own CPU generator, so it does not depend on the batch, the part or the shard.
 2. The samples are written in parts of `PART`, `part-<K>.arrow`, with the columns `seed` and
    `sample`: a PNG image when the data are images, else a float32 array.
-3. `sample.json` (`sample/1`) has what gives the samples (model, solver, steps, seeds, precision),
-   and in `made_by` the parts of each call with its device, code and environment. A part counts
-   as finished when it is listed there, so one that was cut off is drawn again.
+3. `sample.json` (`sample/1`) has what gives the samples (model, solver, steps, seeds, precision,
+   and the step of a training checkpoint), and in `made_by` the parts of each call with its
+   device, code and environment. A part counts as finished when it is listed there, so one that
+   was cut off is drawn again.
 
 Built on: diffusers (the solvers), datasets and pyarrow (the parts), filelock.
 """
@@ -40,10 +41,26 @@ SOLVERS = {"flow_matching": "euler", "ddpm": "ancestral"}
 PRECISIONS = {"no": None, "fp16": torch.float16, "bf16": torch.bfloat16}
 """The dtype of `torch.autocast` around the network, by the names of the recipes."""
 NAME = "sample.json"
+GENERATION = "generation.json"
+"""What a sampler must know of the training, beside a generative model and in its run folder."""
 
 
 class SamplingError(RuntimeError):
     """The model is not generative, or the folder has other samples."""
+
+
+def not_generative(model: GraphModel) -> str:
+    """Why `model`, which has no `generation`, cannot be sampled."""
+    said = f"{model.loaded_from or 'the model'} is not generative: "
+    if model.checkpoint is None:
+        return said + (
+            f"it has no {GENERATION}, which `tysirai train` writes beside a model trained with an "
+            "objective"
+        )
+    return said + (
+        f"its run folder has no {GENERATION}, which `tysirai train` writes for a recipe with an "
+        "objective; a run started by an older version has it after its training is resumed or done"
+    )
 
 
 class Sampler:
@@ -67,10 +84,7 @@ class Sampler:
         self.dtype = PRECISIONS[precision]
         record = model.generation
         if record is None:
-            raise SamplingError(
-                f"{model.loaded_from or 'the model'} is not generative: it has no generation.json, "
-                "which `tysirai train` writes beside a model trained with an objective"
-            )
+            raise SamplingError(not_generative(model))
         if record.get("schema") != "generation/1":
             raise SamplingError(f"generation.json: unknown schema {record.get('schema')!r}")
         self.model, self.steps, self.shape = model, steps, list(record["shape"])
@@ -280,6 +294,8 @@ def sample(
         "solver": sampler.solver, "steps": steps, "first_seed": first_seed, "n": n, "part": PART,
         "column": "image" if sampler.image else "array", "precision": found,
     }  # fmt: skip
+    if model.checkpoint is not None:
+        gives["checkpoint"] = {"step": model.checkpoint["step"]}
     gives = json.loads(json.dumps(gives))
 
     out = Path(out)

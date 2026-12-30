@@ -73,6 +73,7 @@ from tysirai.catalog.selection import split_name
 from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.source import in_use as catalog_in_use
 from tysirai.catalog.source import revision as catalog_revision
+from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
@@ -152,9 +153,10 @@ def _public_name(model: GraphModel) -> str | None:
     return f"{name} ({model.export['format']} export)" if model.export else name
 
 
-def _to_tensor(value: Any) -> torch.Tensor:
-    """An image as `(3, H, W)`, or a clip read without decoding as `(T, 3, H, W)`, uint8; an
-    array that `_read_rows` read stays as it is."""
+def _to_tensor(value: Any, frames: int | None = None) -> torch.Tensor:
+    """An image as `(3, H, W)`, or a clip read without decoding as `(T, 3, H, W)`, uint8 (the
+    `frames` that a graph keeps, `Graph.frames_kept`, or all); an array that `_read_rows` read
+    stays as it is."""
     if isinstance(value, torch.Tensor):
         return value
     from torchvision.transforms.functional import pil_to_tensor
@@ -164,8 +166,14 @@ def _to_tensor(value: Any) -> torch.Tensor:
     if isinstance(value, dict | bytes | bytearray):  # a video column (`tysirai.data.loaders`)
         from tysirai.data.video import decode_video
 
-        return decode_video(value)
+        return decode_video(value, frames)
     return pil_to_tensor(rgb(value))
+
+
+def _media(graph: Graph, name: str, values: list[Any]) -> list[torch.Tensor]:
+    """The media of a batch for the input `name` of `graph`: of a clip, the frames it keeps."""
+    frames = graph.frames_kept(name)
+    return [_to_tensor(value, frames) for value in values]
 
 
 CUT = "text:cut"
@@ -190,12 +198,12 @@ def _predict(
     cut: set[int] | None = None,
 ) -> list[str]:
     """Predictions for a list of images, run in groups of images of the same shape."""
-    tensors = [_to_tensor(img) for img in images]
+    (input_name,) = protocol.inputs  # one model input in protocol/1 scoring
+    tensors = _media(model.graph, input_name, images)
     out: list[str | None] = [None] * len(tensors)
     groups: dict[tuple[int, ...], list[int]] = {}
     for i, t in enumerate(tensors):
         groups.setdefault(tuple(t.shape), []).append(i)
-    (input_name,) = protocol.inputs  # one model input in protocol/1 scoring
     if model.graph.accepts_ragged(input_name):
         groups = {(): list(range(len(tensors)))}  # one batch, in order: a list of images
     for indices in groups.values():
@@ -272,7 +280,8 @@ def _model_batches(
     and the images where the prefix found its object. With a `cache`, the prefix runs only on
     the samples it does not hold."""
     (input_name,) = protocol.inputs
-    tensors = [_to_tensor(img).to(device) for img in images]
+    first = prefix if prefix is not None and protocol.prefix is not None else model
+    tensors = [t.to(device) for t in _media(first.graph, input_name, images)]
     if prefix is not None and protocol.prefix is not None:
         crops, found = _run_prefix(prefix, protocol, tensors, sample_ids, cache)
         crops = (
@@ -475,7 +484,7 @@ def _predict_detections(
     when one of them is not finite."""
     (input_name,) = protocol.inputs
     assert protocol.detection is not None
-    tensors = [_to_tensor(img).to(device) for img in images]
+    tensors = [t.to(device) for t in _media(model.graph, input_name, images)]
     out: list[list[list[float]]] = [[] for _ in tensors]
     names = (protocol.prediction, protocol.detection.scores, protocol.detection.valid)
     for indices, batch in _by_shape(model, input_name, tensors):
@@ -539,7 +548,7 @@ def _score_masks(
     from tysirai.eval.metrics.segmentation import image_counts
 
     (input_name,) = protocol.inputs
-    tensors = [_to_tensor(img).to(device) for img in images]
+    tensors = [t.to(device) for t in _media(model.graph, input_name, images)]
     out: list[dict[str, Any]] = [{} for _ in tensors]
     for indices, batch in _by_shape(model, input_name, tensors):
         oracle.select(model, indices, device)
@@ -1520,7 +1529,9 @@ def run_identity(
     }
     if protocol.generation is not None:
         if model.generation is None:
-            raise EvaluationError("the model is not generative: it has no generation.json")
+            from tysirai.sampling import not_generative
+
+            raise EvaluationError(not_generative(model))
         identity["generation"] = canonical_hash(model.generation)  # not in the graph or weights
     return identity, before
 

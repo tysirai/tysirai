@@ -28,7 +28,8 @@ output folder holds:
    logs into it (`tysirai.hosts.mlflow_tracker`).
 
 10. `graph.json`: the graph, written when the run starts, so its checkpoints can be evaluated
-   (`tysirai.train.progress`).
+   (`tysirai.train.progress`). With an `objective`, also `generation.json`, as in `model/`, so
+   they can be sampled (`tysirai.sampling`).
 
 With `seeds`, each seed runs into its own folder `seed-<seed>/`, as a recipe with that `seed`.
 
@@ -58,6 +59,7 @@ import json
 import math
 import os
 import pickle
+import random
 import signal
 import tempfile
 import time
@@ -81,7 +83,9 @@ from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.data.arrays import ArrayError, read_array
 from tysirai.data.images import rgb
+from tysirai.devices import set_rng_states
 from tysirai.files import replace
+from tysirai.sampling import GENERATION
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
 from tysirai.train.losses import (
@@ -437,6 +441,23 @@ def _train(
             base_file.write_text(base + "\n", encoding="utf-8")
     if fsdp:
         _rnn_without_cudnn(inner)
+    sampled_as = None  # `generation.json`: a sampler reads it for the checkpoints and the model
+    if main and recipe.objective is not None:
+        generation = out / GENERATION
+        if not (restoring and generation.is_file()):
+
+            def first_row() -> Any:
+                few = rows[[0]][recipe.data.media]
+                images = _images(few, recipe, inner, input_name, [0], array=array)
+                return _to(images, accelerator.device)
+
+            record = _generation_record(
+                accelerator.unwrap_model(model), first_row, accelerator.device
+            )
+            part = generation.with_name(generation.name + ".tmp")
+            part.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+            replace(part, generation)
+        sampled_as = generation.read_bytes()
 
     step = 0
     log, val_log = out / "log.jsonl", out / "val.jsonl"
@@ -522,7 +543,8 @@ def _train(
             for start in range(0, share, device_batch):
                 yield epoch, mine[start : start + device_batch]
 
-    parts = _Parts(rows, recipe, inner.graph.accepts_ragged(input_name), array)
+    ragged, frames = inner.graph.accepts_ragged(input_name), inner.graph.frames_kept(input_name)
+    parts = _Parts(rows, recipe, ragged, array, frames)
     # parts read ahead while the step runs (#820), by one thread or by `workers` processes, where
     # that is safe: augment.transforms seeds the global generator of torch, which the step also
     # draws from (a process has its own), and a transform of the dataset runs code of the user
@@ -759,12 +781,8 @@ def _train(
         folder = _finish(
             out, inner, recipe, accelerator.device, blob, total, outside, selected, groups
         )
-        if recipe.objective is not None:
-            few = _to(
-                _images(rows[[0]][recipe.data.media], recipe, inner, input_name, array=array),
-                accelerator.device,
-            )
-            _record_generation(folder, _Noisy(inner, recipe), few)
+        if sampled_as is not None:
+            (folder / GENERATION).write_bytes(sampled_as)
         if not (out / "data-in-code").exists():
             _record_training(folder, recipe, out, inner)
         accelerator.wait_for_everyone()
@@ -1798,15 +1816,18 @@ class _Parts(torch.utils.data.Dataset[Any]):
     """The parts of the steps, by their epoch and rows: the targets, and the images on the CPU.
     A copy of it goes to each worker process (#820), so it holds no model."""
 
-    def __init__(self, rows: Any, recipe: Recipe, ragged: bool, array: ArraySpec | None) -> None:
+    def __init__(
+        self, rows: Any, recipe: Recipe, ragged: bool, array: ArraySpec | None, kept: int | None
+    ) -> None:
         self.rows, self.recipe, self.ragged, self.array = rows, recipe, ragged, array
+        self.kept = kept
 
     def read(self, epoch: int, few: list[int]) -> tuple[Any, Any]:
         data = self.recipe.data
         batch = self.rows[few]
         images = _read_images(
             batch[data.media], self.recipe, self.ragged, few, epoch, batch.get("sample_id"),
-            self.array,
+            self.array, self.kept,
         )  # fmt: skip
         return (None if self.recipe.objective is not None else batch[data.target]), images
 
@@ -1854,7 +1875,8 @@ def _images(
 ) -> Any:
     """`_read_images` for the input `input_name` of `model`."""
     ragged = model.graph.accepts_ragged(input_name)
-    return _read_images(values, recipe, ragged, rows, epoch, names, array)
+    kept = model.graph.frames_kept(input_name)
+    return _read_images(values, recipe, ragged, rows, epoch, names, array, kept)
 
 
 def _read_images(
@@ -1865,15 +1887,20 @@ def _read_images(
     epoch: int,
     names: list[str] | None,
     array: ArraySpec | None,
+    kept: int | None,
 ) -> Any:
     """A batch of images or clips (`names`: their sample ids) as uint8 tensors: decoded (a clip
     with `tysirai.data.video`), resized, augmented when `rows` gives the training row numbers, and
     stacked, or a list if the graph accepts items of different sizes. With `array`, the values
-    are arrays, read as float32 (`tysirai.data.arrays`)."""
+    are arrays, read as float32 (`tysirai.data.arrays`). `kept`: the frames that the graph keeps
+    of a clip (`Graph.frames_kept`), which are then the only ones read."""
     from torchvision.transforms.functional import pil_to_tensor
     from torchvision.transforms.v2.functional import resize
 
     from tysirai.data.video import decode_video
+
+    if rows is not None and recipe.data.augment is not None and recipe.data.augment.transforms:
+        kept = None  # some draw for every frame (GaussianNoise): fewer frames, another draw
 
     def tensor(v: Any, name: Any) -> torch.Tensor:
         if array is not None:  # before the tensors: rows in torch format hold stored values too
@@ -1884,7 +1911,7 @@ def _read_images(
         if isinstance(v, torch.Tensor):
             return v
         if isinstance(v, dict | bytes | bytearray):  # a clip read without decoding
-            return decode_video(v)
+            return decode_video(v, kept)
         return pil_to_tensor(rgb(v, str(name)))
 
     tensors = [tensor(*v) for v in zip(values, names or [""] * len(values), strict=True)]
@@ -2133,19 +2160,29 @@ def restore_error(model: GraphModel, recipe: Recipe, images: Any) -> float:
     return error / max(float(data.std()), 1e-3 * size, 1e-6)
 
 
-def _record_generation(folder: Path, noisy: _Noisy, images: Any) -> None:
-    """Write `generation.json` beside the model: what a sampler must know of its training."""
+def _generation_record(noisy: _Noisy, read: Callable[[], Any], device: Any) -> dict[str, Any]:
+    """The content of `generation.json`: what a sampler must know of the training. `read` gives
+    one row, augmented as in the training, which does not count it: it moves no random state and
+    no statistics. The model is left in eval mode."""
+    states, of_python, of_numpy = (
+        checkpoint.process_rng(device), random.getstate(), np.random.get_state()
+    )  # fmt: skip
+    noisy.eval()
+    shape = list(noisy.clean(read()).shape[1:])
+    torch.set_rng_state(states["rng"])
+    set_rng_states(states["device_rng"])
+    random.setstate(of_python)  # a transform of the dataset may draw from these two
+    np.random.set_state(of_numpy)
     o = noisy.spec
     record = {
         "schema": "generation/1",
         "objective": o.model_dump(mode="json"),
         "times": getattr(noisy.objective, "times", None),
-        "shape": list(noisy.clean(images).shape[1:]),
+        "shape": shape,
     }
     if o.type == "ddpm" and noisy.objective.betas is not None:
         record["beta_start"], record["beta_end"] = noisy.objective.betas
-    text = json.dumps(record, indent=2) + "\n"
-    (folder / "generation.json").write_text(text, encoding="utf-8")
+    return record
 
 
 def _record_training(folder: Path, recipe: Recipe, out: Path, model: GraphModel) -> None:
