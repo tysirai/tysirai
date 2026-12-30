@@ -15,6 +15,7 @@ from test_listed_cards import catalog, sha, write  # noqa: F401  (fixture)
 from tysirai import service
 from tysirai.catalog.cards import CardError, DatasetCard
 from tysirai.catalog.listed import TreeEntry, file_code
+from tysirai.data.functions import crop_box
 from tysirai.data.loaders import DataNotFoundError, load_dataset
 
 NAME = "lab/Tables@v1"
@@ -70,6 +71,8 @@ def build(folder: Path, root: Path, base: dict[str, Any], **change: Any) -> None
         "gender": {"type": "face.gender", "scheme": "s", "values": {"m": "male", "f": "female"}},
         "votes": {"type": "age.votes"} | number,
         "voter_age": {"type": "age.voter_age"} | number,
+        "box": {"type": "det.boxes", "scheme": "pixels", "range": [-10, 10]},
+        "points": {"type": "face.points", "scheme": "pixels", "range": [-10, 10]},
     }
     card = base | {
         "name": "lab/Tables",
@@ -158,9 +161,36 @@ def test_labels_of_a_table_with_the_images_of_an_alternative(where: Any, tmp_pat
     card = yaml.safe_load((folder / "card.yaml").read_text(encoding="utf-8"))
     write(folder / "card.yaml", card | {"alternatives": {"crops": about}})
     service.data_scan([root, tmp_path / "crops"])
-    one, two = load_dataset(NAME, "test", needs=["image_cropped"])
-    assert (one["image_cropped"].size, one["age"], two["votes"]) == ((4, 4), 20, [29])
-    assert "image_face" not in one
+    one, two = load_dataset(NAME, "test", needs=["image_cropped", "votes"])
+    assert (one["image_cropped"].size, one["votes"], two["votes"]) == ((4, 4), [20, 23], [29])
+    assert "image_face" not in one and "age" not in one  # nobody asked for its table
+    for image in root.glob("*/*.png"):  # the list has the names, so the tables are enough
+        image.unlink()
+    service.data_scan([root])
+    alone = load_dataset(NAME, "test", needs=["image_cropped", "votes"])
+    assert (alone["sample_id"][:], alone["votes"][:]) == (
+        ["test/1.png", "test/2.png"],
+        [[20, 23], [29]],
+    )
+    with pytest.raises(DataNotFoundError, match="has all the files of 'test' \\(0 of 2\\)"):
+        load_dataset(NAME, "test", needs=["image", "votes"])
+
+
+def test_a_label_of_several_columns(where: Any) -> None:
+    text = "file,x1,y1,x2,y2\n1.png,-1,2,5.5,6\n2.png,1,,3,4\n"
+    columns = {"box": ["x1", "y1", "x2", "y2"], "points": [["x1", "y1"], ["x2", "y2"]]}
+    entry = {"path": "box_{split}.csv", "table": {"of": "{split}/{file}", "columns": columns}}
+    build(*where, tree=[*TREE[:2], entry], more={"box_test.csv": text.encode()})
+    service.data_scan([where[1]])
+    one, two = load_dataset(NAME, "test")
+    assert (one["box"], one["points"]) == ([-1, 2, 5.5, 6], [[-1, 2], [5.5, 6]])
+    assert two["box"] is None and two["points"] is None
+    crop = crop_box(one["image"], one["box"], margin=0)
+    assert crop.size == (7, 4) and crop.getpixel((0, 0)) == (0, 0, 0) != crop.getpixel((2, 0))
+    small = crop_box(one["image"], one["box"], margin=0, largest=4)
+    assert small.size == (4, 4) and small.getpixel((3, 0)) == (0, 0, 0) != small.getpixel((3, 1))
+    with pytest.raises(ValueError, match="not a box"):
+        crop_box(one["image"], [3, 1, 2, 4])
 
 
 def test_an_overlap_compares_the_first_image(where: Any) -> None:

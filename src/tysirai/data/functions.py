@@ -26,6 +26,23 @@ def resize(image: Any, width: int, height: int) -> Any:
     return image.convert("RGB").resize((width, height), Image.Resampling.BICUBIC)
 
 
+@register_function("image.crop_box@1")
+def crop_box(image: Any, box: list[float], margin: float = 0.4, largest: int | None = None) -> Any:
+    """The part of an image in `box` (`x1, y1, x2, y2` in pixels), with `margin` times the width
+    or the height of the box added on each side. What is outside of the image is black. A result
+    with a side over `largest` is made smaller and padded to a square of that side."""
+    x1, y1, x2, y2 = box
+    if not (x2 > x1 and y2 > y1):
+        raise ValueError(f"not a box x1, y1, x2, y2: {box}")
+    x, y = margin * (x2 - x1), margin * (y2 - y1)
+    out = image.convert("RGB").crop((round(x1 - x), round(y1 - y), round(x2 + x), round(y2 + y)))
+    if largest is None or max(out.size) <= largest:
+        return out
+    from PIL import ImageOps
+
+    return ImageOps.pad(out, (largest, largest))
+
+
 @register_function("points.pts@1")
 def read_pts(data: bytes) -> list[list[float]]:
     """The points of a `.pts` file, `n_points: 68` and one `x y` per line between braces, as they

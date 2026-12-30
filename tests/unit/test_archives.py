@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 from tysirai import service
 from tysirai.cli.main import app
 from tysirai.data import archives
+from tysirai.data.archives import Entry
 
 RULE = {"name": "part{n}.zip", "use": "extract", "into": "p{n}"}
 
@@ -103,6 +104,34 @@ def test_download(tmp_path: Path, web: dict[str, bytes]) -> None:
     with pytest.raises(service.ServiceError, match="never replaced"):
         service.data_download(name, to, yes=True)
     assert (to / "part1.zip").read_bytes() == b"mine"
+
+
+def test_only_listed_files_and_a_single_file(tmp_path: Path) -> None:
+    source = tmp_path / "in"
+    source.mkdir()
+    (source / "all.zip").write_bytes(zipped({"a/1": b"1", "a/2": b"2"}))
+    (source / "labels.csv").write_bytes(b"x")
+    (source / "other.csv").write_bytes(b"y")
+    rules = [
+        {"name": "all.zip", "use": "extract", "only": "listed"},
+        {"name": "labels.csv", "use": "copy", "into": "tables"},
+    ]
+    name = card(tmp_path, {"other.csv": b"y"}, *rules)
+    path = tmp_path / "Toy/card.yaml"
+    about = yaml.safe_load(path.read_text(encoding="utf-8"))
+    path.write_text(
+        yaml.safe_dump(about | {"files": about["files"] | {"list": "list.tsv"}}), encoding="utf-8"
+    )
+    (tmp_path / "Toy/list.tsv").write_text("path\tsize\na/2\t1\n", encoding="utf-8")
+    assert service.data_extract(name, source)["skipped"].keys() == {"other.csv"}  # not in silence
+    for _ in range(2):  # the second call finds everything there
+        assert service.data_extract(name, source, tmp_path / "out", yes=True)["done"]
+        assert written(tmp_path / "out") == {"a/2": b"2", "tables/labels.csv": b"x"}
+    (tmp_path / "Toy/list.tsv").write_text("size\tcode\n1\tab\n", encoding="utf-8")
+    with pytest.raises(service.ServiceError, match="readable names"):
+        service.data_extract(name, source)
+    with pytest.raises(ValueError, match="are for use: extract"):
+        Entry.model_validate({"name": "a.csv", "use": "copy", "only": "listed"})
 
 
 def test_an_archive_without_an_address(tmp_path: Path, web: dict[str, bytes]) -> None:

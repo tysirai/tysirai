@@ -486,10 +486,11 @@ archives:
 | Field | Content |
 |---|---|
 | `name` | The file name. A `{part}` is made of digits, `_` and `-`; `*` is anything. The first entry that fits is used. |
-| `use` | `extract`, or `keep` for an archive that stays packed. |
+| `use` | `extract`; `copy` for a single file that is no archive, such as a table; or `keep` for an archive that stays packed. |
 | `into` | Folder for the content; it can use the parts of the name. |
 | `strip` | First folder inside the archive that is left out. |
 | `flat` | `true`: only the file names count, the folders inside the archive are left out. |
+| `only` | `listed`: only the files that the list of the card names, for a dataset that uses a part of a larger release. |
 
 1. No file is replaced or deleted. A file with another content stops the command.
 2. A download gets its name only when its SHA-256 is that of the card. A second call continues
@@ -566,7 +567,7 @@ sha256:                               # the files beside the card that belong to
    The file belongs to the image with the same parts and the same text at each `*`. In the list it
    has an empty `split`. An image without this file has no value; when the label is asked for with
    `needs`, this is an error, and `missing="drop"` leaves the image out. With `needs`, only the files
-   of the labels that it names are read; the others are no columns then. `read: file` is for a
+   and the tables of the labels that it names are read; the others are no columns then. `read: file` is for a
    second image of the same sample, which is another medium of the card, such as the face that the
    authors cut out.
 
@@ -589,7 +590,9 @@ sha256:                               # the files beside the card that belong to
 
    In `of`, a `{name}` is a part of the path of the table or a column. `columns` gives the column
    of each layer; the text is read with the `values` or the `range` of the layer. With `rows: many`
-   an image has several rows, and its labels are lists in the order of the file. An empty cell, or
+   an image has several rows, and its labels are lists in the order of the file. A
+   layer can also have several columns: `box: [x_min, y_min, x_max, y_max]`, or pairs for points,
+   `points: [[eye_x, eye_y], [nose_x, nose_y]]`. An empty cell, or
    a text in `missing`, is no value. A second row of an image without `rows: many`, a value that the
    card does not have and a missing column are errors. A table has an empty `split` in the list.
    A `.mat` file of MATLAB (before version 7.3) also needs `variable`, the structure that has one
@@ -632,7 +635,8 @@ sha256:                               # the files beside the card that belong to
 
    `load_dataset("org/name@v2", split="all", needs=["image_cropped"], missing="drop")` gives these
    images in place of the official ones, with the ids and the labels of the official files, which
-   must be on the disk too. `missing="drop"` leaves out the samples without such an image; they are
+   must be on the disk too. When the list of the card has readable names, only the tables with the
+   labels must be there, so large official archives are not needed. `missing="drop"` leaves out the samples without such an image; they are
    an error otherwise. A protocol writes `inputs: {images: image_cropped}` and
    `data: {missing: drop}`, and its run says how many samples were left out.
 9. `fields` in `protocols.yaml` names the fields that are made from another one. A published model
@@ -784,7 +788,7 @@ fields:
 | `bins` | A number to the name of its interval. Both ends are included, so `17.5` is in no interval above. |
 | `map` | A value to another value. |
 | `join` | Several values to one text, with a space between them. |
-| `apply` | A function of TysirAI (`image.gray@1`, `image.resize@1`, `number.round@1`), or your own. It gets the values of `from` in their order, then `settings` as named arguments. |
+| `apply` | A function of TysirAI (`image.gray@1`, `image.resize@1`, `image.crop_box@1`, `number.round@1`), or your own. It gets the values of `from` in their order, then `settings` as named arguments. |
 | `when` | For `apply` on an image or an array: `each` (default) runs the function each time a sample is read, `once` runs it one time and keeps the images in the cache folder. |
 
 A missing value, or a value that `bins` and `map` do not name, gives no value.

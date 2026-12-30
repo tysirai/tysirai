@@ -32,10 +32,10 @@ from pathlib import Path, PurePosixPath
 from typing import IO, Annotated, Any, Literal
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from tysirai.catalog.cards import CARD_FILE
-from tysirai.catalog.listed import Alternative, Archive, name_pattern, read_tree
+from tysirai.catalog.listed import Alternative, Archive, name_pattern, read_table, read_tree
 from tysirai.catalog.tiers import CatalogError, catalog_dirs, imported_catalogs
 from tysirai.core.schema import load_yaml
 from tysirai.hosts.integrity import IntegrityError, check_relative, sha256_file
@@ -65,13 +65,16 @@ class Entry(_Strict):
 
     name: str = Field(min_length=1)
     """The file name; a `{part}` is made of digits, `_` and `-`, and `*` is anything."""
-    use: Literal["extract", "keep"]
+    use: Literal["extract", "copy", "keep"]
+    """`copy` is for a single file, such as a table of labels, that is not packed."""
     into: str = ""
     """Folder for the content; it can use the `{part}`s of the name."""
     strip: str = ""
     """First folder inside the archive that is left out."""
     flat: bool = False
     """Only the file names count; the folders inside the archive are left out."""
+    only: Literal["listed"] | None = None
+    """`listed`: only the files of the list of the card, whose names must be readable."""
 
     @model_validator(mode="after")
     def _check(self) -> Entry:
@@ -80,6 +83,8 @@ class Entry(_Strict):
             raise ValueError(f"into: {unknown} are not parts of the name {self.name!r}")
         if self.flat and self.strip:
             raise ValueError("flat and strip are not used together")
+        if self.use != "extract" and (self.strip or self.flat or self.only):
+            raise ValueError("strip, flat and only are for use: extract")
         return self
 
     def match(self, name: str) -> dict[str, str] | None:
@@ -99,6 +104,8 @@ class Release:
     archives: dict[str, Archive]
     entries: list[Entry]
     alternatives: dict[str, Alternative] = field(default_factory=dict)
+    listed: frozenset[str] = frozenset()
+    """The paths of the list of the card, when an entry has `only: listed`."""
 
     def alternative(self, name: str) -> Release:
         """The release with the archives of an alternative in place of the official ones."""
@@ -158,10 +165,24 @@ def read(name: str) -> Release:
                 _name(key)
         entries = [Entry.model_validate(e) for e in read_tree(folder, label).get("archives") or []]
         terms, acquire = card.get("license") or {}, card.get("acquire") or {}
+        paths: frozenset[str] = frozenset()
+        if any(e.only for e in entries):
+            header, lines = read_table(folder / str((card.get("files") or {}).get("list")))
+            if "path" not in header:
+                raise ValueError("only: listed needs a list with readable names")
+            paths = frozenset(line[header.index("path")] for line in lines)
         return Release(
-            label, str(terms.get("name")), str(acquire.get("source")), archives, entries, others
-        )
-    except (AttributeError, TypeError, ValidationError, ValueError, yaml.YAMLError) as exc:
+            label, str(terms.get("name")), str(acquire.get("source")), archives, entries, others,
+            paths,
+        )  # fmt: skip
+    except (
+        AttributeError,
+        EOFError,
+        OSError,
+        TypeError,
+        ValueError,
+        yaml.YAMLError,
+    ) as exc:
         raise ArchiveError(f"{label}: cannot read the archives in {folder}: {exc}") from exc
 
 
@@ -286,7 +307,14 @@ def plan_extract(release: Release, source: Path, target: Path) -> Plan:
     plan.missing = [n for n in release.archives if not (source / n).is_file()]
     others = {n: key for key, item in release.alternatives.items() for n in item.archives}
     owner: dict[str, str] = {}
-    for archive in sorted(p for p in source.iterdir() if p.name.endswith(ENDINGS)):
+    single = [e for e in release.entries if e.use == "copy"]
+    for archive in sorted(source.iterdir()):
+        # a file of the card without an entry is named in the plan
+        named = archive.name in release.archives or any(
+            e.match(archive.name) is not None for e in single
+        )
+        if not named and not archive.name.endswith(ENDINGS):
+            continue
         found = (
             (e, parts) for e in release.entries if (parts := e.match(archive.name)) is not None
         )
@@ -303,9 +331,14 @@ def plan_extract(release: Release, source: Path, target: Path) -> Plan:
         if known is not None and archive.stat().st_size != known.size:
             raise ArchiveError(f"{archive} does not have the size of the card; is it complete?")
         todo = []
-        for name, size in _members(archive):
+        inside = (
+            _members(archive)
+            if entry.use == "extract"
+            else [(archive.name, archive.stat().st_size)]
+        )
+        for name, size in inside:
             path = _path(name, entry, parts, archive.name)
-            if path is None:
+            if path is None or (entry.only and path not in release.listed):
                 continue
             if (other := owner.setdefault(path.lower(), archive.name)) != archive.name:
                 raise ArchiveError(f"{archive.name} and {other} both have {path}")
@@ -342,7 +375,9 @@ def extract(plan: Plan) -> None:
 def _one(archive: Path, files: list[tuple[str, str, int]], target: Path) -> None:
     paths = {name: path for name, path, _ in files}
     try:
-        for name, content in _contents(archive, set(paths)):
+        single = [*paths] == [archive.name]  # `use: copy`
+        inside = [(archive.name, archive.open("rb"))] if single else _contents(archive, set(paths))
+        for name, content in inside:
             path = target / paths[name]
             path.parent.mkdir(parents=True, exist_ok=True)
             part = path.with_name(f"{path.name}.part")

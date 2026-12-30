@@ -391,18 +391,21 @@ def _resolve_listed(
     except ProtocolFileError as exc:
         raise DataNotFoundError(str(exc)) from None
     most = 0
-    for copy, have in _codes_of(registry, card, LISTED):
+    asked = [k for k, a in card.alternatives.items() if a.field in needs]
+    copies = [*_codes_of(registry, card, LISTED)]
+    for copy, have in sorted(copies, key=lambda c: not want <= c[1].keys()):
         most = max(most, len(want & have.keys()))
+        listed = {rel: sha for code, (rel, sha) in have.items() if code in card.listed.names}
+        if asked and not card.listed.hidden:  # the list has the paths of images that are not here
+            have = {code: (rel, "0" * 64) for code, rel in card.listed.names.items()} | have
         if want <= have.keys():
             files = dict(sorted(have[code] for code in want))
-            listed = {rel: sha for code, (rel, sha) in have.items() if code in card.listed.names}
             apart = {str(e.field) for e in card.listed.tree if e.read}
             wanted = apart & needs if needs else apart  # there can be one such file per sample
             try:
                 beside = card.listed.beside(files, listed) if wanted else {}
             except ValueError as exc:
                 raise DataNotFoundError(f"{ref}: {exc}") from None
-            asked = [k for k, a in card.alternatives.items() if a.field in needs]
             if asked and (wrong := sorted(needs & apart)):
                 raise DataNotFoundError(f"{ref}: {wrong} are for the official images only")
             tables = card.listed.tables(listed)
@@ -411,6 +414,8 @@ def _resolve_listed(
                 if asks and path not in tables:  # a list with hidden names cannot tell
                     raise DataNotFoundError(f"{ref}: {path}, which has {sorted(asks)}, is missing")
             beside = {name: of for name, of in beside.items() if name in wanted}
+            if needs:
+                tables = {p: e for p, e in tables.items() if e.table and needs & {*e.table.columns}}
             whole = [rel for rel in files if all(rel in beside[f] for f in needs & beside.keys())]
             left_out = len(files) - len(whole)
             if left_out and missing != "drop":
@@ -446,7 +451,8 @@ def _resolve_alternative(
     missing: Literal["error", "drop"],
 ) -> SplitSource:
     """The samples `want` of `source` with the images of the alternative `key`. The official files
-    are needed too: their names give the ids and the labels."""
+    are needed too: their names give the ids and the labels. When the list of the card has the
+    names, only the tables with labels are needed."""
     card, split = source.card, source.split
     ref, name = f"{card.name}@{card.version}", card.alternatives[key].field
     crops = {file: s for file, s in card.alternative_lists[key].samples.items() if s in want}
@@ -644,7 +650,12 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
         ]
     }
     apart = {str(e.field) for e in card.listed.tree if e.read} if card.listed else set()
-    names = [name for name in variant.columns if name not in apart or name in source.beside]
+    read = set(source.beside)
+    if card.listed is not None:
+        apart |= {n for e in card.listed.tree if e.table for n in e.table.columns}
+        tables = card.listed.tables((source.official or source).tables).values()
+        read |= {n for e in tables if e.table for n in e.table.columns}
+    names = [n for n in variant.columns if not source.needs or n not in apart or n in read]
     for name in names:
         column = variant.columns[name]
         if name in card.media:

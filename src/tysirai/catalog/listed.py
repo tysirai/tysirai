@@ -143,6 +143,9 @@ class DatasetFiles(_Strict):
         return self
 
 
+Column = NonEmpty | list[NonEmpty | list[NonEmpty]]
+
+
 class LabelTable(_Strict):
     """How a CSV or TSV file with a header, or a table in a MATLAB file, gives labels to the
     images."""
@@ -150,8 +153,9 @@ class LabelTable(_Strict):
     of: NonEmpty
     """The path of the image of a row, for example `images/{split}/{file_name}`: each `{name}` is a
     part of the path of the table, or a column."""
-    columns: dict[NonEmpty, NonEmpty] = Field(min_length=1)
-    """Layer to column."""
+    columns: dict[NonEmpty, Column] = Field(min_length=1)
+    """Layer to column. A list of columns gives a list, such as a box from `[x1, y1, x2, y2]`, and
+    points are a list of pairs."""
     rows: Literal["one", "many"] = "one"
     """`many`: an image has several rows, and its labels are lists, such as the votes of people."""
     missing: tuple[str, ...] = ()
@@ -272,7 +276,7 @@ class Listed:
             assert table is not None and found is not None
             parts: dict[str, str] = dict(t for t in found[1] if isinstance(t, tuple))
             used = {n for _, n, _, _ in Formatter().parse(table.of) if n} - parts.keys()
-            used |= set(table.columns.values())
+            used |= {name for column in table.columns.values() for name in _names(column)}
             rows: Iterable[dict[str, str]]
             if table.variable is not None:
                 fields, rows = _read_mat(root / path, table.variable, used)
@@ -287,12 +291,8 @@ class Listed:
                 if (labels := out.get(table.of.format_map(row | parts))) is None:
                     continue  # an image of another split
                 for name, column in table.columns.items():
-                    cell = row[column]
                     where = f"{path}, line {number}"
-                    if cell is None:
-                        raise ValueError(f"{where}: a column is missing")
-                    none = cell == "" or cell in table.missing
-                    value = None if none else _label(cell, name, layers[name], where)
+                    value = _cell(row, column, table.missing, name, layers[name], where)
                     if table.rows == "many":
                         labels.setdefault(name, []).append(value)
                     elif name in labels:
@@ -384,6 +384,22 @@ def _read_mat(
         raise ValueError(f"{path.name}: the columns {sorted(cells)} have other lengths")
     rows = zip(*cells.values(), strict=True)
     return fields, [dict(zip(cells, map(str, row), strict=True)) for row in rows]
+
+
+def _names(column: Any) -> list[str]:
+    return [column] if isinstance(column, str) else [n for part in column for n in _names(part)]
+
+
+def _cell(
+    row: dict[str, str], column: Any, missing: tuple[str, ...], name: str, layer: Any, where: str
+) -> Any:
+    """The label of one row; of several columns, None when one of them has no value."""
+    if not isinstance(column, str):
+        parts = [_cell(row, part, missing, name, layer, where) for part in column]
+        return None if any(part is None for part in parts) else parts
+    if (cell := row[column]) is None:
+        raise ValueError(f"{where}: a column is missing")
+    return None if cell == "" or cell in missing else _label(cell, name, layer, where)
 
 
 def _label(text: str, name: str, layer: Any, where: str) -> str | int | float:
