@@ -661,7 +661,9 @@ sha256:                               # the files beside the card that belong to
    fills it. The outputs of a GPU and of the CPU are kept apart. After it,
    `load_dataset("org/name@v2", split="all", needs=["face"])` gives the faces in place of the
    images. The first load writes the faces once more as PNG files into the cache folder. Another
-   model gives other faces, so it is another field and a protocol with another name.
+   model gives other faces, so it is another field and a protocol with another name. `from` can also
+   be a field that a function makes, such as the part of the image around a box; it cannot be the
+   field of another model.
 10. A sample where the model of a made field finds nothing is not left out: it has its full image,
     scaled into the size of the others with black borders, in Python and in an evaluation, which
     says how many there are. With `missing="drop"`, or `data: {missing: drop}` in a protocol, the

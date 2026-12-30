@@ -82,10 +82,10 @@ def prepare(
     if is_file_name(name):
         own = own_protocol(name, catalogs)
         found = own.found
-        known = split_fields(own)[0]
+        known, derived = split_fields(own)
     else:
         found = find_card(name, catalogs)
-        known = made_fields(found)
+        known, derived = known_fields(found)
     card, catalogs = found.card, [found.catalog]
     ref = f"{card.name}@{card.version}"
     if field not in known:
@@ -100,7 +100,13 @@ def prepare(
     here = [s for s in card.splits if card.files or registry.find(card.name, card.version, s)]
     sources = [
         resolve_split(
-            ref, split, registry=registry, catalogs=catalogs, needs=[made.source], missing="drop"
+            ref,
+            split,
+            registry=registry,
+            catalogs=catalogs,
+            needs=[made.source],
+            missing="drop",
+            fields=derived,
         )
         for split in here or card.splits
     ]
@@ -221,5 +227,6 @@ def attach(
         gen_kwargs={"folder": cache.folder, "name": made.name, "ids": tuple(ids), "full": full},
     )
     names = [n for n in data.column_names if n != "sample_id" and (keep_source or n != made.source)]
+    data = data.select_columns(["sample_id", *names])
     data = datasets.concatenate_datasets([data.flatten_indices(), column], axis=1)
     return data.select_columns(["sample_id", made.name, *names])

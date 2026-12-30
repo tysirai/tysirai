@@ -141,6 +141,33 @@ def test_evaluate_on_made_fields(photos: Path, tmp_path: Path) -> None:  # noqa:
         evaluate(GraphModel(GENDER | {"task": "other"}), file, device="cpu", limit=3)
 
 
+def test_a_model_on_the_field_of_a_function(
+    photos: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    corner = {"model": "lab/Corner@v1", "output": "faces", "found": "found"}
+    fields = MADE | {"own": corner | {"from": "negative"}}
+    entries = {"mine@v1": scored("letter", "own"), "plain@v1": scored("letter", "face")}
+    file = own(tmp_path, entries, fields)
+    with trusting_code():
+        done = service.data_prepare(f"{file}#mine@v1", "own", device="cpu")
+    assert (done["samples"], done["made"], done["from"]) == (6, 6, "negative")
+    rows = load_dataset(f"{file}#mine@v1", "all", trust_code=True)
+    assert rows.column_names == ["sample_id", "own", "letter"]
+    model = GraphModel(GENDER)
+    for name, expected in (("mine", 0), ("plain", 5 / 6)):
+        run = evaluate(model, f"{file}#{name}@v1", device="cpu", trust_code=True)
+        assert run.metrics["datasets"]["all"]["accuracy"] == pytest.approx(expected)
+    changed = fields | {"negative": MADE["negative"] | {"settings": {"times": 2}}}
+    own(tmp_path, entries, changed)  # another function gives other faces: none is reused
+    with trusting_code():
+        again = service.data_prepare(f"{file}#mine@v1", "own", device="cpu")
+    assert again["made"] == 6 and again["folders"] != done["folders"]
+    own(tmp_path, entries, fields | {"own": corner | {"from": "dark_face"}})
+    with pytest.raises(ProtocolError, match="field of another one"):
+        load_protocol(f"{file}#mine@v1")
+
+
 def test_several_labels_in_one_command(
     photos: Path, tmp_path: Path  # noqa: F811
 ) -> None:  # fmt: skip

@@ -66,7 +66,7 @@ import numpy as np
 import torch
 
 from tysirai.catalog.cards import ArraySpec
-from tysirai.catalog.derived import trusting_code
+from tysirai.catalog.derived import closure, trusting_code
 from tysirai.catalog.names import Names, known_names
 from tysirai.catalog.scanner import Registry, ScanError, verify_files
 from tysirai.catalog.selection import split_name
@@ -1557,12 +1557,14 @@ def prefix_cache(
     before: PrefixGraph, spec: Prefix, media: str, srcs: Sequence[SplitSource], device: str
 ) -> PrefixCache:
     """The cache of the outputs of a prefix on the field `media` of a dataset."""
-    reads = {
+    reads: dict[str, Any] = {
         "output": spec.output,
         "found": spec.found,
         "media": media,
         **({"valid": spec.valid} if spec.valid else {}),
     }
+    if chain := closure([media], srcs[0].fields):  # a field made by functions
+        reads["made"] = {name: each.content() for name, each in chain.items()}
     card = srcs[0].card
     data: dict[str, Any] = {"card": canonical_hash(card.model_dump(mode="json"))}
     keys = {src.copy.variant for src in srcs}

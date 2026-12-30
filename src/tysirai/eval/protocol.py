@@ -1273,6 +1273,7 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
             problems += exc.errors
         else:
             inputs[key], prefix = field.source, field.prefix
+            fields = closure([*fields, field.source], derived)
             if field.prefix.found is not None and field.prefix.valid is None:
                 rule = "drop" if missing == "drop" else "image"
                 prefix = field.prefix.model_copy(update={"not_found": rule})
@@ -1382,6 +1383,10 @@ def read_fields(
         closure(derived, derived)
     except ValueError as exc:
         raise ProtocolError([str(exc)], found.card.name) from None
+    for name, model in models.items():
+        if after := sorted(bases([model.source], derived) & models.keys()):
+            problem = f"fields.{name}: a model on the field of another one, {after}"
+            raise ProtocolError([f"{problem}, is not supported yet"], found.card.name)
     return models, derived
 
 

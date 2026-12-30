@@ -877,7 +877,7 @@ def _load(
         names = [field.name for field in asked]
         raise DataNotFoundError(f"{name}: ask for one field made from another, not {names}")
     made = asked[0] if asked else None
-    kept = made is not None and made.source in needed
+    kept = made is not None and made.source in needed | fields
     source = resolve_split(
         name, split, registry=registry, catalogs=catalogs, missing=missing, stacklevel=3,
         needs={*needed, *(fields - known.keys() - late.keys())} - {made.name if made else ""}

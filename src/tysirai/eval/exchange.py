@@ -124,7 +124,8 @@ def write_export(name: str, out: Path | None = None, catalogs: list[Path] | None
     beside = (CARD_FILE, card.files.tree, card.files.list, *lists)
     paths = {f"{short}/{rel}": folder / rel for rel in beside}
     models, derived = split_fields(source)
-    made = closure(_used(source), derived)
+    first = bases(_used(source), derived) & models.keys()
+    made = closure([*_used(source), *(models[key].source for key in first)], derived)
     used = {
         key: source.fields[key]
         for key in dict.fromkeys([*_used(source), *bases(_used(source), derived)])
