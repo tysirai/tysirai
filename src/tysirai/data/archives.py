@@ -21,6 +21,7 @@ Built on: gdown (Google Drive and plain addresses, continues after a stop), zipf
 from __future__ import annotations
 
 import lzma
+import os
 import re
 import shutil
 import tarfile
@@ -479,8 +480,8 @@ def _path(name: str, entry: Entry, parts: dict[str, str], archive: str) -> str |
         return None
     try:
         check_relative(name.removeprefix("./"))
-        if ":" in name:  # a second stream of a file on Windows
-            raise IntegrityError(f"invalid file path {name!r}")
+        if ":" in name and os.name == "nt":  # a second stream of a file
+            raise IntegrityError("Windows cannot write a file name with a colon")
         if entry.flat:
             inner = PurePosixPath(inner.name)
         elif entry.strip:

@@ -299,6 +299,19 @@ def test_a_path_outside_the_folder_is_refused(tmp_path: Path, inside: str) -> No
     assert not (tmp_path / "out").exists()
 
 
+@pytest.mark.parametrize("system", ["nt", "posix"])
+def test_a_colon_in_a_name_is_refused_only_on_windows(
+    monkeypatch: pytest.MonkeyPatch, system: str
+) -> None:
+    monkeypatch.setattr(archives, "os", types.SimpleNamespace(name=system))
+    name, entry = "wiki/1_08:04.jpg", Entry(name="a.zip", use="extract")
+    if system == "nt":
+        with pytest.raises(archives.ArchiveError, match="colon"):
+            archives._path(name, entry, {}, "a.zip")
+    else:
+        assert archives._path(name, entry, {}, "a.zip") == name
+
+
 def test_bad_archives_are_refused(tmp_path: Path) -> None:
     source, to = tmp_path / "in", tmp_path / "out"
     source.mkdir()
