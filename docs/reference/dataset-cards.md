@@ -500,6 +500,8 @@ archives:
    content.
 5. An archive behind a form or an account, or whose link is gone, has no `url`: only its size and
    SHA-256. The download names it as missing. Get it by hand; the extraction works the same.
+   When the authors cut one archive into pieces, `url` is the list of the pieces in their order.
+   The download joins them; the name, the size and the SHA-256 are those of the whole archive.
 6. A card can name `alternatives`: data from somebody other than the authors, such as a copy of
    files that the official page no longer has. TysirAI never uses one in place of the official
    files; `tysirai data download NAME --alternative cropped --to FOLDER` asks for it. Each has

@@ -106,6 +106,32 @@ def test_download(tmp_path: Path, web: dict[str, bytes]) -> None:
     assert (to / "part1.zip").read_bytes() == b"mine"
 
 
+def test_an_archive_in_pieces(tmp_path: Path, web: dict[str, bytes]) -> None:
+    buffer = io.BytesIO()
+    with tarfile.open(fileobj=buffer, mode="w:xz") as t:
+        info = tarfile.TarInfo("a/1.txt")
+        info.size = 3
+        t.addfile(info, io.BytesIO(b"one"))
+    data = buffer.getvalue()
+    name = card(tmp_path, {"all.tar.xz": data}, {"name": "all.tar.xz", "use": "extract"})
+    path = tmp_path / "Toy/card.yaml"
+    text = yaml.safe_load(path.read_text(encoding="utf-8"))
+    urls = [f"https://example.org/all.tar.xz{end}" for end in ("aa", "ab", "ac")]
+    text["files"]["archives"]["all.tar.xz"]["url"] = urls
+    path.write_text(yaml.safe_dump(text), encoding="utf-8")
+    web.update({"all.tar.xzaa": data[:40], "all.tar.xzac": data[90:]})
+    to = tmp_path / "in"
+    with pytest.raises(service.ServiceError, match="run the command again to continue"):
+        service.data_download(name, to, yes=True)
+    assert written(to) == {"all.tar.xz.piece-001": data[:40]}
+    del web["all.tar.xzaa"]  # a second call does not ask for it again
+    web["all.tar.xzab"] = data[40:90]
+    assert service.data_download(name, to, yes=True)["done"]
+    assert written(to) == {"all.tar.xz": data}
+    assert service.data_extract(name, to, tmp_path / "out", yes=True)["done"]
+    assert written(tmp_path / "out") == {"a/1.txt": b"one"}
+
+
 def test_only_listed_files_and_a_single_file(tmp_path: Path) -> None:
     source = tmp_path / "in"
     source.mkdir()

@@ -20,6 +20,7 @@ Built on: gdown (Google Drive and plain addresses, continues after a stop), zipf
 
 from __future__ import annotations
 
+import lzma
 import re
 import shutil
 import tarfile
@@ -43,11 +44,18 @@ from tysirai.hosts.names import LATEST, parse_ref
 
 __all__ = ["ArchiveError", "Plan", "download", "extract", "plan_download", "plan_extract", "read"]
 
-ENDINGS = (".zip", ".tar", ".tar.gz", ".tgz")
+ENDINGS = (".zip", ".tar", ".tar.gz", ".tgz", ".tar.xz")
 JUNK = {".DS_Store", "Thumbs.db", "desktop.ini"}
 WORKERS = 4
 """Archives extracted at once."""
-_BROKEN = (zipfile.BadZipFile, tarfile.TarError, zlib.error, EOFError, NotImplementedError)
+_BROKEN = (
+    zipfile.BadZipFile,
+    tarfile.TarError,
+    zlib.error,
+    lzma.LZMAError,
+    EOFError,
+    NotImplementedError,
+)
 
 _PlainName = Annotated[str, Field(pattern=r"^[^/\\:*?\"<>|\x00-\x1f]*[^/\\:*?\"<>|\x00-\x1f. ]$")]
 
@@ -248,7 +256,7 @@ def plan_download(release: Release, folder: Path) -> Plan:
             plan.missing.append(name)
         elif not path.exists():
             plan.todo[name] = archive
-            plan.size += archive.size
+            plan.size += archive.size * (2 if isinstance(archive.url, tuple) else 1)
         if not path.exists():
             continue
         _check(path, archive, "Move it away, it is never replaced")
@@ -271,15 +279,25 @@ def download(plan: Plan) -> None:
         waiting = path.with_name(f"{name}.unchecked")
         # a file of this name is complete: gdown keeps an unfinished one under another name
         if not waiting.exists():
+            cut = isinstance(archive.url, tuple)
+            urls = archive.url if isinstance(archive.url, tuple) else (archive.url,)
+            pieces = [
+                path.with_name(f"{name}.piece-{i:03}") if cut else waiting
+                for i in range(1, len(urls) + 1)
+            ]
             try:
-                gdown.download(
-                    archive.url,
-                    str(waiting),
-                    resume=True,
-                    retries=3,
-                    timeout=60,
-                    use_cookies=False,
-                )
+                for url, piece in zip(urls, pieces, strict=True):
+                    if not piece.exists():
+                        gdown.download(
+                            url,
+                            str(piece),
+                            resume=True,
+                            retries=3,
+                            timeout=60,
+                            use_cookies=False,
+                        )
+                if cut:
+                    _join(pieces, waiting)
             except (gdown.exceptions.DownloadError, OSError) as exc:
                 raise ArchiveError(
                     f"{name} was not downloaded; run the command again to continue, or get it "
@@ -287,6 +305,18 @@ def download(plan: Plan) -> None:
                 ) from exc
         _check(waiting, archive, "The website gave another file; look at it, then delete it")
         waiting.rename(path)
+
+
+def _join(pieces: list[Path], path: Path) -> None:
+    """One file from its pieces, which are deleted when it is complete."""
+    joining = path.with_name(f"{path.name}.joining")
+    with joining.open("wb") as out:
+        for piece in pieces:
+            with piece.open("rb") as content:
+                shutil.copyfileobj(content, out, 1 << 20)
+    joining.rename(path)
+    for piece in pieces:
+        piece.unlink()
 
 
 def _check(path: Path, archive: Archive, advice: str) -> None:

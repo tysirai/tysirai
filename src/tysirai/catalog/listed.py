@@ -53,11 +53,16 @@ class _Strict(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+WebAddress = Annotated[str, Field(pattern=r"^https?://")]
+
+
 class Archive(_Strict):
     """One archive of the official release."""
 
-    url: str | None = Field(default=None, pattern=r"^https?://")
-    """Empty when there is no address any more, or only behind a form."""
+    url: WebAddress | Annotated[tuple[WebAddress, ...], Field(min_length=2)] | None = None
+    """Empty when there is no address any more, or only behind a form. Several addresses are the
+    pieces of one archive that its authors cut, in their order; the size and the hash are of the
+    whole archive."""
     size: int = Field(gt=0)
     sha256: Sha256
 
