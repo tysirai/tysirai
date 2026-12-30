@@ -24,6 +24,7 @@ from tysirai.catalog.protocols import imported, is_file_name, own_protocol, read
 from tysirai.catalog.scanner import Registry
 from tysirai.catalog.tiers import Found, find_card
 from tysirai.data.loaders import DataNotFoundError, SplitSource, read_split, resolve_split
+from tysirai.data.photos import beside
 from tysirai.devices import as_device, default_device
 from tysirai.eval.evaluator import (
     PrefixGraph,
@@ -228,5 +229,5 @@ def attach(
     )
     names = [n for n in data.column_names if n != "sample_id" and (keep_source or n != made.source)]
     data = data.select_columns(["sample_id", *names])
-    data = datasets.concatenate_datasets([data.flatten_indices(), column], axis=1)
+    data = beside(data.flatten_indices(), column)
     return data.select_columns(["sample_id", made.name, *names])

@@ -15,7 +15,7 @@ from typing import Any
 
 import datasets
 
-__all__ = ["DamagedImageWarning", "Photo"]
+__all__ = ["DamagedImageWarning", "Photo", "beside"]
 
 
 class DamagedImageWarning(UserWarning):
@@ -50,3 +50,11 @@ class Photo(datasets.Image):
                 stacklevel=2,
             )
             return image
+
+
+def beside(data: Any, column: Any) -> Any:
+    """`data` with the columns of `column` added. `datasets` makes the features of such a table
+    again from their saved form, where a `Photo` is a `datasets.Image`: they are put back."""
+    out = datasets.concatenate_datasets([data, column], axis=1)
+    out.info.features = datasets.Features({**data.features, **column.features})
+    return out

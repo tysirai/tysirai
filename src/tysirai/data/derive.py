@@ -20,6 +20,7 @@ from datasets.features.features import generate_from_dict, register_feature
 
 from tysirai.catalog.cards import ArraySpec, DatasetCard
 from tysirai.catalog.derived import Derived, _files, trusting_code
+from tysirai.data.photos import beside
 
 __all__ = ["Applied", "derive"]
 
@@ -129,7 +130,7 @@ def _add(data: Any, name: str, column: Any, feature: Any) -> Any:
 
     info = datasets.DatasetInfo(features=datasets.Features({name: feature}))
     one = datasets.Dataset(pa.table({name: column}), info=info)
-    return datasets.concatenate_datasets([data, one], axis=1)
+    return beside(data, one)
 
 
 def _kept(data: Any, name: str, spec: Derived, card: DatasetCard, key: str) -> Any:
@@ -151,7 +152,7 @@ def _kept(data: Any, name: str, spec: Derived, card: DatasetCard, key: str) -> A
         gen_kwargs={"data": data.select_columns([name]), "name": name},
         fingerprint=made,
     )
-    return datasets.concatenate_datasets([data.remove_columns([name]), column], axis=1)
+    return beside(data.remove_columns([name]), column)
 
 
 def _values(data: Any, name: str) -> Any:
