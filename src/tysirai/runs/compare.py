@@ -93,8 +93,16 @@ def _averaged(protocol: Protocol, run: Run) -> list[str]:
     ]
 
 
+def _pooled(protocol: Protocol, averaged: list[str]) -> bool:
+    """The value is the score of all folds together, not the mean of their scores."""
+    return protocol.folds == "pooled" and len(averaged) > 1
+
+
 def _value(run: Run, protocol: Protocol, averaged: list[str], metric: str) -> float:
-    found = [run.metrics["datasets"][d].get(metric) for d in averaged]
+    if _pooled(protocol, averaged):  # of one group, `test`
+        found = [values.get(metric) for values in run.metrics["averages"].values()]
+    else:
+        found = [run.metrics["datasets"][d].get(metric) for d in averaged]
     if any(v is None for v in found):
         raise CompareError([f"run {run.id} has no {metric} on every averaged dataset"])
     return float(sum(found)) / len(found)
@@ -230,6 +238,9 @@ def compare_runs(
     averaged = _averaged(protocol, runs[0])
     if not averaged:
         raise CompareError([f"the runs have no dataset that {protocol.ref} averages"])
+    if _pooled(protocol, averaged):
+        # shortcut: no resampling of a pooled score yet; add it when a paper compares such runs
+        raise CompareError([f"{protocol.ref} pools its folds: only a mean is compared"])
     kind = build._statistic(protocol, metric)
     if kind is None:
         raise CompareError([f"{metric} has no per-sample values and no resampling: no pairing"])
