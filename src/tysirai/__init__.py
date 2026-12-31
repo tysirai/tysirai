@@ -45,7 +45,9 @@ __all__ = [
     "fetch",
     "load",
     "load_dataset",
+    "new_protocol",
     "open_dataset",
+    "open_protocol",
     "sample",
     "train",
 ]
@@ -87,6 +89,10 @@ def __getattr__(name: str) -> Any:
         from tysirai.data.dataset import open_dataset
 
         return open_dataset
+    if name in ("new_protocol", "open_protocol"):
+        from tysirai.eval import several
+
+        return getattr(several, name)
     if name == "load_dataset":
         from tysirai.data.loaders import load_dataset
 
