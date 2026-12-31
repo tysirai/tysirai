@@ -137,13 +137,14 @@ def _kept(data: Any, name: str, spec: Derived, card: DatasetCard, key: str) -> A
     """`data` with the values of the column `name` read from the cache folder, made if needed."""
     import datasets
 
+    from tysirai.data.loaders import read_column
     from tysirai.hosts.config import cache_dir
     from tysirai.runs.store import canonical_hash
 
     made = canonical_hash(
         {
             "card": card.model_dump(mode="json"), "samples": key, "field": spec.content(),
-            "ids": list(data["sample_id"]),
+            "ids": read_column(data, "sample_id"),
         }
     )  # fmt: skip
     column = datasets.Dataset.from_generator(

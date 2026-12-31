@@ -53,6 +53,8 @@ from tysirai.data.loaders import (
     _load_one,
     contents,
     load_set,
+    read_column,
+    read_rows,
 )
 
 if TYPE_CHECKING:
@@ -134,7 +136,7 @@ class Split:
     @property
     def ids(self) -> list[str]:
         """The sample ids, without opening an image."""
-        return [str(i) for i in self._data[ID]]
+        return [str(i) for i in read_column(self._data, ID)]
 
     @property
     def _media(self) -> list[str]:
@@ -221,7 +223,7 @@ class Split:
             return [_group(self.card, i.partition("#")[0]) for i in self.ids]
         if name not in self.fields or name in self._media:
             raise ValueError(f"{name!r} is not a label of this split; it has {self.fields}")
-        values = [*self._data[name]]
+        values = read_column(self._data, name)
         if any(isinstance(v, list) for v in values):
             raise ValueError(f"{name!r} has a list per sample, so it makes no groups")
         return values
@@ -253,7 +255,7 @@ class Split:
     def _labels(self) -> Iterator[_Labels]:
         media = tuple(self._media)
         plain = self._data.select_columns([n for n in self._data.column_names if n not in media])
-        for row in plain:
+        for row in read_rows(plain):
             labels = _Labels(row)
             labels.media = media
             yield labels

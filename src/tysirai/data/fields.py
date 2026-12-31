@@ -23,7 +23,13 @@ from tysirai.catalog.derived import Derived
 from tysirai.catalog.protocols import imported, is_file_name, own_protocol, read_protocols
 from tysirai.catalog.scanner import Registry
 from tysirai.catalog.tiers import Found, find_card
-from tysirai.data.loaders import DataNotFoundError, SplitSource, read_split, resolve_split
+from tysirai.data.loaders import (
+    DataNotFoundError,
+    SplitSource,
+    read_column,
+    read_split,
+    resolve_split,
+)
 from tysirai.data.photos import beside
 from tysirai.devices import as_device, default_device
 from tysirai.eval.evaluator import (
@@ -120,7 +126,7 @@ def prepare(
     }  # fmt: skip
     for source in sources:
         data = read_split(source, registry)
-        ids = [str(i) for i in data["sample_id"]]
+        ids = [str(i) for i in read_column(data, "sample_id")]
         cache = prefix_cache(before, made.prefix, made.source, [source], torch_device.type)
         cache.folder.parent.mkdir(parents=True, exist_ok=True)
         with FileLock(f"{cache.folder}.lock"):  # a second process waits, then finds them made
@@ -192,7 +198,7 @@ def attach(
     others, or is left out when `missing` is `drop`. `name` is what the user asked for."""
     import datasets
 
-    ids = [str(i) for i in data["sample_id"]]
+    ids = [str(i) for i in read_column(data, "sample_id")]
     ref = f"{source.card.name}@{source.card.version}"
     before, _ = _load(made)
     # the outputs of a GPU and of the CPU can differ, so each device type has its own cache
