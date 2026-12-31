@@ -36,11 +36,13 @@ import argparse
 import base64
 import csv
 import datetime as dt
+import gzip
 import hashlib
 import html
 import io
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tarfile
@@ -94,7 +96,8 @@ class Split:
 class Original:
     splits: dict[str, Split]
     names: dict[str, list[str]] = field(default_factory=dict)
-    """Layer to its class names in the order of the numbers, from the original files."""
+    """Layer to its class names in the order of the numbers, from the original files. Without
+    them only the numbers are compared."""
 
 
 @dataclass(frozen=True)
@@ -199,6 +202,14 @@ WIDER_AT = (
     "https://huggingface.co/datasets/CUHK-CSE/wider_face/resolve/"
     "db171f1b7fedf4d3453e81297ff02f9915356d19/data/"
 )
+PCAM = {
+    "train_x": "1571f514728f59376b705fc836ff4b63",
+    "train_y": "35c2d7259d906cfc8143347bb8e05be7",
+    "valid_x": "d5b63470df7cfa627aeec8b9dc0c066e",
+    "valid_y": "2b85f58b927af9964a4c15b8f7e8f179",
+    "test_x": "d8c2d60d490dbd479f8199bdfa0cf6ec",
+    "test_y": "60a7035772fbdb7f34eb86d4420cf66a",
+}
 FIGSHARE = {
     "brainTumorDataPublic_1-766.zip": ("3381290", "74b949ad33f042e6e103523091cd1428"),
     "brainTumorDataPublic_767-1532.zip": ("3381296", "7e8a875500d2c8a346f270538e29890e"),
@@ -306,6 +317,23 @@ def _figshare(folder: Path) -> Original:
         folds = np.asarray(file["cvind"]).ravel().tolist()
     names = ["meningioma", "glioma", "pituitary tumor"]
     return Original({f"fold{k}": split(k) for k in range(1, 6)}, {"tumor": names})
+
+
+def _pcam(folder: Path) -> Original:
+    """Two HDF5 files per split, `x` with the patches and `y` with the labels."""
+    import h5py
+
+    def data(name: str, kind: str) -> Any:
+        unpacked = tempfile.TemporaryFile()  # noqa: SIM115  (open while the patches are read)
+        with gzip.open(folder / f"camelyonpatch_level_2_split_{name}_{kind}.h5.gz") as packed:
+            shutil.copyfileobj(packed, unpacked, 1 << 24)
+        return h5py.File(unpacked)[kind]
+
+    def split(name: str) -> Split:
+        patches, labels = data(name, "x"), data(name, "y")[:].ravel().tolist()
+        return Split({"label": labels}, lambda i: {"image": patches[i]})
+
+    return Original({name: split(name) for name in ("train", "valid", "test")})
 
 
 def _nct_crc(folder: Path) -> Original:
@@ -510,6 +538,17 @@ READERS = {
         ),
         _figshare,
     ),
+    "tysirai/PatchCamelyon@v1": Reader(
+        tuple(
+            File(
+                name := f"camelyonpatch_level_2_split_{part}.h5.gz",
+                f"https://zenodo.org/records/2546921/files/{name}",
+                f"md5:{md5}",
+            )
+            for part, md5 in PCAM.items()
+        ),
+        _pcam,
+    ),
     "tysirai/NCT-CRC-HE@v1": Reader(
         (
             File(
@@ -711,11 +750,10 @@ def compare(
                 unread.add(layer)
                 continue
             given = getattr(ours.features[layer], "names", None)
-            if given and given != (known := original.names.get(layer)):
+            known = original.names.get(layer)
+            if given and known and given != known:
                 other = [
-                    (i, a, b)
-                    for i, (a, b) in enumerate(zip(given, known or [], strict=False))
-                    if a != b
+                    (i, a, b) for i, (a, b) in enumerate(zip(given, known, strict=False)) if a != b
                 ]
                 problems[layer].append(f"{split}: the loader has the classes {other or given}")
             mine, truth = ours[layer][:], theirs.labels[layer]

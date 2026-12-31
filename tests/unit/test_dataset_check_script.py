@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import importlib.util
 import io
 import json
@@ -470,6 +471,20 @@ def test_the_slices_of_figshare_are_scaled_like_in_its_readme(tmp_path: Path) ->
     assert splits["fold1"].labels["tumor"] == [0, 2]
     pixels = splits["fold5"].content(0)["image"]
     assert pixels.shape == (2, 2, 3) and pixels[..., 0].tolist() == [[0, 1], [1, 255]]  # 0.5 is 1
+
+
+def test_the_patches_of_patchcamelyon(tmp_path: Path) -> None:
+    h5py = pytest.importorskip("h5py")
+    for k, name in enumerate(("train", "valid", "test")):
+        for kind, data in {"x": PIXELS[k : k + 2], "y": np.array([[[[k % 2]]], [[[1]]]])}.items():
+            file = io.BytesIO()
+            with h5py.File(file, "w") as stored:
+                stored[kind] = data
+            write(tmp_path / f"camelyonpatch_level_2_split_{name}_{kind}.h5.gz",
+                  gzip.compress(file.getvalue()))  # fmt: skip
+    splits = script._pcam(tmp_path).splits
+    assert [s.labels["label"] for s in splits.values()] == [[0, 1], [1, 1], [0, 1]]
+    assert np.array_equal(splits["test"].content(1)["image"], PIXELS[3])
 
 
 def test_the_faces_of_wider_face(tmp_path: Path) -> None:
