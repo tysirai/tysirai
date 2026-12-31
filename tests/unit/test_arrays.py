@@ -456,6 +456,7 @@ def test_other_columns_and_formats_stay_as_they_are() -> None:
     fixed = datasets.Dataset.from_dict({"x": x}, features=datasets.Features({"x": sized}))
     found = read_rows(fixed, slice(1, 2), "x")["x"]
     assert isinstance(found[0], np.ndarray) and np.array_equal(found[0], x[1])
+    assert np.array_equal(read_rows(fixed, 1, "x")["x"], x[1])  # one row: its cell, not a list
     own = fixed.with_transform(lambda rows: {"x": [np.zeros(1)] * len(rows["x"])})
     assert read_rows(own, [0], "x")["x"][0].tolist() == [0]
     paths = datasets.Dataset.from_dict({"x": ["a.npy"]})

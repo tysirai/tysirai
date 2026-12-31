@@ -131,7 +131,11 @@ def benchmark_latency(
     media = protocol.inputs[input_name]
     chosen = data.select(range(warmup + n))
     array = srcs[0].card.samples.arrays.get(media)
-    values = chosen[media] if array is None else read_rows(chosen, slice(None), media)[media]
+    values = (
+        chosen[media]
+        if array is None
+        else read_rows(chosen.select_columns([media]), slice(None), media)[media]
+    )
     images = list(zip(chosen["sample_id"], values, strict=True))
     device = device or default_device()
     torch_device = as_device(device)  # registers torch_npu for an npu string

@@ -77,7 +77,8 @@ def read_rows(data: Any, key: Any, column: str) -> dict[str, Any]:
     # the arrow format follows the index table that `select`, `filter` and `shuffle` leave
     found = data.with_format("arrow", columns=[column])[key].column(column).combine_chunks()
     # `datasets.Array2D` and the like keep their lists in `storage`
-    rows[column] = _cells(found.storage if isinstance(found, pa.ExtensionArray) else found)
+    cells = _cells(found.storage if isinstance(found, pa.ExtensionArray) else found)
+    rows[column] = cells[0] if isinstance(key, int) else cells
     return rows
 
 
