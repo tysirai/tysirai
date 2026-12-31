@@ -13,6 +13,7 @@ import pytest
 import torch
 import yaml
 from PIL import Image
+from test_data_scan import env  # noqa: F401  (a fixture)
 from test_listed_cards import catalog, photos, write  # noqa: F401  (fixtures)
 from typer.testing import CliRunner
 
@@ -207,6 +208,54 @@ def test_a_test_split_is_known_by_a_word_of_its_name(
         return
     with pytest.raises(ValueError, match="not augmented"):
         s.augment(lambda row: row)
+
+
+def test_a_card_of_the_format_2_has_the_protocols_of_its_catalog(
+    env: dict[str, Path],  # noqa: F811
+) -> None:
+    def put(path: str, content: dict[str, Any]) -> None:
+        (env["catalog"] / path).parent.mkdir(parents=True, exist_ok=True)
+        (env["catalog"] / path).write_text(yaml.safe_dump(content), encoding="utf-8")
+
+    def protocol(name: str, dataset: str) -> dict[str, Any]:
+        return {
+            "protocol": "protocol/2", "name": f"toy/{name}", "version": "v1", "title": "Words",
+            "task": "scene-text-recognition", "inputs": {"images": "image"}, "target": "text",
+            "prediction": "text:labels", "preprocessing": "none", "metrics": ["word_accuracy"],
+            "primary": "word_accuracy", "groups": {"all": {"title": "All"}},
+            "datasets": [{"name": "Toy", "dataset": dataset, "split": "test", "group": "all"}],
+        }  # fmt: skip
+
+    put("protocols/toy/words-v1.yaml", protocol("words", "lab/Toy-STR@v1"))
+    put("protocols/toy/later-v1.yaml", protocol("later", "lab/Toy-STR@v2"))  # other labels
+    parts = {"train": {"official": "test", "size": 3}, "test": {"official": "train", "size": 2}}
+    put("benchmarks/toy/swap-v1.yaml", {
+        "benchmark": "benchmark/1", "name": "toy/swap", "version": "v1", "title": "Swapped",
+        "dataset": "lab/Toy-STR@v1", "defined_by": "nobody", "kind": "official",
+        "folds": [{"parts": parts}],
+    })  # fmt: skip
+    d = tysirai.open_dataset("lab/Toy-STR@v1")
+    assert d.protocols == ["toy/words@v1"] and d.benchmarks == {"toy/swap@v1": 1}
+    p = d.protocol("toy/words@v1")
+    assert (p.inputs, p.target, p.metrics) == ({"images": "image"}, "text", ["word_accuracy"])
+    assert p.sets == ["test"] and p.labels == [p] and p.protocol.ref == p.name
+    assert len(p.check()) == 1 and "no local copy" in p.check()[0]
+    d.scan(env["root"])
+    assert p.check() == [] and p.data().fields == ["image", "text"]
+    assert p.data()["text"] == p.folds[0].test["text"] == ["CAT", "dog", "Owl"]
+    (fold,) = d.folds("toy/swap@v1", fields=["text"])
+    assert (fold.train["text"], fold.test["text"]) == (["CAT", "dog", "Owl"], ["a", "b"])
+    for test in (p.data(), fold.test):  # whatever the name of the official split is
+        with pytest.raises(ValueError, match="not augmented"):
+            test.augment(lambda row: row)
+    with pytest.raises(ProtocolFileError, match=r"has no protocol .*toy/words@v1"):
+        d.protocol("toy/later@v1")
+    with pytest.raises(ValueError, match=r"new folds need a card of the format 3.*toy/swap@v1"):
+        d.make_folds("toy/mine@v1", split="train")
+    with pytest.raises(ValueError, match="has no benchmark"):
+        d.folds("toy/other@v1")
+    with pytest.raises(ValueError, match="format 3 is exported"):
+        p.export(env["home"])
 
 
 # --- folds ----------------------------------------------------------------------------------

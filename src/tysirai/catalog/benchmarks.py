@@ -47,6 +47,7 @@ __all__ = [
     "BenchmarkError",
     "Part",
     "benchmark_path",
+    "benchmarks_on",
     "load_benchmark",
     "test_parts",
 ]
@@ -216,6 +217,20 @@ def test_parts(dataset: str, split: str, root: Path | None = None) -> list[str]:
             continue
         if any((p := f.parts.get("test")) and p.official == split for f in benchmark.folds):
             found.append(benchmark.ref)
+    return found
+
+
+def benchmarks_on(dataset: str, roots: list[Path]) -> dict[str, Benchmark]:
+    """The benchmarks (`benchmark/1`) of the catalogs `roots` for `name@version`, by name."""
+    from tysirai.catalog.names import load_names
+
+    names = load_names()
+    found: dict[str, Benchmark] = {}
+    for path in (p for root in roots for p in sorted((root / "benchmarks").glob("*/*.yaml"))):
+        if not _of_parts(path):
+            benchmark = Benchmark.load(path)
+            if names.same_card(dataset, benchmark.dataset):
+                found.setdefault(benchmark.ref, benchmark)
     return found
 
 

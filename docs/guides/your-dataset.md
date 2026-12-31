@@ -20,6 +20,14 @@ s["age"]  # a column, without opening an image
 s.count_missing()
 ```
 
+A card of the older format 2 opens in the same way: `d.card.card` says which format a card has.
+
+| | Format 2, such as `tysirai/CIFAR-10@v1` | Format 3 |
+|---|---|---|
+| `protocols`, `protocol(name)` | those of the catalog that score it: `cls/cifar-10@v1`; `data()` gives the test samples | those beside the card: `age@v2` |
+| `benchmarks`, `folds(name)` | the official splits: `cls/cifar-10-official@v1` | the folds that are known here |
+| `make_folds`, `new_protocol`, `export` | no | yes |
+
 A dataset with several images per sample asks for `fields`. No function changes a split, each gives
 a new one, and `changed` says whether it still has the samples and labels of the card.
 

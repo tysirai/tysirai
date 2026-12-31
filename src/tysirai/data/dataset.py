@@ -28,8 +28,10 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import numpy as np
 
+from tysirai.catalog.benchmarks import benchmarks_on
 from tysirai.catalog.cards import DatasetCard
 from tysirai.catalog.folds import FoldRule, divide, one_group, write_benchmark
+from tysirai.catalog.names import load_names
 from tysirai.catalog.protocols import (
     ProtocolFileError,
     ProtocolSource,
@@ -43,7 +45,8 @@ from tysirai.catalog.protocols import (
     test_sets,
 )
 from tysirai.catalog.scanner import Registry
-from tysirai.catalog.tiers import CatalogError, Found, find_card, own_root
+from tysirai.catalog.source import core_root
+from tysirai.catalog.tiers import CatalogError, Found, catalog_dirs, find_card, own_root
 from tysirai.data.loaders import (
     DataNotFoundError,
     _group,
@@ -598,6 +601,69 @@ class DatasetProtocol:
         return save_protocol(self.source)
 
 
+class _CatalogProtocol(DatasetProtocol):
+    """A protocol of the folder `protocols/` of a catalog, for one dataset with a card of the
+    format 2: `sets` are the splits that it scores, and there is no training set."""
+
+    @property
+    def labels(self) -> list[DatasetProtocol]:
+        return [self]
+
+    @property
+    def sets(self) -> list[str]:
+        names, card = load_names(), self.dataset.ref
+        of = [e for e in self.protocol.datasets if names.same_card(card, e.dataset)]
+        return list(dict.fromkeys(split for e in of for split in e.splits))
+
+    def data(self, name: str | None = None) -> Split:
+        sets = self.sets
+        if name is None and len(sets) > 1:
+            raise ValueError(f"{self.name} has the test sets {sets}: name one")
+        name = sets[0] if name is None else name
+        if name not in sets:
+            raise DataNotFoundError(f"{self.name} has no {name!r}; it has {sets}")
+        entry = self.source.entry
+        fields = [*entry["inputs"].values(), entry["target"], entry["target_std"]]
+        split = self.dataset.split(name, list(dict.fromkeys(f for f in fields if f)))
+        return Split(split._data, split.card, f"{self.name} {name}", test=True)
+
+    @property
+    def folds(self) -> list[Fold]:
+        return [Fold(name, {"test": name}, self.data) for name in self.sets]
+
+    @cached_property
+    def protocol(self) -> Protocol:
+        from tysirai.eval.protocol import load_protocol
+
+        return load_protocol(self.name, [self.source.found.catalog])
+
+    def scan(self, folder: str | Path) -> dict[str, Any]:
+        """Find and check the files of the datasets under a folder, as `Dataset.scan`."""
+        return self.dataset.scan(folder)
+
+    def export(self, out: str | Path) -> Path:
+        raise ValueError(f"{self.name}: only a protocol of a card of the format 3 is exported")
+
+    def save(self) -> str:
+        return self.name  # it is a file of the catalog already
+
+
+def _catalogs(found: Found) -> list[Path]:
+    """The catalogs in the order in which a protocol is searched by its name."""
+    return list(dict.fromkeys([found.catalog, *catalog_dirs(core=False), core_root()]))
+
+
+def _catalog_protocols(found: Found) -> list[str]:
+    """The names of the protocols of the catalogs that score a dataset of the format 2."""
+    from tysirai.eval.protocol import Protocol
+
+    names, ref = load_names(), f"{found.card.name}@{found.card.version}"
+    paths = [p for c in _catalogs(found) for p in sorted((c / "protocols").glob("*/*.yaml"))]
+    loaded = [Protocol.load(path) for path in paths]
+    mine = [p.ref for p in loaded if any(names.same_card(ref, e.dataset) for e in p.datasets)]
+    return list(dict.fromkeys(mine))
+
+
 class Dataset:
     """A dataset of a catalog: what it has, before anything is read."""
 
@@ -634,13 +700,20 @@ class Dataset:
 
     @property
     def protocols(self) -> list[str]:
-        return list(dataset_entries(self.found)[0]) if self.card.files is not None else []
+        """The names for `protocol`: of the `protocols.yaml` beside the card, or for a card of the
+        format 2 those of the folder `protocols/` of the catalogs, such as `cls/cifar-10@v1`."""
+        if self.card.files is None:
+            return _catalog_protocols(self.found)
+        return list(dataset_entries(self.found)[0])
 
     @property
     def benchmarks(self) -> dict[str, int]:
         """The ways to divide the samples that are known here, and their number of folds."""
         if self.card.files is None:
-            return {}
+            return {
+                name: len(b.folds)
+                for name, b in benchmarks_on(self.ref, _catalogs(self.found)).items()
+            }
         return {name: len(spec.folds) for name, (spec, _) in benchmarks_of(self.found).items()}
 
     def scan(self, folder: str | Path, *, full: bool = False) -> dict[str, Any]:
@@ -686,10 +759,25 @@ class Dataset:
     def folds(self, benchmark: str, fields: Sequence[str] | None = None) -> list[Fold]:
         """The rounds of a benchmark, each with its parts; `fields` are those of `split`."""
         out = []
+        if self.card.files is None:
+            known = benchmarks_on(self.ref, _catalogs(self.found))
+            if benchmark not in known:
+                raise ValueError(f"{self.ref} has no benchmark {benchmark!r}; it has {[*known]}")
+            for i, fold in enumerate(known[benchmark].folds):
+                if lists := [n for n, part in fold.parts.items() if part.official is None]:
+                    raise ValueError(f"{benchmark}: {lists} are lists of samples, not splits")
+                splits = {n: str(part.official) for n, part in fold.parts.items()}
+                out.append(Fold(f"fold{i}", splits, partial(self._official, splits, fields)))
+            return out
         for i, names in enumerate(fold_parts(self.found, benchmark)):
             parts = {n: f"{benchmark}#{i}" + ("" if n == "test" else f"-{n}") for n in names}
             out.append(Fold(f"fold{i}", parts, partial(self.split, fields=fields)))
         return out
+
+    def _official(self, parts: dict[str, str], fields: Sequence[str] | None, name: str) -> Split:
+        """An official split that is a part of a fold: its test part may have any name."""
+        split = self.split(name, fields)
+        return Split(split._data, split.card, name, test=split._test or name == parts.get("test"))
 
     def make_folds(
         self,
@@ -709,7 +797,10 @@ class Dataset:
         `age/my-5fold@v1`, which a protocol can use. The samples of one value of `group` stay
         together; without it, those of one cluster of the card. Identical files always do."""
         if self.card.files is None:
-            raise ValueError(f"{self.ref}: folds need a card of the format 3")
+            raise ValueError(
+                f"{self.ref}: new folds need a card of the format 3; it has the benchmarks "
+                f"{[*self.benchmarks]}"
+            )
         if split is None:
             if len(self.splits) != 1:
                 raise ValueError(f"split: name the split to divide, one of {[*self.splits]}")
@@ -735,7 +826,15 @@ class Dataset:
         return name
 
     def protocol(self, name: str) -> DatasetProtocol:
-        """A protocol of the dataset, `age@v1`."""
+        """A protocol of the dataset, `age@v1`, or `age/agedb@v1` of a card of the format 2."""
+        if self.card.files is None:
+            from tysirai.eval.protocol import load_protocol
+
+            if name not in (known := self.protocols):
+                raise ProtocolFileError(f"{self.ref} has no protocol {name!r}; it has {known}")
+            keys = ("inputs", "target", "target_std", "metrics")
+            entry = {k: getattr(load_protocol(name, self._where), k) for k in keys}
+            return _CatalogProtocol(ProtocolSource(self.found, name, entry, {}), self)
         entries, fields = dataset_entries(self.found)
         short = name.removeprefix(f"{self.card.name}/")
         if short not in entries:
