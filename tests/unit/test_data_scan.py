@@ -144,6 +144,30 @@ def test_registry_avoids_hashing_again(env: dict[str, Path], monkeypatch) -> Non
     assert len(calls) == 1 and copy.changed == [TEST]
 
 
+def test_registry_file_is_parsed_again_only_after_a_change(
+    env: dict[str, Path], monkeypatch
+) -> None:
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    registry.save()
+    parsed, loads = [], json.loads
+    monkeypatch.setattr(scanner.json, "loads", lambda text: parsed.append(1) or loads(text))
+    first, second = Registry(), Registry()
+    assert len(parsed) == 1 and first.copies == second.copies == registry.copies
+    first.update([], [env["root"]])  # not saved: the other one and the next one keep the copy
+    assert first.copies == {} and len(second.copies) == len(Registry().copies) == 1
+    assert len(parsed) == 1
+    stat = registry.path.stat()
+    registry.save()  # the same size, and the same time as before: another file
+    os.utime(registry.path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert registry.path.stat().st_size == stat.st_size
+    assert len(Registry().copies) == 1 and len(parsed) == 2
+    first.save()  # a new scan
+    assert Registry().copies == {} and len(parsed) == 3
+    registry.path.unlink()
+    assert Registry().copies == {}
+
+
 def test_registry_index_resolves_the_copy_root(env: dict[str, Path], monkeypatch) -> None:
     registry = Registry()
     registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])

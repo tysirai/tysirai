@@ -568,7 +568,7 @@ class Dataset:
 
     @property
     def registry(self) -> Registry:
-        """The local copies; read again each time, since a scan can add one."""
+        """The local copies; looked up each time, since a scan can add one."""
         return self._registry if self._registry is not None else Registry()
 
     @property

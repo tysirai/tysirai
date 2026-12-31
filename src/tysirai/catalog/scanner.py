@@ -30,6 +30,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from stat import S_ISREG
 from typing import Any
@@ -109,6 +110,24 @@ class Copy:
         return data
 
 
+@lru_cache(maxsize=1)
+def _read_copies(
+    path: Path, mtime_ns: int, size: int, inode: int
+) -> dict[tuple[str, str, str, str], Copy]:
+    """The copies of a registry file, parsed again only when the file changed (100 MB take about
+    2 s). `Registry.save` replaces the file, so the inode differs even within one clock tick.
+    Every `Registry` of the same file shares these copies: replace a copy, never edit it."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    if data.get("schema") != REGISTRY_SCHEMA:
+        raise ScanError(f"{path}: unknown registry schema {data.get('schema')!r}")
+    copies = {}
+    for item in data["copies"]:
+        files = {k: FileRecord(**v) for k, v in item.pop("files").items()}
+        copy = Copy(**item, files=files)
+        copies[copy.key] = copy
+    return copies
+
+
 class Registry:
     """The local data registry: copies found by scans, in `<home>/data.json`."""
 
@@ -117,13 +136,10 @@ class Registry:
         self.copies: dict[tuple[str, str, str, str], Copy] = {}
         self._files: dict[str, FileRecord] | None = None
         if self.path.is_file():
-            data = json.loads(self.path.read_text(encoding="utf-8"))
-            if data.get("schema") != REGISTRY_SCHEMA:
-                raise ScanError(f"{self.path}: unknown registry schema {data.get('schema')!r}")
-            for item in data["copies"]:
-                files = {k: FileRecord(**v) for k, v in item.pop("files").items()}
-                copy = Copy(**item, files=files)
-                self.copies[copy.key] = copy
+            stat = self.path.stat()
+            self.copies = dict(
+                _read_copies(self.path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
+            )
 
     def known(self, path: Path) -> FileRecord | None:
         """The record of a file of any copy, if its size and time did not change."""
