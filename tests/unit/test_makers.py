@@ -98,7 +98,7 @@ def _make(toy: dict, card: dict | None = None, variant: str | None = "release") 
         variant,
         toy["source"],
         out,
-        registry=toy["tmp"] / "data.json",
+        registry=toy["tmp"] / "registry.sqlite",
         catalogs=[catalog],
     )
     return out
@@ -110,7 +110,7 @@ def test_a_made_variant_loads_in_the_order_of_its_card(toy: dict) -> None:
     data = load_dataset(
         "tysirai/Toy@v1",
         "train",
-        registry=Registry(toy["tmp"] / "data.json"),
+        registry=Registry(toy["tmp"] / "registry.sqlite"),
         catalogs=[toy["tmp"] / "catalog"],
     )
     rows = np.concatenate([toy["records"][name] for name in PARTS[:2]])

@@ -225,7 +225,7 @@ def test_the_files_of_a_protocol(catalog: Path, tmp_path: Path) -> None:
         "fold1": {"needed": 1, "found": 1},  # one of two is excluded
     }
     assert copy["ready"]
-    assert not (tmp_path / "home/data.json").exists()  # nothing is recorded
+    assert not (tmp_path / "home/registry.sqlite").exists()  # nothing is recorded
 
     (data / "toy" / paths[5]).unlink()  # in no test set
     (data / "toy" / paths[0]).unlink()  # in fold 0

@@ -142,7 +142,7 @@ def test_a_catalog_without_the_file_has_no_other_names(core: Path) -> None:
 
 
 def test_a_copy_scanned_under_the_old_name_is_still_found(core: Path, tmp_path: Path) -> None:
-    registry = Registry(tmp_path / "data.json")
+    registry = Registry(tmp_path / "registry.sqlite")
     old = Copy("lab/Toy-Age", "v1", "release", str(tmp_path), splits_ok=["b"])
     registry.copies[old.key] = old
     assert registry.find("lab/Toy", "v1", "b") == [old]

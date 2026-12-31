@@ -31,9 +31,10 @@ A copy recorded by an earlier scan of the same folders that is not found again (
 removed, or none of them matches the card any more) is reported as no longer found, and the scan
 exits with 1. With `--json`, the output has `copies`, `damaged` (the copies that make the scan fail) and `lost`.
 
-The copies are recorded in the local registry `~/.tysirai/data.json` (`TYSIRAI_HOME` replaces
+The copies are recorded in the local registry `~/.tysirai/registry.sqlite` (`TYSIRAI_HOME` replaces
 `~/.tysirai`), with the size, time and SHA-256 of each file, so an unchanged file is not hashed
-again. The registry holds paths of your machine and is never published.
+again. The registry holds paths of your machine and is never published. Before the version 0.2.0 it
+was the file `data.json`: it is moved at the first use, and the old file stays for older versions.
 
 A file is taken as unchanged when its size and modification time are those of its record. A file
 whose content changed with the same size and time (a damaged disk, a copy tool that keeps the

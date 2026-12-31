@@ -74,7 +74,7 @@ def copies(tmp_path: Path) -> dict[str, Any]:
     catalog = tmp_path / "catalog"
     toy = DatasetCard.parse(card(**variants))
     toy.save(catalog / "Toy-Drive")
-    registry = Registry(tmp_path / "data.json")
+    registry = Registry(tmp_path / "registry.sqlite")
 
     def register(*names: str) -> dict[str, Any]:
         for name in names:
