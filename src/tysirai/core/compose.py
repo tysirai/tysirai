@@ -84,7 +84,6 @@ def compose(
     doc, components = stack.document, {n: opened[n] for n in stack.parts}
     model = GraphModel(stack.flat)
     _check_inputs(doc, stack.parts, model.graph)
-    _check_runtime(model.graph)
     for name, component in components.items():
         for inner in component.executor.keys:
             outer = f"{name}{SEP}{inner}"
@@ -140,7 +139,6 @@ def check_stack(
     except GraphError as exc:
         raise GraphError([_outer_name(e, stack.parts) for e in exc.errors]) from None
     _check_inputs(stack.document, stack.parts, flat)
-    _check_runtime(flat)
     return flat
 
 
@@ -280,26 +278,6 @@ def _oracle(value: str, component: Graph) -> NodeSpec:
             "semantic": port.semantic,
         }
     return NodeSpec(type="eval.Oracle@1", args={"outputs": outputs})
-
-
-def _check_runtime(graph: Graph) -> None:
-    """Each producer key of `runtime.edges` and `runtime.taps` must be a graph input or an
-    output of a node of the flat graph."""
-    runtime = graph.document.runtime
-    if runtime is None:
-        return
-    errors = []
-    keys = [(f"runtime.edges.{k}", k) for k in runtime.edges]
-    keys += [(f"runtime.taps.{i}", t) for i, t in enumerate(runtime.taps)]
-    for where, key in keys:
-        node, sep, port = key.partition(":")
-        if key in graph.document.inputs or (
-            sep and node in graph.nodes and port in graph.nodes[node].outputs
-        ):
-            continue
-        errors.append(f"{where}: {key!r} is not a graph input or an output of a node")
-    if errors:
-        raise GraphError(errors)
 
 
 def _check_inputs(doc: GraphDocument, components: Mapping[str, Graph], graph: Graph) -> None:

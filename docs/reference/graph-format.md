@@ -113,7 +113,8 @@ Node classes declare their ports; the document only binds them.
 It describes how a graph is served (devices, placement, link policies `FIFO`, `LIFO`,
 `CONSTANT`, `BATCH`, `BROADCAST`, taps). It never changes what the graph computes. Of it, the
 executors apply `placement` (Section 7.2) and the stream executor the link policies; the rest
-is read by later modes.
+is read by later modes. The names in `edges`, `taps`, `nodes` and `placement` are checked when
+the graph is built: an unknown node, component or port is an error.
 
 ### 7.1 The `stream` mode
 
@@ -194,8 +195,9 @@ recognition model on another:
 1. A key is a node, or a component of a stack: a component names all its inlined nodes
    (`<component>__<node>`, Section 9). The longest matching key wins.
 2. `Executor.place(placement, default)` moves each node to its device, and the nodes not named
-   to `default`. Before a placed node runs, its inputs are moved to its device (the transfer at
-   the link, also inside lists and dicts), in eager and stream mode alike. So the outputs are
+   to `default`. From then on the inputs of a placed node, and of every node with weights or
+   buffers, are moved to its device before it runs (the transfer at the link, also inside lists
+   and dicts), in eager and stream mode alike. So the outputs are
    those of one device, up to the numerics of each device.
 3. `tysirai run` applies the placement of the pipeline file and `--place NAME=DEVICE`, which
    overrides it; the other nodes run on `--device` ([pipelines](../guides/pipelines.md)).
