@@ -1131,7 +1131,7 @@ def data_show(name: str) -> dict[str, Any]:
     ]
     for key, layer in card.layers.items():
         fields.append(
-            {"name": key, "type": layer.type, "from": "card", "sensitive": layer.sensitive}
+            {"name": key, "type": layer.type, "from": "card", "sensitive": layer.is_sensitive}
         )
     for key, listed in card.alternative_lists.items():
         fields.append(

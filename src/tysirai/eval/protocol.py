@@ -55,7 +55,7 @@ import numpy as np
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
-from tysirai.catalog.derived import Derived, bases, closure, locate
+from tysirai.catalog.derived import Derived, bases, closure, locate, sensitive_inputs
 from tysirai.catalog.names import Names
 from tysirai.catalog.protocols import (
     ProtocolFileError,
@@ -129,7 +129,7 @@ def pack_card(family: str, name: str) -> MetricCard | None:
 ADDED_FIELDS = (
     "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
     "binary", "multilabel", "vqa", "multiclass", "by_layers",
-    "generation",
+    "generation", "sensitive_inputs",
 )  # fmt: skip
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
@@ -443,6 +443,9 @@ class Protocol(_Strict):
     with two model inputs, the images and the questions."""
     generation: Generation | None = None
     """Metrics of generated sets: `frechet` and `mmd`."""
+    sensitive_inputs: list[NonEmpty] = Field(default_factory=list)
+    """The sensitive labels that the model reads, or that its inputs are made from: those that
+    `allow_sensitive` permits in the `protocols.yaml` of a dataset."""
     groups: dict[str, Group] = Field(min_length=1)
     datasets: list[DatasetEntry] = Field(min_length=1)
     notes: list[Line] = Field(default_factory=list)
@@ -1215,6 +1218,7 @@ def _dataset_protocol(name: str, catalogs: list[Path] | None) -> Protocol:
 _ENTRY_FIELDS = {
     "title", "task", "status", "old_names", "data", "inputs", "target", "target_std", "prediction",
     "preprocessing", "clip", "classes", "detection", "metrics", "primary", "score", "notes",
+    "allow_sensitive",
 }  # fmt: skip
 
 
@@ -1243,6 +1247,16 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
             made[key], then = *first, list(chain.values())  # the model, then its functions
         elif first:
             problems.append(f"inputs: {name}: a function of {sorted(first)} takes no other field")
+    allowed = entry.pop("allow_sensitive", None) or []
+    try:
+        if not isinstance(allowed, list):
+            raise ValueError("allow_sensitive: name the labels in a list, for example [gender]")
+        found = sensitive_inputs(card, inputs.values(), map(str, allowed), derived, models)
+    except ValueError as exc:
+        problems.append(f"inputs: {exc}")
+    else:
+        if found:
+            entry["sensitive_inputs"] = found
     labels = [entry.get("target"), entry.get("target_std"), *by]
     used = [n for n in labels if isinstance(n, str)] + [
         n for k, n in inputs.items() if k not in made

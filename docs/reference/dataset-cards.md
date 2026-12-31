@@ -863,6 +863,21 @@ fields:
 
 A missing value, or a value that `bins` and `map` do not name, gives no value.
 
+**Sensitive labels.** A field that is made from an image and a label shows the label to the model.
+When the label is sensitive, the protocol is refused, unless it names the label:
+
+```yaml
+face-age@v1:
+  inputs: {images: crop_by_gender}   # a field made from `image` and `gender`
+  allow_sensitive: [gender]
+```
+
+A label is sensitive when the card marks it with `sensitive: true`, or when it says who a person is:
+the types of `face`, `person` and `speaker` for the gender, sex, race, ethnicity, country, identity,
+name and birth. The run records such labels in `sensitive_inputs` of its protocol. A target, the
+groups of `by` and the conditions of `where` need no permission, since the model does not read them.
+A recipe has the same key, in `data` ([training](../guides/training.md), Section 1.3).
+
 Your own function is in a Python file beside the protocol file:
 
 ```python
