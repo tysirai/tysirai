@@ -882,3 +882,65 @@ def to_gray(image, size=112):  # an image is a PIL image, an array is a NumPy ar
 4. A function can take a field made by a model, such as the face: the model runs first, then the
    function. Such a field is an input, not a label or a condition.
 5. Augmentation is not a field: it belongs to the training recipe.
+
+## 17. Check against the original files
+
+An optional `check.yaml` beside the card records that a copy was compared with the files of the
+official release. Like `evidence.yaml` it is not part of the card, so it changes no run id. The
+check of an earlier version is beside its card, for example in `UTKFace/v1/`. The numbers below only
+show the form:
+
+```yaml
+check: check/1
+card: lab/Toy@v2
+checks:
+  - variant: files                  # format 3: files or an alternative; format 2: the variant
+    copy_sha256: ...                # `tysirai.catalog.checks.copy_hash`
+    date: 2026-12-31
+    tysirai: 0.2.0
+    commit: ...                     # of the code, 40 characters
+    compared_with: original         # or copy, parent; both need a note
+    originals:
+      - {name: toy.tar.gz, url: "https://example.org/toy.tar.gz", bytes: 1024, sha256: ...}
+    steps:
+      files: {result: passed}
+      count: {result: passed, found: {train: 800, test: 200}}
+      loader:                       # one line per medium
+        image: {result: passed, compared: 1000}
+        image_face: {result: passed, compared: 1000}
+      labels:                       # one line per layer
+        class: {result: passed, compared: 800, missing: 200}    # test has no labels
+      same_moment: {result: not_needed, note: image_face is a crop of image}
+      by_eye: {result: not_run}
+```
+
+1. The steps are the files, the number of samples per split, the content that the loader gives for
+   each medium against a separate reader, the labels of each layer, and random samples seen by a
+   person. Each has `passed`, `failed` (with the number of its `issue`) or `not_run`. Every medium and
+   layer of the card has its line, but for those that the variant is `without`; a medium that cannot
+   be read yet is `not_run`, with a `note`.
+2. A copy with several media beside text also has `same_moment`: the files of a sample belong
+   together in time. When this has no meaning, such as for a photo and its crop, the step is
+   `not_needed`, with a `note`. `calibration` is optional: the calibration of the sensors is the one
+   of the original.
+3. `missing` is the number of samples with nothing to compare, in the original and in the copy: the
+   labels of a test split that the authors keep back, or a label that some samples lack. `compared`
+   and `missing` together are all samples, and must agree with the `coverage` of the layer. A sample
+   with a label on one side only is compared, and differs.
+4. The mark is computed (`tysirai.catalog.checks.mark`), not written: `problem` when a step failed,
+   `checked by a person` when all steps passed, `checked by script` when all but the last passed,
+   else `not checked`. A dataset has the lowest mark of its variants; in the format 3 it is the mark
+   of `files`, since an alternative is not from the authors.
+5. A check is out of date, and counts as not checked, when something changes that decides what the
+   loader gives: the files, the splits, the format, the columns, the label reader or `files.yaml`,
+   the media, the arrays with their sensor, and the `values` or bits of a label. A new note or
+   another type of a layer does not matter. A change in the code of the reader is not noticed:
+   compare `commit`, and check again.
+6. All labels are compared. The content is compared for every sample of a split of up to 100,000, and
+   for at least 10,000 random ones of a larger split; `seed` then says which.
+7. `max_difference` is the largest difference of a value, for images that were compressed again. It
+   is given with the number of samples that `differ`, so the step has not passed.
+8. `compared_with: copy` means that the official files were not available, and `parent` that the
+   dataset is cut from another one.
+9. `originals` names the archives and label files as released, never a local path. Do not name
+   single images, since a file name can hold the name of a person.
