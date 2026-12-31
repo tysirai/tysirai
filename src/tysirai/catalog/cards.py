@@ -894,8 +894,8 @@ class DatasetCard(_Strict):
     @classmethod
     def load(cls, path: str | Path, *, lists: bool = True) -> DatasetCard:
         """Read a card file, or `card.yaml` of a folder, with its manifests, its
-        `clusters.tsv` and its `removed.tsv`. Raises `CardError`. With `lists=False`, a list of files of the format 3
-        is read and checked only when something asks for it."""
+        `clusters.tsv` and its `removed.tsv`. Raises `CardError`. With `lists=False`, a list of
+        files of the format 3 is read and checked only when something asks for it."""
         path = Path(path)
         if path.is_dir():
             path = path / CARD_FILE
