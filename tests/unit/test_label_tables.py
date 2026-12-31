@@ -16,7 +16,7 @@ from test_listed_cards import catalog, sha, write  # noqa: F401  (fixture)
 from tysirai import service
 from tysirai.catalog.cards import CardError, DatasetCard
 from tysirai.catalog.listed import TreeEntry, file_code
-from tysirai.data.functions import age_of_matlab_date, crop_box
+from tysirai.data.functions import age_of_matlab_date, crop_box, read_wider, read_wider_subset
 from tysirai.data.loaders import DataNotFoundError, load_dataset
 
 NAME = "lab/Tables@v1"
@@ -261,6 +261,47 @@ def test_what_is_between_the_columns(where: Any, separator: str, path: str, text
     build(*where, tree=[*TREE[:2], {"path": path, "table": table}], more={path: text.encode()})
     service.data_scan([where[1]])
     assert load_dataset(NAME, "test", needs=["age"])["age"][:] == [20, None]
+
+
+def test_a_file_in_a_format_of_its_own(where: Any) -> None:
+    faces = "1.png\n2\n1 2 3 4 0 0 0 0 0 0 \n5 6 7 0 2 0 0 1 0 0 \n2.png\n0\n0 0 0 0 0 0 0 0 0 0 \n"
+    table = {
+        "read": "boxes.wider@1",
+        "of": "{split}/{name}",
+        "rows": "many",
+        "columns": {"box": ["x", "y", "w", "h"], "votes": "blur"},
+    }
+    tree = [TREE[0], TREE[1], {"path": "faces_{split}.txt", "table": table}]
+    build(*where, tree=tree, more={"faces_train.txt": faces.encode()})
+    service.data_scan([where[1]])
+    data = load_dataset(NAME, "train", needs=["box", "votes"])
+    assert data["box"] == [[[1, 2, 3, 4], [5, 6, 7, 0]], []]  # no face: empty, not missing
+    assert data["votes"] == [[0, 2], []]
+    each = load_dataset(NAME, "train", needs=["box"], each=["box"])
+    assert each["box"] == [[1, 2, 3, 4], [5, 6, 7, 0]]
+    assert load_dataset(NAME, "test")["sample_id"] == ["test/1.png", "test/2.png"]  # no labels
+
+    with pytest.raises(ValueError, match="no other option"):
+        TreeEntry.model_validate({"path": "a.txt", "table": table | {"header": False}})
+    for wrong in ("1.png\n2\n1 2 3 4 0 0 0 0 0 0\n", "1.png\n1\n1 2 3\n", "1.png\n"):
+        with pytest.raises(ValueError, match=r"1\.png: not"):
+            read_wider(wrong.encode())
+
+
+def test_the_faces_of_a_subset_of_wider_face() -> None:
+    savemat = pytest.importorskip("scipy.io").savemat
+
+    def cells(*items: Any) -> Any:
+        out = np.empty((len(items), 1), dtype=object)
+        out[:, 0] = items
+        return out
+
+    buffer = io.BytesIO()
+    lists = cells(np.array([[1], [4]]), np.zeros((0, 1)))
+    names = {"event_list": cells("0--Parade"), "file_list": cells(cells("a", "b"))}
+    savemat(buffer, {**names, "gt_list": cells(lists)})
+    found = read_wider_subset(buffer.getvalue())
+    assert found == {"0--Parade/a": [{"index": "0"}, {"index": "3"}], "0--Parade/b": []}
 
 
 def test_a_label_from_several_parts_of_a_name(where: Any) -> None:

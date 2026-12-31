@@ -1214,7 +1214,7 @@ def _dataset_protocol(name: str, catalogs: list[Path] | None) -> Protocol:
 
 _ENTRY_FIELDS = {
     "title", "task", "status", "old_names", "data", "inputs", "target", "target_std", "prediction",
-    "preprocessing", "clip", "classes", "metrics", "primary", "score", "notes",
+    "preprocessing", "clip", "classes", "detection", "metrics", "primary", "score", "notes",
 }  # fmt: skip
 
 

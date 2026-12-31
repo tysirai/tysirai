@@ -633,6 +633,23 @@ sha256:                               # the files beside the card that belong to
 
    Files with other numbers of lines are an error. In a `.mat` file a cell can have several numbers,
    such as a box; its label is a list.
+
+   For a file in a format of its own, `read` names the function of TysirAI that gives its rows. The
+   label files of WIDER FACE have the name of an image, the number of its faces, and a line for each:
+
+   ```yaml
+   tree:
+     - path: "wider_face_split/wider_face_{split}_bbx_gt.txt"
+       table:
+         read: boxes.wider@1
+         of: "WIDER_{split}/images/{name}"
+         rows: many
+         columns: {faces: [x, y, w, h], blur: blur}
+   ```
+
+   The function takes the bytes of the file and returns the rows of each `{name}`, so the other
+   options of the file are not used with it. With `rows: many`, an image that the file names without
+   a row has an empty list, such as a photo without a face; it is not a missing label.
 5. `protocols.yaml`, beside the card, has the protocols of the dataset. `tysirai evaluate MODEL
    --protocol org/dataset/age@v2` runs one. `tysirai data scan FOLDER --protocol age@v2` checks
    only the files that it needs, and records nothing; the exit code is 0 when one folder has all.

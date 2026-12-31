@@ -542,8 +542,8 @@ def data_audit(
         return
     sizes = ", ".join(f"{split} ({n:,})" for split, n in report["splits"].items())
     console.print(escape(f"{report['dataset']}: {sizes}"), soft_wrap=True)
-    for split in report["absent"]:
-        console.print(escape(f"  not checked, not on this computer: {split}"), soft_wrap=True)
+    for split, why in report["absent"].items():
+        console.print(escape(f"  not checked: {split}: {why}"), soft_wrap=True)
     if not report["images"]:
         console.print("  the samples have no image file, so identical ones are not searched")
     for item in report["findings"]:
@@ -593,6 +593,8 @@ def data_make(
 
 def _show_archives(result: dict[str, Any], verb: str, as_json: bool) -> None:
     """The plan or the result of a download or an extraction."""
+    from tysirai.data.archives import NO_RULE
+
     if as_json:
         typer.echo(json.dumps(result, indent=2))
         return
@@ -618,6 +620,8 @@ def _show_archives(result: dict[str, Any], verb: str, as_json: bool) -> None:
     folder = escape(result["folder"])
     if not result["done"]:
         console.print(f"Nothing is written yet. Add --yes to {verb} into {folder}")
+    elif NO_RULE in result["skipped"].values():
+        console.print(f"[bold red]not complete:[/] {folder}")
     elif not result["missing"]:
         console.print(f"complete: {folder}")
     for name, item in result.get("alternatives", {}).items():

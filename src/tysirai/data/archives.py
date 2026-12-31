@@ -68,6 +68,10 @@ _BROKEN = (
 _PlainName = Annotated[str, Field(pattern=r"^[^/\\:*?\"<>|\x00-\x1f]*[^/\\:*?\"<>|\x00-\x1f. ]$")]
 
 
+NO_RULE = "files.yaml does not say what to do with it"
+"""Why an archive of the card is left alone when no entry of `archives` fits its name."""
+
+
 class ArchiveError(RuntimeError):
     """The archives of a dataset cannot be downloaded or extracted."""
 
@@ -385,7 +389,11 @@ def plan_extract(release: Release, source: Path, target: Path) -> Plan:
         entry, parts = next(found, (None, {}))
         if entry is None or entry.use == "keep":
             plan.skipped[archive.name] = (
-                "not one of these archives" if entry is None else "stays packed"
+                "stays packed"
+                if entry is not None
+                else NO_RULE
+                if archive.name in release.archives
+                else "not one of these archives"
             )
             continue
         known = release.archives.get(archive.name)

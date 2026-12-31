@@ -209,6 +209,10 @@ class LabelTable(_Strict):
     beside: list[NonEmpty] = Field(default_factory=list)
     """Files without a header whose lines belong to the lines of this one: their columns follow,
     in this order. `{part}` is a part of the path of the table."""
+    read: NonEmpty | None = None
+    """The function that gives the rows of a file in a format of its own, for example
+    `boxes.wider@1`: the bytes to `{name: rows}`, each row the texts of its columns. `of` has the
+    `{name}`. An image without a row has empty lists with `rows: many`."""
 
 
 class TreeEntry(_Strict):
@@ -238,9 +242,13 @@ class TreeEntry(_Strict):
             raise ValueError("read: for a file with one layer, named by `field`, and no `labels`")
         if self.table is not None and (self.field or self.labels or self.read):
             raise ValueError("table: its columns name the layers, so no field, labels or read")
+        if (table := self.table) is not None and table.read is not None:
+            if table.variable or table.separator or table.beside or not table.header:
+                raise ValueError("table: `read` gives the rows, so no other option of the file")
+            return self
         if self.table is not None and (self.table.variable is None) == self.path.endswith(".mat"):
             raise ValueError("table: `variable` names the structure of a .mat file, of no other")
-        if (table := self.table) is not None:
+        if table is not None:
             excel = self.path.endswith(EXCEL)
             if not table.header and (excel or table.variable):
                 raise ValueError("table: `header: false` is for a text file")
@@ -418,7 +426,7 @@ class Listed:
     ) -> dict[str, dict[str, Any]]:
         """The labels that the tables `paths` under `root` give to `images`. Raises `ValueError`."""
         out: dict[str, dict[str, Any]] = {image: {} for image in images}
-        paths = [*paths]
+        paths, elsewhere = [*paths], False
         for path, entry in self.tables(paths).items():
             table, found = entry.table, self.place(path)
             assert table is not None and found is not None
@@ -427,7 +435,16 @@ class Listed:
             used |= {n for c in table.columns.values() for n in _names(c)} - parts.keys()
             rows: Iterable[dict[str, Any]]
             excel = path.endswith(EXCEL)
-            if table.variable is not None:
+            if table.read is not None:
+                from tysirai.catalog.derived import function
+
+                named = function(table.read)((root / path).read_bytes())
+                rows = [{"name": name, **row} for name, found_ in named.items() for row in found_]
+                fields = [*{"name": None, **{key: None for row in rows for key in row}}]
+                for name in named if table.rows == "many" else ():
+                    if (labels := out.get(table.of.format_map({"name": name} | parts))) is not None:
+                        labels.update({layer: [] for layer in table.columns})
+            elif table.variable is not None:
                 fields, rows = _read_mat(root / path, table.variable, used)
             elif excel:
                 fields, rows = _read_excel(root / path)
@@ -444,7 +461,9 @@ class Listed:
                 row = cells | parts
                 image = table.of.format_map(row)
                 if (labels := out.get(image)) is None:
-                    continue  # an image of another split
+                    # an image of another split; one is enough to know that `of` is right
+                    elsewhere = elsewhere or (root / disk_name(image)).is_file()
+                    continue
                 for name, column in table.columns.items():
                     where = f"{path}, " + (f"the row of {image}" if excel else f"line {number}")
                     value = _cell(row, column, table.missing, name, layers[name], where)
@@ -454,7 +473,7 @@ class Listed:
                         raise ValueError(f"{where}: a second row of an image; write rows: many")
                     else:
                         labels[name] = value
-        if out and not any(out.values()):
+        if out and not elsewhere and not any(out.values()):
             raise ValueError(f"no row of {sorted(self.tables(paths))} names an image: check `of`")
         return out
 

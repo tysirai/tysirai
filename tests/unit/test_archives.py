@@ -19,7 +19,7 @@ from tysirai import service
 from tysirai.catalog import listed
 from tysirai.cli.main import app
 from tysirai.data import archives
-from tysirai.data.archives import Entry, plan_extract, read
+from tysirai.data.archives import NO_RULE, Entry, plan_extract, read
 
 RULE = {"name": "part{n}.zip", "use": "extract", "into": "p{n}"}
 
@@ -150,7 +150,7 @@ def test_only_listed_files_and_a_single_file(tmp_path: Path) -> None:
         yaml.safe_dump(about | {"files": about["files"] | {"list": "list.tsv"}}), encoding="utf-8"
     )
     (tmp_path / "Toy/list.tsv").write_text("path\tsize\na/2\t1\n", encoding="utf-8")
-    assert service.data_extract(name, source)["skipped"].keys() == {"other.csv"}  # not in silence
+    assert service.data_extract(name, source)["skipped"] == {"other.csv": NO_RULE}
     for _ in range(2):  # the second call finds everything there
         assert service.data_extract(name, source, tmp_path / "out", yes=True)["done"]
         assert written(tmp_path / "out") == {"a/2": b"2", "tables/labels.csv": b"x"}
