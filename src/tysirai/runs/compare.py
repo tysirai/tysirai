@@ -86,6 +86,13 @@ def mcnemar(a: Sequence[float], b: Sequence[float]) -> dict[str, Any]:
     return {"b": only_a, "c": only_b, "p_value": p}
 
 
+def _averaged(protocol: Protocol, run: Run) -> list[str]:
+    made = run.metrics["datasets"]  # `evaluate --datasets` makes some of them only
+    return [
+        d.name for d in protocol.datasets if protocol.groups[d.group].average and d.name in made
+    ]
+
+
 def _value(run: Run, protocol: Protocol, averaged: list[str], metric: str) -> float:
     found = [run.metrics["datasets"][d].get(metric) for d in averaged]
     if any(v is None for v in found):
@@ -220,10 +227,7 @@ def compare_runs(
     metric = metric or protocol.primary
     if metric not in protocol.metrics:
         raise CompareError([f"{metric} is not a metric of {protocol.ref}"])
-    made = runs[0].metrics["datasets"]  # `evaluate --datasets` makes some of them only
-    averaged = [
-        d.name for d in protocol.datasets if protocol.groups[d.group].average and d.name in made
-    ]
+    averaged = _averaged(protocol, runs[0])
     if not averaged:
         raise CompareError([f"the runs have no dataset that {protocol.ref} averages"])
     kind = build._statistic(protocol, metric)

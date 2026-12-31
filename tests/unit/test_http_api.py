@@ -52,7 +52,8 @@ JOBS = {  # long commands: jobs (POST /api/jobs/{kind})
     "data prepare": "data_prepare",
     "protocol check": "protocol_check",
     "protocol export": "protocol_export", "protocol import": "protocol_import",
-    "runs merge": "runs_merge", "runs score": "runs_score", "catalog refresh": "catalog_refresh",
+    "runs merge": "runs_merge", "runs score": "runs_score",
+    "runs combine": "runs_combine", "catalog refresh": "catalog_refresh",
     "leaderboard build": "leaderboard_build", "report": "report", "compare": "compare",
     "score": "score_file", "sweep": "sweep", "evaluate-checkpoints": "evaluate_checkpoints",
 }  # fmt: skip

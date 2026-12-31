@@ -1564,6 +1564,73 @@ def runs_score(
         _fail(exc)
 
 
+@runs_app.command("combine")
+def runs_combine(
+    run_ids: Annotated[list[str], typer.Argument(help="Two or more runs of one protocol.")],
+    weights: Annotated[
+        str | None, typer.Option(help="One number per run, e.g. 1,1,2; default: all the same.")
+    ] = None,
+    name: Annotated[str | None, typer.Option(help="Label of the result in its record.")] = None,
+    missing: Annotated[
+        str,
+        typer.Option(
+            help="A sample that a run did not answer: `none` (no answer) or `others` (the mean "
+            "of the other runs)."
+        ),
+    ] = "none",
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Combine runs of one protocol into an ensemble: the mean of their probabilities (or
+    numbers) per sample, scored as a run of its own, and compared with its best member."""
+    try:
+        given = None if weights is None else [float(w) for w in weights.split(",")]
+    except ValueError:
+        _fail(ServiceError(f"--weights: numbers with commas between them, not {weights!r}"))
+    try:
+        result = service.runs_combine(run_ids, weights=given, name=name, missing=missing)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+
+    def shown(row: dict[str, Any]) -> str:
+        value, interval = row["value"], row["interval"]
+        text = "" if value is None else f"{value:.4f}"
+        return text + (f" [{interval[0]:.4f}, {interval[1]:.4f}]" if interval else "")
+
+    table = Table("Run", "Model", "Weight", str(result["metric"]))
+    for m in result["members"]:
+        mark = " (best member)" if m["id"] == result["best"] else ""
+        table.add_row(
+            escape(m["id"]), escape(m["model"] or "local model"), f"{m['weight']:g}",
+            escape(shown(m)) + mark,
+        )  # fmt: skip
+    table.add_row(
+        escape(result["id"]), escape(result["name"] or "combined"), "", escape(shown(result))
+    )
+    console.print(table)
+    if (pair := result["to_best"]) is not None:
+        low, high = pair["interval"]
+        console.print(
+            f"combined minus the best member: {pair['difference']:+.4f} "
+            f"[{low:+.4f}, {high:+.4f}], p {pair['p_value']:.3f}",
+            markup=False,
+        )
+    else:
+        console.print(
+            f"not compared with the best member: {result['to_best_missing']}", markup=False
+        )
+    for dataset, n in result["missing"].items():
+        if n["incomplete"]:
+            console.print(
+                f"{dataset}: {n['incomplete']} of {n['samples']} samples without an answer of "
+                f"every run, {n['missing']} left without an answer",
+                markup=False,
+            )
+    console.print(f"run {result['id']}{' (reused)' if result['reused'] else ''}")
+
+
 @runs_app.command("merge")
 def runs_merge(
     source: Annotated[Path, typer.Argument(help="Run store to copy from (another machine's).")],

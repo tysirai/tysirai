@@ -232,6 +232,13 @@
    "pipeline"
   ],
   "runs": [],
+  "runs combine": [
+   "--json",
+   "--missing",
+   "--name",
+   "--weights",
+   "run_ids"
+  ],
   "runs list": [
    "--dataset",
    "--json",
@@ -724,6 +731,12 @@
    "document",
    "image",
    "*device"
+  ],
+  "runs_combine": [
+   "run_ids",
+   "*weights",
+   "*name",
+   "*missing"
   ],
   "runs_list": [
    "*dataset",

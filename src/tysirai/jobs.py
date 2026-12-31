@@ -69,6 +69,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "protocol_import": ("path",),
     "runs_merge": ("source",),
     "runs_score": (),
+    "runs_combine": (),
     "catalog_refresh": (),
     "leaderboard_build": ("out", "runs"),
     "report": ("spec", "out", "runs"),

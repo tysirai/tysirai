@@ -398,3 +398,35 @@ The file has one JSON object per line, as `predictions/<name>.jsonl` of a run:
    missing answers (samples not named and `null` predictions) in `scored_from_file`;
    `tysirai compare` reads it. No model ran, so `leaderboard build` and `tysirai report` never
    take it. The same file with the same `--name` on the same data reuses the run.
+
+## 7. Combining runs into an ensemble
+
+The mean of the predictions of several models is often better than each of them. When every
+model has a run on the same protocol, no model has to run again:
+
+```bash
+tysirai runs combine 0f3a9c2b1d4e5f60 7b8c9d0e1f2a3b4c 5d6e7f8091a2b3c4 --name my-ensemble
+```
+
+1. The runs must be of the same protocol, have read the same data, and have the same samples and
+   labels. Every problem found is in the message, with the id of the run.
+2. The prediction of a sample is the mean over the runs: of the probabilities for single-label
+   and multi-label classification, of the numbers for regression (then bounded by the `clip` of
+   the protocol). Class numbers, yes or no answers, texts, boxes and pairs have no such mean and
+   are refused, and so are multi-label scores out of 0 to 1.
+3. `--weights 1,1,2` gives one weight per run, in the order of the command; only their ratios
+   count. The order of the runs does not change the result.
+4. A sample that one run did not answer has no answer in the result, and is scored as the
+   protocol says. With `--missing others` it gets the mean of the runs that answered it. The
+   record keeps this choice and the numbers of such samples.
+5. The result is a run of the run store. Its record names its members with their weights in
+   `combined`; `tysirai compare` and `tysirai runs score` read it. No model ran, so
+   `leaderboard build` and `tysirai report` never take it. The same members, weights and name
+   reuse the run.
+6. The command shows the primary metric of the result and of each member, and the paired
+   difference to the best member with its interval and p-value (section 5). The best member is
+   chosen on the same samples, so its own value is a little too good.
+
+Choose the members and the weights on a validation split, never on the test set: with enough
+tries, some mix of runs is better on any test set by chance. The command does not search for
+weights.

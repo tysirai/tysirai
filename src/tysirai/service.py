@@ -1798,6 +1798,36 @@ def runs_score(run_id: str, metrics: list[str]) -> dict[str, Any]:
     return out
 
 
+def runs_combine(
+    run_ids: Sequence[str],
+    *,
+    weights: Sequence[float] | None = None,
+    name: str | None = None,
+    missing: str = "none",
+) -> dict[str, Any]:
+    """Combine runs of the run store (#961): the mean of their predictions as a run of its own,
+    with its scores, those of its members, and the paired difference to the best one."""
+    from tysirai.runs import combine as module
+    from tysirai.runs.store import RunError, RunStore
+
+    store = RunStore()
+    found = []
+    with _raised(failed=(RunError, OSError, ValueError)):
+        for rid in run_ids:
+            if (run := store.get(rid)) is None:
+                raise UsageError(f"no run {rid} in the run store")
+            found.append(run)
+    try:
+        made = module.combine_runs(found, weights=weights, name=name, missing=missing, store=store)
+        return {**module.summary(made, found), "reused": made.reused}
+    except module.CombineError as exc:
+        raise UsageError(str(exc), exc.errors) from exc
+    except ImportError as exc:  # scipy, for the intervals and the comparison
+        raise ServiceError(f'{exc}: pip install "tysirai[report]"') from exc
+    except (RunError, OSError, ValueError) as exc:
+        raise ServiceError(str(exc) or type(exc).__name__) from exc
+
+
 def runs_merge(source: Path) -> dict[str, Any]:
     """Copy the complete runs of another store into the run store, and the finished shard files
     of the runs it makes in shards: `copied`, `same`, `conflicts`, `invalid`, `shards`."""
