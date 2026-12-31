@@ -17,6 +17,7 @@ from test_listed_cards import catalog, photos, write  # noqa: F401  (fixtures)
 from typer.testing import CliRunner
 
 import tysirai
+from tysirai.catalog.cards import Layer
 from tysirai.catalog.folds import FoldRule, divide, one_group
 from tysirai.catalog.protocols import ProtocolFileError
 from tysirai.catalog.tiers import CatalogError
@@ -122,17 +123,19 @@ def test_shards_have_each_sample_once(toy: Dataset, monkeypatch: pytest.MonkeyPa
         s.shard(4, of=4)
 
 
-def _boxed() -> Split:
-    from tysirai.catalog.cards import Layer
+def _boxed(more: dict[str, tuple[Layer, Any]] | None = None, box: Any = None) -> Split:
 
     image = Image.new("RGB", (10, 8))
     image.putpixel((2, 3), (255, 0, 0))
     data = datasets.Dataset.from_dict(
-        {ID: ["a", "b"], "image": [image] * 2, "box": [[2.0, 3.0, 1.0, 1.0]] * 2}
+        {ID: ["a", "b"], "image": [image] * 2, "box": [box or [2.0, 3.0, 1.0, 1.0]] * 2}
+        | {name: [value] * 2 for name, (_, value) in (more or {}).items()}
     )
 
     class Card:
-        layers: ClassVar = {"box": Layer(type="det.boxes", scheme="x, y, w, h")}
+        layers: ClassVar = {"box": Layer(type="det.boxes", scheme="x, y, w, h")} | {
+            name: layer for name, (layer, _) in (more or {}).items()
+        }
 
     return Split(data, Card(), "train")  # type: ignore[arg-type]
 
@@ -155,6 +158,55 @@ def test_an_augmentation_moves_images_and_boxes_together() -> None:
         test.augment(v2.RandomHorizontalFlip())
     with pytest.raises(ValueError, match="uint8"):
         _ = s.augment(v2.ToDtype(torch.float32, scale=True))[0]
+
+
+@pytest.mark.parametrize(
+    ("kind", "level"),
+    [
+        ("depth.map", "pixel"), ("flow.map", "pixel"), ("det.boxes3d", "instance"),
+        ("other.map", "pixel"), ("seg.mask", "sample"), ("face.landmarks5", "sample"),
+        ("face.head_yaw", "sample"),
+    ],
+)  # fmt: skip
+def test_an_augmentation_refuses_labels_that_would_not_move(kind: str, level: Any) -> None:
+    from torchvision.transforms import v2
+
+    s = _boxed({"place": (Layer(type=kind, scheme="x", level=level), 1.0)})
+    with pytest.raises(ValueError, match=r"'place'.*would not move"):
+        s.augment(v2.RandomHorizontalFlip())
+    assert s.augment(lambda row: row | {"place": 2.0})[0]["place"] == 2.0  # it moves them itself
+
+
+def test_an_augmentation_that_removes_boxes() -> None:
+    from torchvision.transforms import v2
+
+    two = [[2.0, 3.0, 1.0, 1.0], [9.0, 7.0, 1.0, 1.0]]
+    crop = v2.Compose([v2.CenterCrop((6, 8)), v2.SanitizeBoundingBoxes(labels_getter=None)])
+    blur = Layer(type="face.blur", scheme="0 to 2", level="instance")
+    with pytest.raises(ValueError, match=r"SanitizeBoundingBoxes.*'blur'"):
+        _boxed({"blur": (blur, [0, 1])}, two).augment(crop)  # before a sample is read
+    label = Layer(type="cls.label", scheme="x")
+    row = _boxed({"label": (label, 4)}, two).augment(crop)[0]  # nothing else is per box
+    assert row["box"] == [[1.0, 2.0, 1.0, 1.0]] and row["label"] == 4
+    with pytest.raises(ValueError, match="the only box"):
+        _ = _boxed(box=[9.0, 7.0, 1.0, 1.0]).augment(crop)[0]
+
+
+@pytest.mark.parametrize(
+    ("name", "refused"),
+    [("test", True), ("object_test", True), ("test_10", True), ("latest", False), ("train", False)],
+)
+def test_a_test_split_is_known_by_a_word_of_its_name(
+    toy: Dataset, monkeypatch: pytest.MonkeyPatch, name: str, refused: bool
+) -> None:
+    data = toy.split("all")._data
+    monkeypatch.setattr("tysirai.data.dataset._load_one", lambda *_: (data, None))
+    s = toy.split(name)
+    if not refused:
+        assert len(s.augment(lambda row: row)) == len(data)
+        return
+    with pytest.raises(ValueError, match="not augmented"):
+        s.augment(lambda row: row)
 
 
 # --- folds ----------------------------------------------------------------------------------

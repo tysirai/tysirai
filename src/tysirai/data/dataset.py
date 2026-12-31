@@ -19,6 +19,7 @@ import contextlib
 import hashlib
 import os
 import random
+import re
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import cached_property, partial
@@ -59,8 +60,11 @@ __all__ = ["Dataset", "DatasetProtocol", "Fold", "Split", "open_dataset"]
 ID = "sample_id"
 Format = Literal["torch", "numpy"]
 Row = dict[str, Any]
-_IN_PLACE = ("landmark", "point", "pose", "keypoint", "polygon", "mask")
-"""In the type of a layer: a place in the image that an augmentation would have to move."""
+_IN_PLACE = (
+    "landmark", "point", "pose", "polygon", "mask", "boxes3d", "depth.", "flow.", "seg.", "head_",
+)  # fmt: skip
+"""In the type of a layer: a place in the image, or an angle, that an augmentation would have to
+move."""
 
 
 class _Labels(dict[str, Any]):
@@ -286,12 +290,24 @@ class Split:
             still := [
                 n for n in self.fields
                 if (layer := self.card.layers.get(n)) is not None
-                and any(word in layer.type for word in _IN_PLACE)
+                and (
+                    layer.level in ("pixel", "point", "voxel")
+                    or any(word in layer.type for word in _IN_PLACE)
+                )
             ]
         ):  # fmt: skip
             raise ValueError(
                 f"augment: {still} are places in the image that would not move with it: leave "
                 "them out (select_fields), or give a function that moves them"
+            )
+        if (
+            _of_torchvision(transform)
+            and _removes_boxes(transform)
+            and (tied := _of_boxes(self.fields, self.card))
+        ):
+            raise ValueError(
+                f"augment: SanitizeBoundingBoxes removes boxes, but not their part of {tied}: "
+                "leave them out (select_fields), or give a function that changes them too"
             )
         return self._with(steps=(*self._steps, _Step(transform, seed)), changed=True)
 
@@ -350,6 +366,26 @@ def _augmented(step: _Step, row: Row, card: DatasetCard, epoch: int) -> Row:
         return row | _moved(step.function, row, card)
 
 
+def _removes_boxes(transform: Any) -> bool:
+    from torchvision.transforms.v2 import SanitizeBoundingBoxes
+
+    if isinstance(transform, SanitizeBoundingBoxes):
+        return True
+    # `Compose` and the others keep their parts in a list, which `modules()` does not see
+    return any(_removes_boxes(part) for part in getattr(transform, "transforms", ()))
+
+
+def _of_boxes(fields: Iterable[str], card: DatasetCard) -> list[str]:
+    """The fields with one value per box, beside the boxes: they do not fit when a box goes."""
+    layers = {n: card.layers[n] for n in fields if n in card.layers}
+    boxes = [n for n, layer in layers.items() if layer.type == "det.boxes"]
+    return [
+        n for n, layer in layers.items()
+        if boxes and n != boxes[0]
+        and (layer.level in ("instance", "track") or layer.type.startswith("det."))
+    ]  # fmt: skip
+
+
 def _moved(transform: Callable[..., Any], row: Row, card: DatasetCard) -> Row:
     """The images and the boxes of a sample after one draw of a transform of torchvision."""
     import torch
@@ -381,10 +417,13 @@ def _moved(transform: Callable[..., Any], row: Row, card: DatasetCard) -> Row:
             raise ValueError("augment: the image is not uint8 any more: scaling is for the model")
         made[k] = F.to_pil_image(out[k])
     for k in boxes:
-        if len(out[k]) != len(given[k]):
-            raise ValueError("augment: boxes were removed, so the other labels do not fit them")
-        found = [[round(x, 3) for x in box] for box in out[k].tolist()]
         single = bool(row[k]) and not isinstance(row[k][0], list | tuple)
+        if len(out[k]) != len(given[k]):
+            if single:
+                raise ValueError(f"augment: {k!r}, the only box of the sample, was removed")
+            if tied := _of_boxes(row, card):
+                raise ValueError(f"augment: boxes were removed, so {tied} do not fit them")
+        found = [[round(x, 3) for x in box] for box in out[k].tolist()]
         made[k] = found[0] if single else found
     return made
 
@@ -628,7 +667,8 @@ class Dataset:
             raise ValueError(f"{self.ref} has {media}: name the fields, of {self.fields}")
         if fields is not None and (lost := [f for f in fields if f not in self.fields]):
             raise ValueError(f"{self.ref} has no {lost}; it has {self.fields}")
-        test = name.partition("?")[0] == "test" or "part=test" in name
+        # a word of the name too: `test_10`, `object_test`
+        test = "test" in re.split(r"[_-]", name.partition("?")[0]) or "part=test" in name
         if fold is not None:
             name, test = f"{name}#{fold}" + ("" if part == "test" else f"-{part}"), part == "test"
         elif "@" in name and "#" in name:

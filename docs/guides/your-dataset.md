@@ -32,7 +32,7 @@ a new one, and `changed` says whether it still has the samples and labels of the
 | `with_format("torch")`, `with_format("numpy")` | Images as `uint8` arrays, numbers as numbers; nothing is scaled or resized. |
 | `batches(n)` | Dicts of n samples; images of different sizes stay a list. |
 | `with_transform(f)` | `f` runs on each sample when it is read. |
-| `augment(t, seed)`, `set_epoch(e)` | Random changes of training samples. A transform of `torchvision.transforms.v2` moves the image and its boxes together. Test samples are refused. |
+| `augment(t, seed)`, `set_epoch(e)` | Random changes of training samples. A transform of `torchvision.transforms.v2` moves the image and its boxes together; labels that it would not move (landmarks, masks, depth, 3D boxes) are refused, and so is `SanitizeBoundingBoxes` with other labels per box. Test samples are refused, by the word `test` in the name of the split. |
 | `shard(i, of=n)`, `shard()` | The part of one process. Without numbers, of this process under `torchrun`; `even="drop"` gives each the same number of samples. |
 | `to_hf()` | The `datasets.Dataset`. |
 
