@@ -20,6 +20,14 @@ s["age"]  # a column, without opening an image
 s.count_missing()
 ```
 
+A card of the older format 2 opens in the same way: `d.card.card` says which format a card has.
+
+| | Format 2, such as `tysirai/CIFAR-10@v1` | Format 3 |
+|---|---|---|
+| `protocols`, `protocol(name)` | those of the catalog that score it: `cls/cifar-10@v1`; `data()` gives the test samples | those beside the card: `age@v2` |
+| `benchmarks`, `folds(name)` | the official splits: `cls/cifar-10-official@v1` | the folds that are known here |
+| `make_folds`, `new_protocol`, `export` | no | yes |
+
 A dataset with several images per sample asks for `fields`. No function changes a split, each gives
 a new one, and `changed` says whether it still has the samples and labels of the card.
 
@@ -32,7 +40,7 @@ a new one, and `changed` says whether it still has the samples and labels of the
 | `with_format("torch")`, `with_format("numpy")` | Images as `uint8` arrays, numbers as numbers; nothing is scaled or resized. |
 | `batches(n)` | Dicts of n samples; images of different sizes stay a list. |
 | `with_transform(f)` | `f` runs on each sample when it is read. |
-| `augment(t, seed)`, `set_epoch(e)` | Random changes of training samples. A transform of `torchvision.transforms.v2` moves the image and its boxes together. Test samples are refused. |
+| `augment(t, seed)`, `set_epoch(e)` | Random changes of training samples. A transform of `torchvision.transforms.v2` moves the image and its boxes together; labels that it would not move (landmarks, masks, depth, 3D boxes) are refused, and so is `SanitizeBoundingBoxes` with other labels per box. Test samples are refused, by the word `test` in the name of the split. |
 | `shard(i, of=n)`, `shard()` | The part of one process. Without numbers, of this process under `torchrun`; `even="drop"` gives each the same number of samples. |
 | `to_hf()` | The `datasets.Dataset`. |
 

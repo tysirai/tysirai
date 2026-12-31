@@ -2208,13 +2208,13 @@ def _catalog_protocols() -> dict[str, Any]:
     first, as `load_protocol` searches, so a name is taken from the first."""
     from tysirai.catalog.source import core_root
     from tysirai.catalog.tiers import catalog_dirs
-    from tysirai.eval.protocol import Protocol
+    from tysirai.eval.protocol import Protocol, load_all
 
     protocols: dict[str, Protocol] = {}
     for each in [*catalog_dirs(core=False), core_root()]:
         for path in sorted((each / "protocols").glob("*/*.yaml")):
-            protocol = Protocol.load(path)
-            protocols.setdefault(protocol.ref, protocol)
+            for protocol in load_all(path):
+                protocols.setdefault(protocol.ref, protocol)
     return protocols
 
 

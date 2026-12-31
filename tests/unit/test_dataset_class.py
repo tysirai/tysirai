@@ -13,10 +13,12 @@ import pytest
 import torch
 import yaml
 from PIL import Image
+from test_data_scan import env  # noqa: F401  (a fixture)
 from test_listed_cards import catalog, photos, write  # noqa: F401  (fixtures)
 from typer.testing import CliRunner
 
 import tysirai
+from tysirai.catalog.cards import Layer
 from tysirai.catalog.folds import FoldRule, divide, one_group
 from tysirai.catalog.protocols import ProtocolFileError
 from tysirai.catalog.tiers import CatalogError
@@ -122,17 +124,19 @@ def test_shards_have_each_sample_once(toy: Dataset, monkeypatch: pytest.MonkeyPa
         s.shard(4, of=4)
 
 
-def _boxed() -> Split:
-    from tysirai.catalog.cards import Layer
+def _boxed(more: dict[str, tuple[Layer, Any]] | None = None, box: Any = None) -> Split:
 
     image = Image.new("RGB", (10, 8))
     image.putpixel((2, 3), (255, 0, 0))
     data = datasets.Dataset.from_dict(
-        {ID: ["a", "b"], "image": [image] * 2, "box": [[2.0, 3.0, 1.0, 1.0]] * 2}
+        {ID: ["a", "b"], "image": [image] * 2, "box": [box or [2.0, 3.0, 1.0, 1.0]] * 2}
+        | {name: [value] * 2 for name, (_, value) in (more or {}).items()}
     )
 
     class Card:
-        layers: ClassVar = {"box": Layer(type="det.boxes", scheme="x, y, w, h")}
+        layers: ClassVar = {"box": Layer(type="det.boxes", scheme="x, y, w, h")} | {
+            name: layer for name, (layer, _) in (more or {}).items()
+        }
 
     return Split(data, Card(), "train")  # type: ignore[arg-type]
 
@@ -155,6 +159,103 @@ def test_an_augmentation_moves_images_and_boxes_together() -> None:
         test.augment(v2.RandomHorizontalFlip())
     with pytest.raises(ValueError, match="uint8"):
         _ = s.augment(v2.ToDtype(torch.float32, scale=True))[0]
+
+
+@pytest.mark.parametrize(
+    ("kind", "level"),
+    [
+        ("depth.map", "pixel"), ("flow.map", "pixel"), ("det.boxes3d", "instance"),
+        ("other.map", "pixel"), ("seg.mask", "sample"), ("face.landmarks5", "sample"),
+        ("face.head_yaw", "sample"),
+    ],
+)  # fmt: skip
+def test_an_augmentation_refuses_labels_that_would_not_move(kind: str, level: Any) -> None:
+    from torchvision.transforms import v2
+
+    s = _boxed({"place": (Layer(type=kind, scheme="x", level=level), 1.0)})
+    with pytest.raises(ValueError, match=r"'place'.*would not move"):
+        s.augment(v2.RandomHorizontalFlip())
+    assert s.augment(lambda row: row | {"place": 2.0})[0]["place"] == 2.0  # it moves them itself
+
+
+def test_an_augmentation_that_removes_boxes() -> None:
+    from torchvision.transforms import v2
+
+    two = [[2.0, 3.0, 1.0, 1.0], [9.0, 7.0, 1.0, 1.0]]
+    crop = v2.Compose([v2.CenterCrop((6, 8)), v2.SanitizeBoundingBoxes(labels_getter=None)])
+    blur = Layer(type="face.blur", scheme="0 to 2", level="instance")
+    with pytest.raises(ValueError, match=r"SanitizeBoundingBoxes.*'blur'"):
+        _boxed({"blur": (blur, [0, 1])}, two).augment(crop)  # before a sample is read
+    label = Layer(type="cls.label", scheme="x")
+    row = _boxed({"label": (label, 4)}, two).augment(crop)[0]  # nothing else is per box
+    assert row["box"] == [[1.0, 2.0, 1.0, 1.0]] and row["label"] == 4
+    with pytest.raises(ValueError, match="the only box"):
+        _ = _boxed(box=[9.0, 7.0, 1.0, 1.0]).augment(crop)[0]
+
+
+@pytest.mark.parametrize(
+    ("name", "refused"),
+    [("test", True), ("object_test", True), ("test_10", True), ("latest", False), ("train", False)],
+)
+def test_a_test_split_is_known_by_a_word_of_its_name(
+    toy: Dataset, monkeypatch: pytest.MonkeyPatch, name: str, refused: bool
+) -> None:
+    data = toy.split("all")._data
+    monkeypatch.setattr("tysirai.data.dataset._load_one", lambda *_: (data, None))
+    s = toy.split(name)
+    if not refused:
+        assert len(s.augment(lambda row: row)) == len(data)
+        return
+    with pytest.raises(ValueError, match="not augmented"):
+        s.augment(lambda row: row)
+
+
+def test_a_card_of_the_format_2_has_the_protocols_of_its_catalog(
+    env: dict[str, Path],  # noqa: F811
+) -> None:
+    def put(path: str, content: dict[str, Any]) -> None:
+        (env["catalog"] / path).parent.mkdir(parents=True, exist_ok=True)
+        (env["catalog"] / path).write_text(yaml.safe_dump(content), encoding="utf-8")
+
+    def protocol(name: str, dataset: str) -> dict[str, Any]:
+        return {
+            "protocol": "protocol/2", "name": f"toy/{name}", "version": "v1", "title": "Words",
+            "task": "scene-text-recognition", "inputs": {"images": "image"}, "target": "text",
+            "prediction": "text:labels", "preprocessing": "none", "metrics": ["word_accuracy"],
+            "primary": "word_accuracy", "groups": {"all": {"title": "All"}},
+            "datasets": [{"name": "Toy", "dataset": dataset, "split": "test", "group": "all"}],
+        }  # fmt: skip
+
+    put("protocols/toy/words-v1.yaml", protocol("words", "lab/Toy-STR@v1"))
+    put("protocols/toy/later-v1.yaml", protocol("later", "lab/Toy-STR@v2"))  # other labels
+    parts = {"train": {"official": "test", "size": 3}, "test": {"official": "train", "size": 2}}
+    put("benchmarks/toy/swap-v1.yaml", {
+        "benchmark": "benchmark/1", "name": "toy/swap", "version": "v1", "title": "Swapped",
+        "dataset": "lab/Toy-STR@v1", "defined_by": "nobody", "kind": "official",
+        "folds": [{"parts": parts}],
+    })  # fmt: skip
+    d = tysirai.open_dataset("lab/Toy-STR@v1")
+    assert d.protocols == ["toy/words@v1"] and d.benchmarks == {"toy/swap@v1": 1}
+    p = d.protocol("toy/words@v1")
+    assert (p.inputs, p.target, p.metrics) == ({"images": "image"}, "text", ["word_accuracy"])
+    assert p.sets == ["test"] and p.labels == [p] and p.protocol.ref == p.name
+    assert len(p.check()) == 1 and "no local copy" in p.check()[0]
+    d.scan(env["root"])
+    assert p.check() == [] and p.data().fields == ["image", "text"]
+    assert p.data()["text"] == p.folds[0].test["text"] == ["CAT", "dog", "Owl"]
+    (fold,) = d.folds("toy/swap@v1", fields=["text"])
+    assert (fold.train["text"], fold.test["text"]) == (["CAT", "dog", "Owl"], ["a", "b"])
+    for test in (p.data(), fold.test):  # whatever the name of the official split is
+        with pytest.raises(ValueError, match="not augmented"):
+            test.augment(lambda row: row)
+    with pytest.raises(ProtocolFileError, match=r"has no protocol .*toy/words@v1"):
+        d.protocol("toy/later@v1")
+    with pytest.raises(ValueError, match=r"new folds need a card of the format 3.*toy/swap@v1"):
+        d.make_folds("toy/mine@v1", split="train")
+    with pytest.raises(ValueError, match="has no benchmark"):
+        d.folds("toy/other@v1")
+    with pytest.raises(ValueError, match="format 3 is exported"):
+        p.export(env["home"])
 
 
 # --- folds ----------------------------------------------------------------------------------

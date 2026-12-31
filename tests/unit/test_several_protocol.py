@@ -12,6 +12,7 @@ from PIL import Image
 from test_listed_cards import catalog  # noqa: F401  (a fixture)
 
 import tysirai
+from tysirai import service
 from tysirai.catalog.protocols import ProtocolFileError
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
@@ -201,6 +202,10 @@ def test_several_labels_and_a_class_that_a_dataset_does_not_have(both: SeveralPr
     assert scores["B"]["balanced_accuracy"] == pytest.approx(1 / 2)  # of the two classes it has
     path = Path(str(open_protocol("face/people@v1").path))
     assert [p.ref for p in load_all(path)] == names
+    listed = path.parents[2] / "datasets"  # one that lists its protocols, for the search
+    (listed / "protocols/face").mkdir(parents=True, exist_ok=True)
+    (listed / "protocols/face" / path.name).write_bytes(path.read_bytes())
+    assert set(names) <= set(service._catalog_protocols())
 
 
 def test_a_missing_class_is_named(both: SeveralProtocol) -> None:
