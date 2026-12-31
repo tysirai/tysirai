@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import io
 import sys
 from pathlib import Path
 from typing import Any
@@ -11,9 +12,11 @@ import numpy as np
 import pytest
 import yaml
 from PIL import Image
+from test_listed_cards import make_card, sha, write
 
 from tysirai.catalog.cards import DatasetCard
 from tysirai.catalog.checks import load_checks, mark
+from tysirai.catalog.listed import file_code
 from tysirai.hosts.integrity import sha256_file
 
 datasets = pytest.importorskip("datasets")
@@ -66,7 +69,7 @@ def _write(tmp_path: Path, pixels: np.ndarray, labels: list[int], size: int = 6)
 
 def _run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *more: str) -> Path:
     monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
-    monkeypatch.setitem(script.READERS, "lab/Toy", READER)
+    monkeypatch.setitem(script.READERS, "lab/Toy@v1", READER)
     monkeypatch.setattr(script, "_commit", lambda: "a" * 40)
     out = tmp_path / "catalog" / "datasets" / "Toy" / "check.yaml"
     folders = ["--originals", str(tmp_path), "--copy", str(tmp_path / "copy")]
@@ -159,3 +162,148 @@ def test_the_difference_of_two_arrays() -> None:
     a = np.zeros((2, 2), np.uint8)
     assert script.difference(a, a) == 0 and script.difference(a, a + 255) == 255
     assert script.difference(a, a.astype(np.int64)) is None and script.difference(a, a[:1]) is None
+
+
+TREE = [
+    {"path": "known/{n}_{age}.png", "field": "image", "labels": "in the name"},
+    {"path": "unknown/{n}.png", "field": "image"},
+]
+PHOTOS = {f"known/{n}_{20 + n}.png" if n < 3 else f"unknown/{n}.png": PIXELS[n] for n in range(5)}
+
+
+def _png(pixels: np.ndarray) -> bytes:
+    file = io.BytesIO()
+    Image.fromarray(pixels).save(file, "PNG")
+    return file.getvalue()
+
+
+def _tree(tmp_path: Path, coverage: float = 0.6) -> None:
+    """A card of the format 3 whose samples in `unknown` have no age, with crops of two photos."""
+    files = {name: _png(pixels) for name, pixels in PHOTOS.items()}
+    crops = {f"crops/{Path(name).stem}.png": name for name in [*PHOTOS][:4:3]}
+    for name, data in files.items():
+        write(tmp_path / "copy/all" / name, data)
+    folder = tmp_path / "catalog/datasets/Toy"
+    rows, small = ["path\tsize\tsha256"], ["path\tsize\tsha256\tsample"]
+    rows += [f"{name}\t{len(data)}\t{sha(data)}" for name, data in files.items()]
+    for crop, name in crops.items():
+        data = _png(PHOTOS[name][:2])
+        write(tmp_path / "copy/small" / crop, data)
+        small.append(f"{crop}\t{len(data)}\t{sha(data)}\t{file_code(name, sha(files[name]))}")
+    listed = write(folder / "manifests/release.tsv", "\n".join(rows))
+    places = {"files": "files/1", "card": "lab/Toy@v2", "tree": TREE}
+    tree = write(folder / "files.yaml", places)
+    make_card(
+        folder.parent, "readable",
+        samples={"id": "{path}", "media": {"image": "image"}},
+        layers={"age": {"type": "age.real", "scheme": "years", "range": [1, 116],
+                        "coverage": coverage}},
+        splits={"all": {"size": 5}},
+        files={"format": "image-folder", "list": "manifests/release.tsv", "names": "readable"},
+        sha256={"files.yaml": tree, "manifests/release.tsv": listed},
+        alternatives={"small": {
+            "what": "crops", "url": "https://example.net", "by": "somebody",
+            "same_as_official": "unknown", "checked": "2026-12-30", "field": "crop",
+            "files": {"list": "manifests/small.tsv", "tree": ["crops/*.png"],
+                      "sha256": write(folder / "manifests/small.tsv", "\n".join(small))},
+        }},
+    )  # fmt: skip
+    write(folder / "files.yaml", places)  # `make_card` writes its own tree
+
+
+def _original(names: list[str], ages: list[int | None], medium: str, rows: int) -> Any:
+    """In another order than the card, so the samples are matched by their ids."""
+    names, ages = names[::-1], ages[::-1]
+    split = script.Split({"age": ages}, lambda i: {medium: PHOTOS[names[i]][:rows]}, names)
+    return script.Reader((script.File("toy.bin"),), lambda _: script.Original({"all": split}))
+
+
+def _run_tree(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, variant: str, *more: str) -> Any:
+    (tmp_path / "toy.bin").write_bytes(b"toy")
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setattr(script, "_commit", lambda: "a" * 40)
+    out = tmp_path / "catalog/datasets/Toy/check.yaml"
+    monkeypatch.setattr("sys.argv", [
+        "x", "Toy@v2", variant, "--originals", str(tmp_path), "--copy", str(tmp_path / "copy"),
+        "--catalog", str(tmp_path / "catalog"), "--out", str(out), *more,
+    ])  # fmt: skip
+    script.main()
+    return load_checks(tmp_path / "catalog")[out]
+
+
+def test_a_card_of_the_format_3_with_samples_without_a_label(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _tree(tmp_path)
+    names = [*PHOTOS]
+    reader = _original(names, [20, 21, 22, None, None], "image", 4)
+    monkeypatch.setitem(script.READERS, "lab/Toy@v2", reader)
+    with pytest.raises(SystemExit, match="small: no reader"):  # not the reader of the release
+        _run_tree(tmp_path, monkeypatch, "small")
+    card, file = _run_tree(tmp_path, monkeypatch, "files")
+    age, image = file.checks[0].steps.labels["age"], file.checks[0].steps.loader["image"]
+    assert (age.result, age.compared, age.missing) == ("passed", 3, 2)
+    assert (image.result, image.compared, image.missing) == ("passed", 5, 0)
+    assert mark(card, file) == "checked by script"
+
+    crops = _original([names[0], names[3]], [20, None], "crop", 2)
+    monkeypatch.setitem(script.READERS, "lab/Toy@v2#small", crops)
+    card, file = _run_tree(tmp_path, monkeypatch, "small")
+    assert [c.variant for c in file.checks] == ["files", "small"]
+    steps = file.checks[1].steps
+    assert steps.count.found == {"all": 2} and steps.loader["crop"].compared == 2
+    assert (steps.labels["age"].compared, steps.labels["age"].missing) == (1, 1)
+    assert file.checks[1].mark == "checked by script"
+
+
+@pytest.mark.parametrize(
+    ("ages", "names", "coverage", "step", "differ"),
+    [
+        ([20, 21, None, None, None], [*PHOTOS], 0.6, "age", 1),  # on one side only
+        ([20, 21, 22, 23, None], [*PHOTOS], 0.6, "age", 1),
+        ([20, 21, 22, None, None], [*PHOTOS], 1.0, "age", 0),  # the card is wrong
+        ([20, 21, 22, None, None], [*[*PHOTOS][:4], "unknown/9.png"], 0.6, "count", None),
+    ],
+)
+def test_an_error_in_a_folder_tree_is_found(
+    ages: list[int | None],
+    names: list[str],
+    coverage: float,
+    step: str,
+    differ: int | None,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _tree(tmp_path, coverage)
+    monkeypatch.setitem(PHOTOS, "unknown/9.png", PIXELS[5])
+    reader = _original(names, ages, "image", 4)
+    monkeypatch.setitem(script.READERS, "lab/Toy@v2", reader)
+    with pytest.raises(SystemExit, match="give --issue"):
+        _run_tree(tmp_path, monkeypatch, "files")
+    card, file = _run_tree(tmp_path, monkeypatch, "files", "--issue", "7")
+    steps = file.checks[0].steps
+    found = {"count": steps.count, **steps.labels, **steps.loader}
+    assert [k for k, s in found.items() if s.result == "failed"] == [step]
+    assert differ is None or steps.labels["age"].differ == differ
+    assert mark(card, file) == "problem"
+
+
+def test_an_earlier_version_is_read_from_its_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, PIXELS, LABELS)
+    folder = tmp_path / "catalog/datasets/Toy"
+    card = yaml.safe_load((folder / "card.yaml").read_text(encoding="utf-8"))
+    write(folder / "v1/card.yaml", card)
+    write(folder / "card.yaml", card | {"version": "v2"})
+    with pytest.raises(SystemExit, match="v2 hub: no reader"):  # that of v1 is not used for it
+        _run(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        "sys.argv", ["x", "Toy@v1", *sys.argv[2:], "--out", str(folder / "v1/check.yaml")]
+    )
+    script.main()
+    ((card_1, file),) = load_checks(tmp_path / "catalog").values()
+    assert file.card == "lab/Toy@v1" and mark(card_1, file) == "checked by script"
+    monkeypatch.setattr("sys.argv", ["x", "Toy@v3", *sys.argv[2:]])
+    with pytest.raises(SystemExit, match="Toy@v3: the catalog has lab/Toy@v2"):
+        script.main()

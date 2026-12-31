@@ -236,7 +236,7 @@ def check_fidelity(
     tolerances: Mapping[str, Tolerance] | None = None,
 ) -> FidelityReport:
     """Run `model` on the inputs of the fidelity set in `folder` and compare every expected
-    output. `tolerances` (from the card) apply to floating-point outputs only."""
+    output. `tolerances` (from the card) apply to floating-point outputs, and to `uint8` images."""
     inputs, expected = load_set(folder)
     _check_inputs(model, inputs)
     try:
@@ -266,6 +266,8 @@ def _compare(name: str, got: Any, want: Any, tol: Tolerance | None) -> OutputRes
             )
         if got.dtype != want.dtype:
             return OutputResult(name, False, f"dtype {got.dtype}, expected {want.dtype}")
+        if want.dtype == torch.uint8 and tol is not None and (tol.atol or tol.rtol):
+            got, want = got.double(), want.double()  # an image: interpolation rounds differently
         if not want.is_floating_point():
             diff = int((got != want).sum())
             ok = diff == 0

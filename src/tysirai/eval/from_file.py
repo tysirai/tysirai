@@ -187,7 +187,14 @@ def score_file(
     for entry in protocol.datasets:
         srcs = [
             resolve_split(  # the predictions are given: the media are not read
-                entry.dataset, s, registry=registry, catalogs=listed, needs=protocol.layers
+                entry.dataset,
+                s,
+                registry=registry,
+                catalogs=listed,
+                # but the samples without them are not scored
+                needs=protocol.layers | (protocol.media if entry.missing else set()),
+                missing=entry.missing or "error",
+                fields=entry.fields,
             )
             for s in entry.splits
         ]
@@ -228,9 +235,13 @@ def score_file(
             ids = [str(i) for i in data["sample_id"]]
             if len(set(ids)) != len(ids):
                 raise FileScoringError([f"{entry.name}: sample ids repeat across its splits"])
-            records, missing = _records(
-                protocol, entry.name, by_dataset[entry.name], ids, list(data[protocol.target])
-            )
+            labels = list(data[protocol.target])
+            if protocol.is_multiclass:
+                try:
+                    labels = protocol.class_numbers(labels)
+                except ValueError as exc:
+                    raise FileScoringError([f"{entry.name}: {exc}"]) from None
+            records, missing = _records(protocol, entry.name, by_dataset[entry.name], ids, labels)
             target = work / "predictions" / f"{entry.name}.jsonl"
             target.write_text(
                 "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8", newline="\n"

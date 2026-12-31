@@ -41,6 +41,7 @@ outputs["cls:probs"]
 `images` is an input of type `image`.
 
 """
+OUTPUT = "### Output\n\n```text\ncls:label  [0]\n```\n"
 REST = "## Interface\n\n| a |  \n\n## Notes\n\n- By hand: ```python\n## Interface\n\n\n"
 
 
@@ -52,6 +53,16 @@ def test_only_the_example_and_the_hub_task_change() -> None:
     assert example_pages.changed_page(new, CARD) == new  # a second run changes nothing
 
 
+def test_another_sample_file_is_replaced() -> None:
+    new = example_pages.changed_page(HEAD.format(task="") + OLD + REST, CARD)
+    old = new.replace("samples-v1", "samples-v0").replace("histo/lymph-node.png", "old/x.jpg")
+    assert old.count("old/x.jpg") == 3 and example_pages.changed_page(old, CARD) == new
+    shown = old.replace("\n" + REST, "\n" + OUTPUT + "\n" + REST)
+    assert example_pages.changed_page(shown, CARD) == new  # the output was of the other file
+    with pytest.raises(ValueError, match="not the one of the exporter"):
+        example_pages.changed_page(old.replace("x.jpg).", "x.jpg). Mine."), CARD)
+
+
 def test_a_hub_task_of_the_page_is_kept() -> None:
     old = HEAD.format(task="pipeline_tag: other\n") + OLD + REST
     assert example_pages.changed_page(old, CARD).count("pipeline_tag") == 1
@@ -61,9 +72,6 @@ def test_an_example_written_by_hand_is_refused() -> None:
     old = HEAD.format(task="") + OLD.replace("image`.", "image`. Mine.") + REST
     with pytest.raises(ValueError, match="not the one of the exporter"):
         example_pages.changed_page(old, CARD)
-
-
-OUTPUT = "### Output\n\n```text\ncls:label  [0]\n```\n"
 
 
 def test_an_output_is_added_once_and_kept() -> None:

@@ -20,6 +20,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [fiftyone](https://github.com/voxel51/fiftyone) | Apache; Apache Software License | ui |
 | [filelock](https://github.com/tox-dev/filelock) | MIT | core |
 | [fsspec](https://github.com/fsspec/filesystem_spec) | BSD-3-Clause | core |
+| [gdown](https://github.com/wkentaro/gdown) | MIT; MIT License | data |
 | [h5py](https://www.h5py.org/) | BSD-3-Clause | matlab |
 | [httpx](https://github.com/encode/httpx) | BSD-3-Clause | dev |
 | [huggingface_hub](https://github.com/huggingface/huggingface_hub) | Apache Software License; Apache-2.0 | core |
@@ -41,6 +42,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [pydantic](https://github.com/pydantic/pydantic) | MIT | core |
 | [pytest](https://docs.pytest.org/en/latest/) | MIT | dev |
 | [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/changelog.html) | MIT | dev |
+| [python-calamine](https://github.com/dimastbk/python-calamine) | MIT | data |
 | [PyYAML](https://pyyaml.org/) | MIT; MIT License | core |
 | [RapidFuzz](https://github.com/rapidfuzz/RapidFuzz) | MIT | text, report, ui |
 | [regex](https://github.com/mrabarnett/mrab-regex) | Apache-2.0 AND CNRI-Python | core |
@@ -49,7 +51,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [safetensors](https://github.com/huggingface/safetensors) | Apache Software License | core |
 | [scikit-image](https://scikit-image.org) | BSD License | cxr |
 | [scikit-learn](https://scikit-learn.org) | BSD-3-Clause | cxr, audio, report |
-| [scipy](https://scipy.org/) | BSD License | face, seg, report |
+| [scipy](https://scipy.org/) | BSD License | face, seg, data, report |
 | [soundfile](https://github.com/bastibe/python-soundfile) | BSD 3-Clause License; BSD License | audio, dev |
 | [speechbrain](https://speechbrain.github.io/) | Apache Software License; Apache-2.0 | audio |
 | [starlette](https://github.com/Kludex/starlette) | BSD-3-Clause | api, ui |

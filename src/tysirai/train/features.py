@@ -235,6 +235,12 @@ def split_features(
             "types": canonical_hash({n: b.node_type.name for n, b in before.graph.nodes.items()}),
             "output": protocol.prefix.output,
             "found": protocol.prefix.found,
+            **({"not_found": "image"} if protocol.prefix.not_found == "image" else {}),
+            **(
+                {"then": [s.content() for s in protocol.prefix.then]}
+                if protocol.prefix.then
+                else {}
+            ),
         }
         before.to(device).eval()
     key = feature_key(identity, output, data_id)
@@ -258,7 +264,7 @@ def split_features(
                 )
                 tensors = list(images)
             block = _run(runner, model, input_name, output, tensors, device)
-            if flags is not None:
+            if flags is not None and protocol is not None and protocol.prefix_found:
                 block[~np.asarray(flags)] = np.nan
             chunks.append(block)
     found = SplitFeatures(
@@ -276,16 +282,11 @@ def split_features(
 
 
 def _prefix(name: str) -> tuple[Any, Any]:
-    """The protocol `name` and its prefix graph; only registered node types are built."""
-    from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
-    from tysirai.core.schema.graph import load_document
+    """The protocol `name` and its prefix; only registered node types are built."""
+    from tysirai.eval.evaluator import load_prefix
     from tysirai.eval.protocol import load_protocol
 
     protocol = load_protocol(name)
-    path = protocol.prefix_path()
-    if path is None:
+    if protocol.prefix is None:
         raise ValueError(f"the protocol {name} has no prefix")
-    document = load_document(path)
-    if risky := untrusted_types(document):
-        raise UntrustedCodeError(f"the prefix graph {path.name} names code: {risky}")
-    return protocol, GraphModel(document)
+    return protocol, load_prefix(protocol.prefix, protocol.prefix_path()).model

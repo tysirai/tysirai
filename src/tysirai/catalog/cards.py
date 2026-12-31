@@ -14,6 +14,10 @@ Samples that are not independent (the patches of one slide) are grouped by `samp
 when the sample id names the group, else by the file `clusters.tsv` beside the card. The file is
 not part of the card, so adding one does not change the hash of the card in the runs.
 
+A card of the format `dataset-card/3` has a section `files` in place of the variants: one copy of
+the official release, with its folder tree and a list that can hide the names
+(`tysirai.catalog.listed`).
+
 A catalog is a folder with one sub-folder per dataset, named after the dataset
 (`<catalog>/<name>/card.yaml`); `load_catalog` reads and checks all of them.
 
@@ -27,10 +31,11 @@ import hashlib
 import os
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, Self
 
 import yaml
 from pydantic import (
@@ -44,6 +49,8 @@ from pydantic import (
     model_validator,
 )
 
+from tysirai.catalog.listed import TREE_FILE, Alternative, DatasetFiles, EarlierVersion, Listed, read_alternative, read_listed
+from tysirai.catalog.selection import whole_id
 from tysirai.core.schema import load_yaml
 from tysirai.hosts.integrity import IntegrityError, check_relative
 from tysirai.hosts.names import RefError, check_version, parse_ref
@@ -67,6 +74,8 @@ __all__ = [
     "Samples",
     "Split",
     "Variant",
+    "card_folder",
+    "earlier_cards",
     "load_catalog",
 ]
 
@@ -78,6 +87,7 @@ DATASET_CARD_SCHEMA: Literal["dataset-card/2"] = "dataset-card/2"
 MANIFEST_HEADER = "split\tpath\tsha256"
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 NonEmpty = Annotated[str, Field(min_length=1)]
+Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
 """One line of plain text, not blank."""
 Terms = Literal["allowed", "forbidden", "unstated"]
@@ -159,7 +169,8 @@ class Cluster(_Strict):
 
     def of(self, sample_id: str) -> str:
         """The cluster id of a sample; `ValueError` when the pattern does not match it."""
-        found = re.search(self.pattern, sample_id)
+        # an item of a list has the id of its sample and a number (`whole_id`)
+        found = re.search(self.pattern, sample_id) or re.search(self.pattern, whole_id(sample_id))
         if found is None:
             raise ValueError(f"no {self.unit} in the sample id {sample_id!r}")
         value = found.group(1) if found.re.groups else found.group(0)
@@ -195,6 +206,7 @@ class ClusterList:
 
     def of(self, sample_id: str) -> str:
         """The cluster id of a sample; `ValueError` when it is not listed."""
+        sample_id = sample_id if sample_id in self.ids else whole_id(sample_id)
         if sample_id not in self.ids:
             raise ValueError(f"no {self.unit} for the sample id {sample_id!r} in {CLUSTER_FILE}")
         return self.ids[sample_id]
@@ -451,17 +463,23 @@ class Layer(_Strict):
     """The first and the last bit of the label in the stored value, from the lowest bit 0, when
     one value holds several labels: SemanticKITTI has the class in `[0, 15]` and the instance in
     `[16, 31]`."""
+    values: dict[str, NonEmpty] | None = None
+    """Stored value to its meaning, for example `{"0": "male", "1": "female"}`."""
+    range: tuple[float, float] | None = None
+    """The smallest and the largest value of a number."""
 
     @model_serializer(mode="wrap")
     def _without_no_stored(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
-        for name in ("stored", "bits"):  # the hash of a card is in the id of every run
+        for name in ("stored", "bits", "values", "range"):  # the hash of a card is in the id of every run
             if getattr(self, name) is None:
                 data.pop(name, None)
         return data
 
     @model_validator(mode="after")
     def _check(self) -> Layer:
+        if self.range is not None and self.range[0] > self.range[1]:
+            raise _Problems([f"range: {list(self.range)} is not a range"])
         if self.stored is not None and self.level != "point":
             raise _Problems(["stored: only for labels of the level point"])
         if self.bits is not None:
@@ -609,7 +627,7 @@ class Variant(_Strict):
 class DatasetCard(_Strict):
     """The card of one dataset version."""
 
-    card: Literal["dataset-card/2"] = DATASET_CARD_SCHEMA
+    card: Literal["dataset-card/2", "dataset-card/3"] = DATASET_CARD_SCHEMA
     name: NonEmpty
     """Logical name `org/name`."""
     version: NonEmpty
@@ -627,10 +645,35 @@ class DatasetCard(_Strict):
     splits: dict[str, Split] = Field(min_length=1)
     variants: dict[str, Variant] = Field(default_factory=dict)
     """Known copies of the data; none when no copy can be described."""
+    files: DatasetFiles | None = None
+    """The copy of a card of the format 3, in place of `variants`."""
+    sha256: dict[str, Sha256] = Field(default_factory=dict)
+    """Of a card of the format 3: the files beside the card that belong to this version."""
+    same_samples: dict[NonEmpty, EarlierVersion] = Field(default_factory=dict)
+    """Of a card of the format 3: the earlier versions with the same sample ids, so the leak check
+    compares a model trained on one of them. Not in the hash of the card, like `names.yaml`."""
+    alternatives: dict[NonEmpty, Alternative] = Field(default_factory=dict)
+    """Data from somebody other than the authors, by name. Not in the hash of the card, since
+    such pages come and go."""
     notes: list[Line] = Field(default_factory=list)
     """Facts a user should know (fixes, quirks of a copy, terms), one line each."""
     _clusters: ClusterList | None = PrivateAttr(default=None)
     _overlap_reports: list[Path] = PrivateAttr(default_factory=list)
+    _listed: Listed | None = PrivateAttr(default=None)
+    _others: dict[str, Listed] = PrivateAttr(default_factory=dict)
+    _media: dict[str, str] | None = PrivateAttr(default=None)
+
+    @model_serializer(mode="wrap")
+    def _without_no_files(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        for name in ("alternatives", "same_samples"):  # `to_yaml` writes them
+            data.pop(name, None)
+        for name in ("files", "sha256"):  # the hash of a card is in the id of every run
+            if not data.get(name):
+                data.pop(name, None)
+        if self.files is not None:  # `with_copy` puts the names of the user's files there
+            data.pop("variants", None)
+        return data
 
     @model_validator(mode="after")
     def _check(self) -> DatasetCard:
@@ -649,7 +692,24 @@ class DatasetCard(_Strict):
         clash = sorted(set(self.samples.media) & set(self.layers))
         if clash:
             problems.append(f"layers: {clash} are also media names")
+        if (self.card == "dataset-card/3") != (self.files is not None):
+            problems.append("files: a card of the format 3 has them, and no other card")
+        if self.files is not None:
+            if self.variants:  # shortcut: one copy per card, until a dataset has several
+                problems.append("variants: the card has files")
+            for rel in (TREE_FILE, self.files.list):
+                if rel not in self.sha256:
+                    problems.append(f"sha256: no entry for {rel}")
+        elif self.sha256 or self.same_samples:
+            problems.append("sha256 and same_samples: only in a card of the format 3")
         fields = set(self.samples.media) | set(self.layers)
+        taken_names = [*fields, *(a.field for a in self.alternatives.values() if a.field)]
+        if len(set(taken_names)) != len(taken_names):
+            problems.append("alternatives: a field has the name of another one")
+        if "files" in self.alternatives:
+            problems.append("alternatives: files is the name of the official copy")
+        if self.files is None and any(a.files for a in self.alternatives.values()):
+            problems.append("alternatives: field and files need a card of the format 3")
         for key, variant in self.variants.items():
             unknown = sorted(set(variant.splits) - set(self.splits))
             if unknown:
@@ -718,6 +778,37 @@ class DatasetCard(_Strict):
         return self.samples.cluster or self._clusters
 
     @property
+    def listed(self) -> Listed | None:
+        """The tree and the list of a card of the format 3, read by `load`."""
+        return self._listed
+
+    @property
+    def alternative_lists(self) -> dict[str, Listed]:
+        """The tree and the list of each alternative with images, read by `load`."""
+        return self._others
+
+    @property
+    def media(self) -> dict[str, str]:
+        """The media that a copy gives: `samples.media`, or the field of an alternative."""
+        return self.samples.media if self._media is None else self._media
+
+    def with_copy(self, key: str, files: dict[str, str], splits: dict[str, list[str]]) -> Self:
+        """This card of the format 3 with the files found on the disk (path to SHA-256) as its
+        variant `key`, so they are read like those of any card. `key` can be an alternative,
+        whose images are then in place of the media of the card."""
+        assert self.files is not None
+        media = dict(self.samples.media)
+        if key in self.alternatives:
+            media = {str(self.alternatives[key].field): "image"}
+        fields = [*media, *self.layers]
+        variant = Variant(
+            format=self.files.format, columns={f: f for f in fields}, files=files, splits=splits
+        )
+        card = self.model_copy(update={"variants": {key: variant}})
+        card._media = media
+        return card
+
+    @property
     def overlap_reports(self) -> list[Path]:
         """The files of `overlaps` beside the card, read by the leak check of an evaluation."""
         return self._overlap_reports
@@ -732,7 +823,13 @@ class DatasetCard(_Strict):
         data = self.model_dump(mode="json", exclude_none=True)
         if not data["notes"]:
             del data["notes"]
-        for variant in data["variants"].values():
+        for section in ("same_samples", "alternatives"):
+            if items := getattr(self, section):
+                data[section] = {
+                    name: item.model_dump(mode="json", exclude_defaults=True)
+                    for name, item in items.items()
+                }
+        for variant in data.get("variants", {}).values():
             if "manifest" in variant:  # the manifest holds them
                 del variant["files"], variant["splits"]
         return yaml.safe_dump(data, sort_keys=False, allow_unicode=True, width=100)
@@ -752,9 +849,10 @@ class DatasetCard(_Strict):
         return path
 
     @classmethod
-    def load(cls, path: str | Path) -> DatasetCard:
+    def load(cls, path: str | Path, *, lists: bool = True) -> DatasetCard:
         """Read a card file, or `card.yaml` of a folder, with its manifests and its
-        `clusters.tsv`. Raises `CardError`."""
+        `clusters.tsv`. Raises `CardError`. With `lists=False`, a list of files of the format 3
+        is read and checked only when something asks for it."""
         path = Path(path)
         if path.is_dir():
             path = path / CARD_FILE
@@ -763,6 +861,17 @@ class DatasetCard(_Strict):
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise CardError([f"cannot read the card: {exc}"], str(path)) from None
         card = cls.parse(data, source=str(path), folder=path.parent)
+        if card.files is not None:
+            card._listed = _read_files(card, path)
+            hidden = card.files.names == "hidden"
+            for key, item in card.alternatives.items():
+                if item.files is not None:
+                    try:
+                        card._others[key] = read_alternative(key, item, hidden, path)
+                    except (OSError, EOFError, ValueError) as exc:
+                        raise CardError([f"alternatives.{key}: {exc}"], str(path)) from None
+            for each in (card._listed, *card._others.values()) if lists else ():
+                _ = each.files  # an error now, not later
         card._overlap_reports = sorted((path.parent / OVERLAP_FOLDER).glob("*.json"))
         listed = path.with_name(CLUSTER_FILE)
         if listed.is_file():
@@ -800,6 +909,35 @@ class DatasetCard(_Strict):
                 else:
                     errors.append(f"{where or '<root>'}: {e['msg']}")
             raise CardError(errors, source) from None
+
+
+def _read_files(card: DatasetCard, path: Path) -> Listed:
+    """The tree and the list of a card of the format 3; the files beside it are checked first."""
+    assert card.files is not None
+    problems = []
+    for rel, sha in card.sha256.items():
+        try:
+            check_relative(rel)
+            if hashlib.sha256((path.parent / rel).read_bytes()).hexdigest() != sha:
+                problems.append(f"sha256: {rel} does not match its SHA-256")
+        except (IntegrityError, OSError) as exc:
+            problems.append(f"sha256: {exc}")
+    if problems:
+        raise CardError(problems, str(path))
+    sizes = {name: split.size for name, split in card.splits.items()}
+    words = [
+        name for name, layer in card.layers.items()
+        if layer.range is None and not all(v.isdigit() for v in layer.values or ["name"])
+    ]  # fmt: skip
+    words.append("split")  # a folder or a table for each split
+    try:
+        listed = read_listed(card.files, path, f"{card.name}@{card.version}", sizes, words)
+        columns = {name for entry in listed.tree if entry.table for name in entry.table.columns}
+        if unknown := sorted(columns - card.layers.keys()):
+            raise ValueError(f"files.yaml: table: the card has no layers {unknown}")
+        return listed
+    except (OSError, EOFError, ValueError) as exc:  # EOFError: a cut gzip file
+        raise CardError([f"files: {exc}"], str(path)) from None
 
 
 def _with_manifests(data: dict[str, Any], source: str | None, folder: Path | None) -> Any:
@@ -841,10 +979,42 @@ def _with_manifests(data: dict[str, Any], source: str | None, folder: Path | Non
     return {**data, "variants": filled}
 
 
+def card_folder(folder: Path, version: str | None) -> Path:
+    """The folder of one version of a card: `folder` has the latest version, and an earlier one
+    is in a sub-folder with its name (`UTKFace/v1/card.yaml`)."""
+    earlier = folder / (version or "")
+    # an unreadable card is an error for the caller, not absent
+    return earlier if version and os.path.lexists(earlier / CARD_FILE) else folder
+
+
+def earlier_cards(folder: str | Path, latest: Mapping[str, DatasetCard]) -> list[DatasetCard]:
+    """The earlier versions in a catalog folder, `<folder>/<name>/<version>/card.yaml`, beside its
+    cards `latest` (`load_catalog`). Raises `CardError` listing the problems of every card."""
+    cards: list[DatasetCard] = []
+    problems: list[str] = []
+    for path in sorted(Path(folder).glob(f"*/v[0-9]*/{CARD_FILE}")):
+        try:
+            card = DatasetCard.load(path, lists=False)
+        except CardError as exc:
+            problems += [f"{path}: {e}" for e in exc.errors]
+            continue
+        newer = latest.get(card.name)
+        if (card.short_name, card.version) != (path.parents[1].name, path.parent.name):
+            problems.append(f"{path}: the folder does not match {card.name}@{card.version}")
+        elif newer is None or int(card.version[1:]) >= int(newer.version[1:]):
+            problems.append(f"{path}: no later version of {card.name} is in the folder above")
+        else:
+            cards.append(card)
+    if problems:
+        raise CardError(problems, str(folder))
+    return cards
+
+
 def load_catalog(folder: str | Path) -> dict[str, DatasetCard]:
     """Read every card of a catalog folder: `<folder>/<name>/card.yaml`, keyed by full name.
 
-    Each sub-folder must be named after its dataset, and names must be unique. Raises
+    Each sub-folder must be named after its dataset, and names must be unique. The earlier
+    versions of a card are read by `earlier_cards`. Raises
     `CardError` listing the problems of every card.
     """
     folder = Path(folder)
@@ -852,7 +1022,7 @@ def load_catalog(folder: str | Path) -> dict[str, DatasetCard]:
     problems: list[str] = []
     for path in sorted(folder.glob(f"*/{CARD_FILE}")):
         try:
-            card = DatasetCard.load(path)
+            card = DatasetCard.load(path, lists=False)
         except CardError as exc:
             problems += [f"{path}: {e}" for e in exc.errors]
             continue

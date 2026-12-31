@@ -160,13 +160,34 @@ class Graph:
     def accepts_ragged(self, name: str) -> bool:
         """True if every node input bound to the graph input `name` accepts a list of items
         of different shapes (`Node.ragged`), so a batch need not be stacked."""
-        bound = [
+        bound = self._readers(name)
+        return bool(bound) and all(port in node.cls.ragged for node, port in bound)
+
+    def frames_kept(self, name: str) -> int | None:
+        """The number of frames that the graph keeps of each clip at its input `name`, when every
+        node input bound to it keeps the same number (`Node.keeps_frames`); the caller can then
+        leave the other frames out. `None`: the graph reads every frame."""
+        found: set[Any] = set()
+        for node, port in self._readers(name):
+            # of the class itself: a node that inherits from one may read other frames
+            argument = vars(node.cls).get("keeps_frames", {}).get(port)
+            if argument is None:
+                return None
+            named = inspect.signature(node.cls.__init__).parameters.get(argument)
+            found.add(node.args.get(argument, named and named.default))  # not known: None
+        if len(found) != 1 or name in self.document.outputs.values():
+            return None
+        (number,) = found
+        return number if type(number) is int and number > 0 else None
+
+    def _readers(self, name: str) -> list[tuple[BoundNode, str]]:
+        """The nodes that read the graph input `name`, each with its port."""
+        return [
             (node, port)
-            for node, spec in self.nodes.items()
-            for port, ref in spec.inputs.items()
+            for node in self.nodes.values()
+            for port, ref in node.inputs.items()
             if ref == name
         ]
-        return bool(bound) and all(port in self.nodes[node].cls.ragged for node, port in bound)
 
     def input_port(self, name: str) -> tuple[Port, str | None]:
         """Port type and unit of a graph input."""

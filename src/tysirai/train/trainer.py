@@ -28,7 +28,8 @@ output folder holds:
    logs into it (`tysirai.hosts.mlflow_tracker`).
 
 10. `graph.json`: the graph, written when the run starts, so its checkpoints can be evaluated
-   (`tysirai.train.progress`).
+   (`tysirai.train.progress`). With an `objective`, also `generation.json`, as in `model/`, so
+   they can be sampled (`tysirai.sampling`).
 
 With `seeds`, each seed runs into its own folder `seed-<seed>/`, as a recipe with that `seed`.
 
@@ -58,12 +59,12 @@ import json
 import math
 import os
 import pickle
+import random
+import shutil
 import signal
-import tempfile
 import time
 import traceback
 import types
-import zipfile
 from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -73,6 +74,7 @@ from typing import Any, cast
 
 import numpy as np
 import torch
+from pydantic import ByteSize
 from safetensors.torch import load_file
 
 from tysirai.catalog.cards import ArraySpec
@@ -81,7 +83,9 @@ from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.data.arrays import ArrayError, read_array
 from tysirai.data.images import rgb
+from tysirai.devices import set_rng_states
 from tysirai.files import replace
+from tysirai.sampling import GENERATION
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
 from tysirai.train.losses import (
@@ -358,7 +362,7 @@ def _train(
                 "adapter: not with FSDP2 yet; train on one or several GPUs with DDP"
             )
         _adapt(model, recipe.adapter)
-    features: dict[str, torch.Tensor] | None = None
+    features: dict[str, np.ndarray] | None = None
     rest: list[str] = []
     if frozen:
         plan = _prefix(model, frozen, input_name, recipe)
@@ -367,15 +371,21 @@ def _train(
         else:
             boundary, rest = plan
             model.to(accelerator.device)
-            with accelerator.main_process_first():  # the main process writes the cache file
-                found = _prefix_features(
-                    model, frozen, boundary, rows, recipe, input_name, device_batch,
-                    accelerator.device, say, array,
-                )  # fmt: skip
-            if isinstance(found, str):
-                say(f"feature cache: off, {found}")
-            else:
-                features = found
+            off_for: str | None = None
+            for turn in (True, False):  # the main process writes the files, the others read them
+                if off_for is None and main == turn:
+                    found = _prefix_features(
+                        model, frozen, boundary, rows, recipe, input_name, device_batch,
+                        accelerator.device, say, array,
+                    )  # fmt: skip
+                    features, off_for = (None, found) if isinstance(found, str) else (found, None)
+                if world > 1:  # all processes train on the features, or none does
+                    from accelerate.utils import gather_object
+
+                    off_for = next((w for w in gather_object([off_for]) if w is not None), None)
+            if off_for is not None:
+                features = None
+                say(f"feature cache: off, {off_for}")
     batches_per_epoch = len(rows) // recipe.batch_size
     if batches_per_epoch == 0:
         raise TrainingError(f"{len(rows)} samples: fewer than one batch of {recipe.batch_size}")
@@ -437,6 +447,23 @@ def _train(
             base_file.write_text(base + "\n", encoding="utf-8")
     if fsdp:
         _rnn_without_cudnn(inner)
+    sampled_as = None  # `generation.json`: a sampler reads it for the checkpoints and the model
+    if main and recipe.objective is not None:
+        generation = out / GENERATION
+        if not (restoring and generation.is_file()):
+
+            def first_row() -> Any:
+                few = rows[[0]][recipe.data.media]
+                images = _images(few, recipe, inner, input_name, [0], array=array)
+                return _to(images, accelerator.device)
+
+            record = _generation_record(
+                accelerator.unwrap_model(model), first_row, accelerator.device
+            )
+            part = generation.with_name(generation.name + ".tmp")
+            part.write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
+            replace(part, generation)
+        sampled_as = generation.read_bytes()
 
     step = 0
     log, val_log = out / "log.jsonl", out / "val.jsonl"
@@ -522,7 +549,8 @@ def _train(
             for start in range(0, share, device_batch):
                 yield epoch, mine[start : start + device_batch]
 
-    parts = _Parts(rows, recipe, inner.graph.accepts_ragged(input_name), array)
+    ragged, frames = inner.graph.accepts_ragged(input_name), inner.graph.frames_kept(input_name)
+    parts = _Parts(rows, recipe, ragged, array, frames)
     # parts read ahead while the step runs (#820), by one thread or by `workers` processes, where
     # that is safe: augment.transforms seeds the global generator of torch, which the step also
     # draws from (a process has its own), and a transform of the dataset runs code of the user
@@ -586,7 +614,10 @@ def _train(
                     if features is None:
                         images = _to(cpu_images, accelerator.device)
                     else:  # the outputs of the frozen nodes, read from the cache
-                        images = {r: t[few].to(accelerator.device) for r, t in features.items()}
+                        images = {
+                            r: torch.from_numpy(np.asarray(v[few])).to(accelerator.device)
+                            for r, v in features.items()
+                        }
                     parents = None
                     if recipe.mixes:
                         images, parents = _mix(images, recipe, step, rank * share + start)
@@ -759,12 +790,8 @@ def _train(
         folder = _finish(
             out, inner, recipe, accelerator.device, blob, total, outside, selected, groups
         )
-        if recipe.objective is not None:
-            few = _to(
-                _images(rows[[0]][recipe.data.media], recipe, inner, input_name, array=array),
-                accelerator.device,
-            )
-            _record_generation(folder, _Noisy(inner, recipe), few)
+        if sampled_as is not None:
+            (folder / GENERATION).write_bytes(sampled_as)
         if not (out / "data-in-code").exists():
             _record_training(folder, recipe, out, inner)
         accelerator.wait_for_everyone()
@@ -813,6 +840,7 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
         )
         for one in (was, now):  # it permits a run and changes no step; a stricter rule may ask
             one["data"].pop("val_on_test")  # for it after the run started (#876)
+            one.pop("freeze_cache")  # it changes the speed only (#943)
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
@@ -1104,7 +1132,9 @@ def _prefix(
     model: GraphModel, frozen: list[str], input_name: str, recipe: Recipe
 ) -> tuple[list[str], list[str]] | str:
     """The outputs of the frozen nodes that the other nodes read, and the other nodes in their
-    order; or why the outputs of the frozen nodes cannot be cached."""
+    order; or why the outputs of the frozen nodes are not cached."""
+    if recipe.freeze_cache == "off":
+        return "the recipe has freeze_cache: off"
     if recipe.objective is not None:
         return "an objective changes the input of the network in each step"
     if recipe.data.augment is not None:
@@ -1127,6 +1157,10 @@ def _prefix(
     return boundary, rest
 
 
+class _NotCachedError(Exception):
+    """Why the outputs of the frozen nodes are not cached."""
+
+
 def _prefix_features(
     model: GraphModel,
     frozen: list[str],
@@ -1138,15 +1172,20 @@ def _prefix_features(
     device: Any,
     say: Callable[[str], None],
     array: ArraySpec | None = None,
-) -> dict[str, torch.Tensor] | str:
-    """The outputs `boundary` of the frozen nodes on every training row, in row order: from
-    `TYSIRAI_CACHE/features/` when the same nodes, weights and rows were seen before, else
-    computed in float32 and saved there. Rows without a fingerprint (a dataset given in
-    memory without one) are computed for this run only."""
+) -> dict[str, np.ndarray] | str:
+    """The outputs `boundary` of the frozen nodes on every training row, in row order, or why
+    they are not cached. They are computed in float32 and written batch by batch to
+    `TYSIRAI_CACHE/features/`, one file per output, and read memory-mapped from there, also by a
+    later run with the same nodes, weights and rows. Rows without a fingerprint (a dataset given
+    in memory without one) are computed for this run only and kept in memory."""
+    from filelock import FileLock, Timeout
+
     from tysirai.eval.evaluator import weights_hash
     from tysirai.eval.prefix_cache import prefix_key
     from tysirai.hosts.config import cache_dir
 
+    if len(rows) == 0:
+        return "there is no training row"
     executor = model.executor
     nodes = torch.nn.ModuleDict({executor.keys[n]: executor.node(n) for n in frozen})
     fingerprint = getattr(rows, "_fingerprint", None)
@@ -1165,18 +1204,15 @@ def _prefix_features(
         torch.device(device).type,
         weights=weights_hash(nodes),
     )
-    path = cache_dir() / "features" / f"prefix-{key}.npz"
-    if fingerprint is not None and path.is_file():
-        try:
-            with np.load(path, allow_pickle=False) as saved:
-                found = {ref: torch.from_numpy(saved[f"arr_{i}"]) for i, ref in enumerate(boundary)}
-            if all(len(t) == len(rows) for t in found.values()):
-                say(f"feature cache: read {len(rows)} rows ({path.name})")
-                return found
-        except (OSError, EOFError, ValueError, KeyError, zipfile.BadZipFile):
-            pass  # unreadable: computed again, and replaced by a whole file
-    parts: dict[str, list[torch.Tensor]] = {ref: [] for ref in boundary}
-    with torch.no_grad():  # not inference mode: the trained nodes take these as inputs
+    folder = cache_dir() / "features"
+
+    @torch.no_grad()  # not inference mode: the trained nodes take these as inputs
+    def outputs() -> Iterator[list[np.ndarray]]:
+        """The outputs of each batch; the first one gives the size of them all."""
+        if recipe.steps is not None and recipe.steps * recipe.batch_size < len(rows):
+            used = recipe.steps * recipe.batch_size
+            raise _NotCachedError(f"the run reads {used} of the {len(rows)} rows")
+        shapes: list[tuple[int, ...]] | None = None
         for start in range(0, len(rows), batch):
             few = rows[start : start + batch]
             images = _to(
@@ -1193,27 +1229,154 @@ def _prefix_features(
             values: dict[str, Any] = {input_name: images}
             for name in frozen:
                 executor.step(name, values)
+            now = []
             for ref in boundary:
                 value = values[ref]
                 if not isinstance(value, torch.Tensor) or value.shape[0] != len(images):
-                    return f"{ref} is not a tensor with one row per image"
-                parts[ref].append(value.float().cpu())
+                    raise _NotCachedError(f"{ref} is not a tensor with one row per image")
+                now.append(np.ascontiguousarray(value.float().cpu().numpy()))
+            found = [v.shape[1:] for v in now]
+            if shapes is None:
+                shapes = found
+                need = len(rows) * sum(v[0].nbytes for v in now)
+                _check_room(need, recipe, None if fingerprint is None else folder)
+            elif found != shapes:
+                raise _NotCachedError(
+                    "the outputs of the frozen nodes differ in shape between batches"
+                )
+            yield now
+
     try:
-        found = {ref: torch.cat(chunks) for ref, chunks in parts.items()}
-    except RuntimeError:
-        return "the outputs of the frozen nodes differ in shape between batches"
-    say(f"feature cache: computed {len(rows)} rows")
-    if fingerprint is None:
-        return found
-    path.parent.mkdir(parents=True, exist_ok=True)
-    handle, tmp = tempfile.mkstemp(suffix=".npz", prefix=f".{key}.", dir=path.parent)
-    try:  # one staging file per call, written whole, then renamed
-        with os.fdopen(handle, "wb") as stream:
-            np.savez(stream, *[found[ref].numpy() for ref in boundary])  # arr_0, arr_1, ...
-        replace(tmp, path)
+        if fingerprint is None:
+            kept = _in_memory(outputs(), len(rows))
+            say(f"feature cache: computed {len(rows)} rows")
+            return dict(zip(boundary, kept, strict=True))
+        paths = [folder / f"prefix-{key}-{i}.npy" for i in range(len(boundary))]
+        computed = False
+        if (saved := _mapped(paths, len(rows))) is None:  # read without a lock: files are whole
+            lock = FileLock(str(folder / f"prefix-{key}.lock"))
+            with _writing():
+                folder.mkdir(parents=True, exist_ok=True)
+                try:
+                    lock.acquire(timeout=0)
+                except Timeout:
+                    say("feature cache: another run computes it, waiting")
+                    lock.acquire()
+            try:
+                if computed := (saved := _mapped(paths, len(rows))) is None:
+                    _write_arrays(paths, outputs(), len(rows))
+                    saved = _mapped(paths, len(rows))
+            finally:
+                lock.release()
+        if saved is None:
+            raise _NotCachedError("its files cannot be read again")
+    except _NotCachedError as exc:
+        return str(exc)
+    where = "" if computed else f" ({paths[0].name})"
+    say(f"feature cache: {'computed' if computed else 'read'} {len(rows)} rows{where}")
+    return dict(zip(boundary, saved, strict=True))
+
+
+def _check_room(need: int, recipe: Recipe, folder: Path | None) -> None:
+    """Refuse outputs of `need` bytes that are above the limit of the recipe, or that `folder`
+    has no space for: a tenth of the free space is left, for the checkpoints of the run."""
+    limit, size = recipe.freeze_cache, _size(need)
+    if isinstance(limit, int) and need > limit:
+        raise _NotCachedError(f"the outputs need {size}, more than freeze_cache: {_size(limit)}")
+    if folder is not None:
+        with _writing():
+            free = shutil.disk_usage(folder).free
+        if need > (most := free * 9 // 10):
+            raise _NotCachedError(
+                f"the outputs need {size}, more than 90% ({_size(most)}) of the free disk space"
+            )
+
+
+def _size(count: int) -> str:
+    return ByteSize(count).human_readable(decimal=True)
+
+
+def _in_memory(batches: Iterator[list[np.ndarray]], count: int) -> list[np.ndarray]:
+    """The arrays of `batches` joined to `count` rows each, without a second copy of them."""
+    whole: list[np.ndarray] = []
+    at = 0
+    for now in batches:
+        whole = whole or [np.empty((count, *v.shape[1:]), v.dtype) for v in now]
+        for to, v in zip(whole, now, strict=True):
+            to[at : at + len(v)] = v
+        at += len(now[0])
+    return whole
+
+
+def _write_arrays(paths: list[Path], batches: Iterator[list[np.ndarray]], count: int) -> None:
+    """Write the arrays of `batches`, of `count` rows in all, one `.npy` file per array. The
+    files get their names when all are whole. Plain writes, not `np.lib.format.open_memmap`: a
+    full disk is then an error here, and not a signal that ends the process."""
+    staged = [p.with_name(f".{p.name}.tmp") for p in paths]  # the lock is held: one writer
+    try:
+        with contextlib.ExitStack() as opened:
+            files: list[Any] = []
+            for now in batches:
+                with _writing():
+                    if not files:
+                        files = [opened.enter_context(_closing(p)) for p in staged]
+                        for file, v in zip(files, now, strict=True):
+                            np.lib.format.write_array_header_1_0(file, {
+                                "descr": np.lib.format.dtype_to_descr(v.dtype),
+                                "fortran_order": False,
+                                "shape": (count, *v.shape[1:]),
+                            })  # fmt: skip
+                    for file, v in zip(files, now, strict=True):
+                        file.write(v.data)
+                        file.flush()
+            with _writing():
+                for file in files:  # on the disk before the name says that it is whole
+                    os.fsync(file.fileno())
+        with _writing():
+            for part, path in zip(staged, paths, strict=True):
+                replace(part, path)
     except BaseException:
-        Path(tmp).unlink(missing_ok=True)
+        for part in staged:
+            with contextlib.suppress(OSError):  # the reason to stop is the first error
+                part.unlink(missing_ok=True)
         raise
+
+
+@contextlib.contextmanager
+def _closing(path: Path) -> Iterator[Any]:
+    """A new file at `path`, whose `close` does not raise: it writes again what a full disk
+    refused. The caller flushes every write, so no other error is lost."""
+    file = open(path, "wb", opener=_private)  # noqa: SIM115
+    try:
+        yield file
+    finally:
+        with contextlib.suppress(OSError):
+            file.close()
+
+
+def _private(path: str, flags: int) -> int:
+    """An `opener` of `open`: only the owner may read the file, which tells of the images."""
+    return os.open(path, flags, 0o600)
+
+
+@contextlib.contextmanager
+def _writing() -> Iterator[None]:
+    """A cache that cannot be written is not used; the training goes on without it."""
+    try:
+        yield
+    except OSError as exc:
+        raise _NotCachedError(f"it cannot be written ({exc.strerror or exc})") from exc
+
+
+def _mapped(paths: list[Path], count: int) -> list[np.ndarray] | None:
+    """The arrays of `paths`, memory-mapped, or None when one is missing or not readable. Read
+    only: Windows reserves memory for the whole of a map that may be written (`c`)."""
+    try:
+        found = [np.load(p, mmap_mode="r", allow_pickle=False) for p in paths]
+    except (OSError, EOFError, ValueError):
+        return None
+    if any(v.dtype != np.float32 or v.shape[:1] != (count,) for v in found):
+        return None
     return found
 
 
@@ -1798,15 +1961,18 @@ class _Parts(torch.utils.data.Dataset[Any]):
     """The parts of the steps, by their epoch and rows: the targets, and the images on the CPU.
     A copy of it goes to each worker process (#820), so it holds no model."""
 
-    def __init__(self, rows: Any, recipe: Recipe, ragged: bool, array: ArraySpec | None) -> None:
+    def __init__(
+        self, rows: Any, recipe: Recipe, ragged: bool, array: ArraySpec | None, kept: int | None
+    ) -> None:
         self.rows, self.recipe, self.ragged, self.array = rows, recipe, ragged, array
+        self.kept = kept
 
     def read(self, epoch: int, few: list[int]) -> tuple[Any, Any]:
         data = self.recipe.data
         batch = self.rows[few]
         images = _read_images(
             batch[data.media], self.recipe, self.ragged, few, epoch, batch.get("sample_id"),
-            self.array,
+            self.array, self.kept,
         )  # fmt: skip
         return (None if self.recipe.objective is not None else batch[data.target]), images
 
@@ -1854,7 +2020,8 @@ def _images(
 ) -> Any:
     """`_read_images` for the input `input_name` of `model`."""
     ragged = model.graph.accepts_ragged(input_name)
-    return _read_images(values, recipe, ragged, rows, epoch, names, array)
+    kept = model.graph.frames_kept(input_name)
+    return _read_images(values, recipe, ragged, rows, epoch, names, array, kept)
 
 
 def _read_images(
@@ -1865,15 +2032,20 @@ def _read_images(
     epoch: int,
     names: list[str] | None,
     array: ArraySpec | None,
+    kept: int | None,
 ) -> Any:
     """A batch of images or clips (`names`: their sample ids) as uint8 tensors: decoded (a clip
     with `tysirai.data.video`), resized, augmented when `rows` gives the training row numbers, and
     stacked, or a list if the graph accepts items of different sizes. With `array`, the values
-    are arrays, read as float32 (`tysirai.data.arrays`)."""
+    are arrays, read as float32 (`tysirai.data.arrays`). `kept`: the frames that the graph keeps
+    of a clip (`Graph.frames_kept`), which are then the only ones read."""
     from torchvision.transforms.functional import pil_to_tensor
     from torchvision.transforms.v2.functional import resize
 
     from tysirai.data.video import decode_video
+
+    if rows is not None and recipe.data.augment is not None and recipe.data.augment.transforms:
+        kept = None  # some draw for every frame (GaussianNoise): fewer frames, another draw
 
     def tensor(v: Any, name: Any) -> torch.Tensor:
         if array is not None:  # before the tensors: rows in torch format hold stored values too
@@ -1884,7 +2056,7 @@ def _read_images(
         if isinstance(v, torch.Tensor):
             return v
         if isinstance(v, dict | bytes | bytearray):  # a clip read without decoding
-            return decode_video(v)
+            return decode_video(v, kept)
         return pil_to_tensor(rgb(v, str(name)))
 
     tensors = [tensor(*v) for v in zip(values, names or [""] * len(values), strict=True)]
@@ -2133,19 +2305,29 @@ def restore_error(model: GraphModel, recipe: Recipe, images: Any) -> float:
     return error / max(float(data.std()), 1e-3 * size, 1e-6)
 
 
-def _record_generation(folder: Path, noisy: _Noisy, images: Any) -> None:
-    """Write `generation.json` beside the model: what a sampler must know of its training."""
+def _generation_record(noisy: _Noisy, read: Callable[[], Any], device: Any) -> dict[str, Any]:
+    """The content of `generation.json`: what a sampler must know of the training. `read` gives
+    one row, augmented as in the training, which does not count it: it moves no random state and
+    no statistics. The model is left in eval mode."""
+    states, of_python, of_numpy = (
+        checkpoint.process_rng(device), random.getstate(), np.random.get_state()
+    )  # fmt: skip
+    noisy.eval()
+    shape = list(noisy.clean(read()).shape[1:])
+    torch.set_rng_state(states["rng"])
+    set_rng_states(states["device_rng"])
+    random.setstate(of_python)  # a transform of the dataset may draw from these two
+    np.random.set_state(of_numpy)
     o = noisy.spec
     record = {
         "schema": "generation/1",
         "objective": o.model_dump(mode="json"),
         "times": getattr(noisy.objective, "times", None),
-        "shape": list(noisy.clean(images).shape[1:]),
+        "shape": shape,
     }
     if o.type == "ddpm" and noisy.objective.betas is not None:
         record["beta_start"], record["beta_end"] = noisy.objective.betas
-    text = json.dumps(record, indent=2) + "\n"
-    (folder / "generation.json").write_text(text, encoding="utf-8")
+    return record
 
 
 def _record_training(folder: Path, recipe: Recipe, out: Path, model: GraphModel) -> None:

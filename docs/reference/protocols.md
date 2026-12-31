@@ -27,7 +27,7 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `target_std` | Layer with the standard deviation of the label (apparent age), needed by `epsilon_error`. |
 | `prediction` | Output of the model that is scored: `text:labels`, `age:years`. A generation protocol has none. |
 | `preprocessing` | What happens to the data before the model, in one line. |
-| `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), the output that marks the samples where the prefix found its object (`found`), and, for a prefix that gives all the faces of an image, its `(B, N)` mask of face slots (`valid`, optional). |
+| `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack; or `model`: a published model with its version, such as `tysirai/YuNet-FaceCrop@v1`), the output that feeds the model (`output`), the output that marks the samples where the prefix found its object (`found`), and, for a prefix that gives all the faces of an image, its `(B, N)` mask of face slots (`valid`, optional). `not_found`: `drop` (default here) does not score a sample where nothing was found, `image` gives the model its full image. |
 | `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels after both are brought to the composed Unicode form (NFC). A `keep` that removes every character of all the labels of a dataset is refused, unless they are punctuation only. |
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
 | `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, and `epsilon_error` of the age pack), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`), binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`), multi-label (`auroc_mean`, `auroc_<class>`, with `multilabel`), single-label (`accuracy`, `balanced_accuracy`, `f1_macro`, `auroc`, with `multiclass`) or VQA (`exact_match`, `token_recall`, each also with `_closed` and `_open`, with `vqa`) or generated sets (`frechet`, `mmd`, with `generation`), one kind per protocol. A name may also be a card of a pack with a scorer, of the family of the protocol ([Metrics](metrics.md), Section 4); at least one metric is of the core. |
@@ -114,7 +114,8 @@ The prefix runs once per dataset: its crops and found flags are kept per sample 
 cache folder (`<TYSIRAI_CACHE>/prefix/<key>/`, `safetensors` files), and the next models read
 them from there. The key is the hash of the prefix graph, the outputs the protocol reads from
 it and the media column it is fed, the dataset (card, variant, files of the splits with their
-SHA-256), and the device type, so a change of any of them starts a new cache; the run record
+SHA-256; for a card of the format 3, its list of files, so all splits share one cache), and the
+device type, so a change of any of them starts a new cache; the run record
 lists the key of each dataset (`prefix_cache`). The results are the same with and without the
 cache, and the folder can be deleted at any time. A prefix that gives all the faces of an image
 (`face.Align5@2`) names its mask of face slots in `prefix.valid`: the cache keeps the valid
@@ -410,7 +411,7 @@ multiclass:
   classes: [ADI, BACK, DEB, LYM, MUC, MUS, NORM, STR, TUM]
 ```
 
-The scores must be probabilities: each in [0, 1], summing to 1 per sample (within 0.001). Logits are refused, never turned into probabilities, since the one-vs-rest AUROC of logits is not the AUROC of their softmax; a model that gives logits ends with a softmax node. A sample whose scores are not all finite is counted in `failures` and scored as the [metric cards](metrics.md) say (`missing`): a wrong class, or the worst answer for `quadratic_kappa` and `auroc`. With the `multiclass` section, `accuracy` is a single-label metric, not the segmentation metric of the same name. A single-label protocol takes no prefix. A leaderboard ranks by `accuracy`, `balanced_accuracy`, `auroc` or `quadratic_kappa` ([leaderboards](leaderboards.md), section 4, item 11). Tests: `tests/unit/test_multiclass_protocol.py`.
+The scores must be probabilities: each in [0, 1], summing to 1 per sample (within 0.001). Logits are refused, never turned into probabilities, since the one-vs-rest AUROC of logits is not the AUROC of their softmax; a model that gives logits ends with a softmax node. A sample whose scores are not all finite is counted in `failures` and scored as the [metric cards](metrics.md) say (`missing`): a wrong class, or the worst answer for `quadratic_kappa` and `auroc`. With the `multiclass` section, `accuracy` is a single-label metric, not the segmentation metric of the same name. A label of the dataset can be a class number or a name of `classes`; a sample whose label is neither stops the evaluation. After a prefix with `not_found: drop`, a sample where nothing was found is left out and counted in `no_face`. A leaderboard ranks by `accuracy`, `balanced_accuracy`, `auroc` or `quadratic_kappa` ([leaderboards](leaderboards.md), section 4, item 11). Tests: `tests/unit/test_multiclass_protocol.py`.
 
 ## 16. Metrics of generated sets
 

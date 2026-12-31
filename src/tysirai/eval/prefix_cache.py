@@ -13,6 +13,9 @@ each run, so its outputs are never reused. The prefix must give each sample the 
 whatever the other samples of its batch; outputs of different shapes are not read from the
 cache. The cache is safe to delete.
 
+For a dataset whose card lists every file (`dataset-card/3`), the key has the card in place of the
+files of the split, so all splits and folds share one cache (`tysirai data prepare`).
+
 The files of a split are hashed, not the files they point to: an image column that holds only
 the paths of local image files is not covered, and the cache must be deleted when those images
 change.
@@ -75,6 +78,20 @@ class PrefixCache:
 
     def __len__(self) -> int:
         return len(self._where)
+
+    def __contains__(self, sample_id: str) -> bool:
+        return sample_id in self._where
+
+    def found(self, sample_ids: list[str]) -> list[bool]:
+        """The found flags of samples that are in the cache, without their outputs."""
+        by_shard: dict[Path, list[str]] = {}
+        for sid in sample_ids:
+            by_shard.setdefault(self._where[sid], []).append(sid)
+        flags: dict[str, bool] = {}
+        for shard, sids in by_shard.items():
+            with safe_open(shard, "pt") as f:
+                flags |= {sid: bool(f.get_tensor(f"found/{sid}")) for sid in sids}
+        return [flags[sid] for sid in sample_ids]
 
     def get(self, sample_ids: list[str]) -> dict[str, tuple[torch.Tensor, bool]]:
         """The cached outputs of the given samples that are in the cache."""
