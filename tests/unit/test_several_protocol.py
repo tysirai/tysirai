@@ -164,6 +164,21 @@ def test_one_run_with_a_score_per_dataset(ages: dict[str, Any]) -> None:
     assert alone.data()["sample_id"] == p.data("test", dataset="A")["sample_id"]
 
 
+def test_a_local_protocol_does_not_need_the_core_catalog(
+    both: SeveralProtocol, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    both.save()
+
+    def fetched() -> Any:
+        raise AssertionError("the core catalog was asked for")
+
+    monkeypatch.setattr("tysirai.eval.protocol.current", fetched)
+    assert protocol_names("face/people@v1") == both.names
+    assert load_protocol("face/people-age@v1").catalog == "local folder"
+    monkeypatch.setenv("TYSIRAI_CATALOG", "tysirai/catalog@v11")  # not on this computer
+    assert protocol_names("face/none@v1") == ["face/none@v1"]
+
+
 def test_several_labels_and_a_class_that_a_dataset_does_not_have(both: SeveralProtocol) -> None:
     assert both.check() == []
     names = ["face/people-age@v1", "face/people-race_name@v1"]

@@ -68,7 +68,13 @@ from tysirai.catalog.protocols import (
     own_protocol,
     test_sets,
 )
-from tysirai.catalog.source import core_root, current, revision
+from tysirai.catalog.source import (
+    CatalogUnavailableError,
+    core_root,
+    current,
+    revision,
+    status,
+)
 from tysirai.catalog.tiers import CatalogError, Found, find_card
 from tysirai.core.schema import load_yaml
 from tysirai.eval.metrics.card import MetricCard, card_for, in_family
@@ -1413,12 +1419,17 @@ def protocol_names(name: str) -> list[str]:
     """The protocols that `tysirai evaluate` runs for `name`: those of its labels, when its target
     has several with their metrics, or itself."""
     if not is_file_name(name) and name.count("/") != 2:
-        path = (find_file(name) or (None,))[0] if _NAME.fullmatch(name.partition("@")[0]) else None
-        if path is None or not _is_several(path):
+        try:
+            # shortcut: a catalog that is not here yet is not fetched for this (`--check` promises
+            # no download); `load_protocol` then says the names of the labels
+            found = find_file(name, fetch=False)
+        except (ProtocolError, CatalogUnavailableError):
+            return [name]  # `load_protocol` says what is wrong
+        if found is None or not _is_several(found[0]):
             return [name]
         from tysirai.eval.several import read
 
-        several = read(path)
+        several = read(found[0])
         return several.names if several.name == name else [name]
     source = find_source(name)
     target = None if source is None else source.entry.get("target")
@@ -1494,29 +1505,37 @@ def made_field(found: Found, name: str, about: Mapping[str, Any]) -> MadeField:
     return MadeField(name, source, prefix, folder)
 
 
-def find_file(name: str, catalogs: list[Path] | None = None) -> tuple[Path, str] | None:
+def find_file(
+    name: str, catalogs: list[Path] | None = None, *, fetch: bool = True
+) -> tuple[Path, str] | None:
     """The file of `<pack>/<name>@<version>` and its catalog: in `catalogs`, the configured ones,
     the folder of the user, then the core catalog. The name of a label (`face/people-age@v1`) gives
-    the `protocol/3` that has it (`face/people@v1`)."""
+    the `protocol/3` that has it (`face/people@v1`). Without `fetch`, a core catalog that is not on
+    this computer is passed over."""
     from tysirai.catalog.tiers import catalog_dirs, own_root
 
     base, _, version = name.partition("@")
     protocol_file(name)  # the form of the name
-    root, catalog = current()  # one state: the name always matches the folder
-    roots = [(d, "local folder") for d in (*catalog_dirs(catalogs, core=False), own_root(name))]
-    places = [*roots, (root, catalog)]
-    for folder, where in places:
-        if (path := protocol_file(name, folder)).is_file():
-            return path, where
-    pack, rest = base.split("/", 1)
-    for at in (i for i, c in enumerate(rest) if c == "-" and i):
+    local = [(d, "local folder") for d in (*catalog_dirs(catalogs, core=False), own_root(name))]
+    # the core catalog is fetched only for a name that no local folder has; `current` is one state,
+    # so its name always matches its folder
+    for places in (local, None):
+        if places is None:
+            if not fetch and status(latest=False)["in_use"] is None:
+                return None
+            places = [current()]
         for folder, where in places:
-            path = protocol_file(f"{pack}/{rest[:at]}@{version}", folder)
-            if path.is_file() and _is_several(path):
-                from tysirai.eval.several import read
+            if (path := protocol_file(name, folder)).is_file():
+                return path, where
+        pack, rest = base.split("/", 1)
+        for at in (i for i, c in enumerate(rest) if c == "-" and i):
+            for folder, where in places:
+                path = protocol_file(f"{pack}/{rest[:at]}@{version}", folder)
+                if path.is_file() and _is_several(path):
+                    from tysirai.eval.several import read
 
-                if name in read(path, catalogs).names:
-                    return path, where
+                    if name in read(path, catalogs).names:
+                        return path, where
     return None
 
 
