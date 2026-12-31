@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import gzip
 import importlib.util
 import io
+import json
 import sys
+import tarfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
+from zipfile import ZipFile
 
 import numpy as np
 import pytest
@@ -322,6 +327,10 @@ def test_an_earlier_version_is_read_from_its_folder(
         ("one of infrared, blue", None, False),
         ("one of red, blue, green", None, False),
         ("one of green, red, blue", None, False),
+        ("one of 2 classes, 0 to 1 (0 red, 1 blue)", None, True),
+        ("one of 2 classes (1 blue)", None, True),
+        ("one of 2 classes (0 blue, 1 red)", None, False),
+        ("one of 2 classes", None, False),
         ("the color", {"0": "red", "1": "blue"}, True),
         ("the color", {"1": "red", "0": "blue"}, False),
         ("the color", {"r": "red", "b": "blue"}, True),
@@ -349,3 +358,187 @@ def test_a_copy_can_have_some_of_the_splits(
     out = _run(tmp_path, monkeypatch)
     step = yaml.safe_load(out.read_text(encoding="utf-8"))["checks"][0]["steps"]["count"]
     assert step == {"result": "passed", "found": {"test": 6}}
+
+
+def _tar(path: Path, files: dict[str, bytes]) -> None:
+    with tarfile.open(path, "w:gz") as tar:
+        for name, data in files.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+
+
+def test_the_labels_of_utkface_are_in_the_names(tmp_path: Path) -> None:
+    for i, (name, junk) in enumerate({"30_1_2_7.jpg": ".DS_Store", "41__0_9.jpg": "x"}.items()):
+        files = {f"part{i + 1}/{name}": _png(PIXELS[i])} | ({} if i else {f"part1/{junk}": b""})
+        _tar(tmp_path / f"part{i + 1}.tar.gz", files)
+    _tar(tmp_path / "part3.tar.gz", {"part3/5_0_0_8.jpg": _png(PIXELS[2])})
+    split = script._utkface(tmp_path).splits["all"]
+    assert split.ids == ["part1/30_1_2_7.jpg", "part2/41__0_9.jpg", "part3/5_0_0_8.jpg"]
+    assert split.labels["gender"] == ["female", None, "male"]  # the gender of 41__0_9 is empty
+    assert split.labels == split.labels | {"age": [30, 41, 5], "race": ["Asian", None, "White"]}
+    for i in (0, 2, 1):  # an earlier file is found again
+        assert np.array_equal(split.content(i)["image"], PIXELS[i])
+
+
+def test_the_two_lists_of_the_x_rays_give_the_splits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(script, "NIH", ("a.tar.gz", "b.tar.gz"))
+    _tar(tmp_path / "a.tar.gz", {"images/2.png": _png(PIXELS[2]), "images/1.png": _png(PIXELS[1])})
+    _tar(tmp_path / "b.tar.gz", {"images/3.png": _png(PIXELS[3])})
+    rows = "Image Index,Finding Labels\n1.png,Hernia|Mass\n2.png,No Finding\n3.png,Edema\n"
+    (tmp_path / "Data_Entry_2017_v2020.csv").write_text(rows, encoding="utf-8")
+    (tmp_path / "train_val_list.txt").write_text("1.png\n3.png\n", encoding="utf-8")
+    (tmp_path / "test_list.txt").write_text("2.png\n", encoding="utf-8")
+    splits = script._nih(tmp_path).splits
+    assert splits["train_val"].ids == ["images/1.png", "images/3.png"]
+    found = [[f for f, on in zip(script.FINDINGS, row, strict=True) if on]
+             for split in splits.values() for row in split.labels["findings"]]  # fmt: skip
+    assert found == [["Mass", "Hernia"], ["Edema"], []]
+    assert np.array_equal(splits["train_val"].content(1)["image"], PIXELS[3])
+    assert np.array_equal(splits["test"].content(0)["image"], PIXELS[2])
+
+
+@pytest.mark.parametrize(
+    ("file", "passed"),
+    [
+        (script.File("toy.bin", checksum=f"sha256:{sha(b'toy')}", size=3), True),
+        (script.File("toy.bin", checksum=f"sha256:{sha(b'other')}"), False),
+        (script.File("toy.bin", size=4), False),
+    ],
+)
+def test_the_checksum_or_the_size_of_the_official_page(
+    file: Any, passed: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, PIXELS, LABELS)
+    monkeypatch.setitem(globals(), "READER", script.Reader((file,), _read))
+    out = _run(tmp_path, monkeypatch, "--issue", "7")
+    step = yaml.safe_load(out.read_text(encoding="utf-8"))["checks"][0]["steps"]["files"]
+    assert step["result"] == ("passed" if passed else "failed") and "note" not in step
+
+
+def test_the_votes_of_appa_real_are_joined_with_their_photo(tmp_path: Path) -> None:
+    release, more = (f.name for f in script.READERS["tysirai/APPA-REAL@v2"].files)
+    with ZipFile(tmp_path / release, "w") as a, ZipFile(tmp_path / more, "w") as b:
+        for name in script.APPA:
+            photo = f"appa-real-release/{name}/1.jpg"
+            a.writestr(photo, _png(PIXELS[0]))
+            a.writestr(f"{photo}_face.jpg", _png(PIXELS[1]))
+            a.writestr(f"appa-real-release/gt_avg_{name}.csv", "file_name,num_ratings,"
+                       "apparent_age_avg,apparent_age_std,real_age\n1.jpg,2,5.5,1,4\n")  # fmt: skip
+            a.writestr(f"appa-real-release/gt_{name}.csv", "file_name,real_age,apparent_age,"
+                       "worker_age,worker_gender\n1.jpg,4,5,-1,\n1.jpg,4,6,30,male\n")  # fmt: skip
+            b.writestr(f"allcategories_{name}.csv", "file,gender,race,makeup,time,happiness\n"
+                       "1.jpg,female,asian,makeup,oldphoto,happy\n")  # fmt: skip
+    split = script._appa_real(tmp_path).splits["valid"]
+    assert split.ids == ["valid/1.jpg"] and split.labels["apparent"] == [5.5]
+    assert split.labels["votes"] == [[5, 6]] and split.labels["voter_age"] == [[None, 30]]
+    assert split.labels["voter_gender"] == [[None, "male"]] and split.labels["race"] == ["asian"]
+    assert np.array_equal(split.content(0)["image_face"], PIXELS[1])
+
+
+def test_the_rows_of_vqa_rad_are_made_like_those_of_the_mirror(tmp_path: Path) -> None:
+    rows = [("para", f"Q{i}", "Yes") for i in range(11)]
+    rows += [("freeform", "Q0", "Yes"), ("test_para", "Q1", "Yes"), ("test_para", "Is  it ?", 3)]
+    listed = [{"phrase_type": kind, "image_name": "a.jpg", "question": q, "answer": answer}
+              for kind, q, answer in rows]  # fmt: skip
+    write(tmp_path / "VQA_RAD Dataset Public.json", json.dumps(listed))
+    write(tmp_path / "VQA_RAD Image Folder/a.jpg", _png(PIXELS[0]))
+    splits = script._vqa_rad(tmp_path).splits
+    train = [str(splits["train"].content(i)["question"]) for i in range(10)]
+    # Q0 is there once, Q1 is in the test set, so Q10 is number 9
+    assert train == ["q0", *(f"q{i}" for i in range(2, 11))]
+    assert splits["test"].labels["answer"] == ["yes", "3"]
+    assert str(splits["test"].content(1)["question"]) == "is it?"
+
+
+def test_the_slices_of_figshare_are_scaled_like_in_its_readme(tmp_path: Path) -> None:
+    h5py = pytest.importorskip("h5py")
+    stored = np.array([[0, 1], [2, 510]], np.int16)
+    for i, name in enumerate(script.FIGSHARE):
+        file = io.BytesIO()
+        with h5py.File(file, "w") as slices:
+            slices["cjdata/image"] = stored.T
+            slices["cjdata/label"] = np.array([[1.0 + i % 3]])
+            slices["cjdata/PID"] = np.array([[ord(c)] for c in f"P{i}"], np.uint16)
+        with ZipFile(tmp_path / name, "w") as archive:
+            archive.writestr(f"{i + 1}.mat", file.getvalue())
+    with h5py.File(tmp_path / "cvind.mat", "w") as folds:
+        folds["cvind"] = np.array([[1.0], [2.0], [1.0], [5.0]])
+    splits = script._figshare(tmp_path).splits
+    assert splits["fold1"].ids == ["P0/1.mat", "P2/3.mat"] and splits["fold3"].ids == []
+    assert splits["fold1"].labels["tumor"] == [0, 2]
+    pixels = splits["fold5"].content(0)["image"]
+    assert pixels.shape == (2, 2, 3) and pixels[..., 0].tolist() == [[0, 1], [1, 255]]  # 0.5 is 1
+
+
+def test_the_patches_of_patchcamelyon(tmp_path: Path) -> None:
+    h5py = pytest.importorskip("h5py")
+    for k, name in enumerate(("train", "valid", "test")):
+        for kind, data in {"x": PIXELS[k : k + 2], "y": np.array([[[[k % 2]]], [[[1]]]])}.items():
+            file = io.BytesIO()
+            with h5py.File(file, "w") as stored:
+                stored[kind] = data
+            write(tmp_path / f"camelyonpatch_level_2_split_{name}_{kind}.h5.gz",
+                  gzip.compress(file.getvalue()))  # fmt: skip
+    splits = script._pcam(tmp_path).splits
+    assert [s.labels["label"] for s in splits.values()] == [[0, 1], [1, 1], [0, 1]]
+    assert np.array_equal(splits["test"].content(1)["image"], PIXELS[3])
+
+
+def test_the_faces_of_wider_face(tmp_path: Path) -> None:
+    savemat = pytest.importorskip("scipy.io").savemat
+    names = {"train": "0--Parade/a", "val": "59--people--driving--car/b", "test": "1--Hand_Shake/c"}
+    for name, photo in names.items():
+        with ZipFile(tmp_path / f"WIDER_{name}.zip", "w") as archive:
+            archive.writestr(f"WIDER_{name}/images/{photo}.jpg", _png(PIXELS[0]))
+    lines = {
+        "train": f"{names['train']}.jpg\n0\n{'0 ' * 10}\n",
+        "val": f"{names['val']}.jpg\n2\n1 2 3 4 0 0 0 0 0 0 \n5 6 7 8 2 1 1 1 2 1 \n",
+    }
+    with ZipFile(tmp_path / "wider_face_split.zip", "w") as archive:
+        for name, text in lines.items():
+            archive.writestr(f"wider_face_split/wider_face_{name}_bbx_gt.txt", text)
+
+    def cell(value: Any) -> np.ndarray:
+        out = np.empty((1, 1), object)
+        out[0, 0] = value
+        return out
+
+    event, _, photo = names["val"].rpartition("/")
+    file = io.BytesIO()
+    savemat(file, {"event_list": cell(event), "file_list": cell(cell(photo)),
+                   "gt_list": cell(cell(np.array([[2]])))})  # fmt: skip
+    with ZipFile(tmp_path / "eval_tools.zip", "w") as archive:
+        for level in ("easy", "medium", "hard"):
+            archive.writestr(f"eval_tools/ground_truth/wider_{level}_val.mat", file.getvalue())
+    splits = script._wider(tmp_path).splits
+    assert [splits[k].labels["event"] for k in splits] == [["Parade"], ["people"], ["Hand Shake"]]
+    assert [splits[k].labels["faces"] for k in splits] == [
+        [[]],
+        [[[1, 2, 3, 4], [5, 6, 7, 8]]],
+        [None],
+    ]
+    assert splits["val"].labels["occlusion"] == [["none", "heavy"]]
+    assert [splits[k].labels["hard"] for k in splits] == [[None], [[1]], [None]]
+
+
+def test_a_photo_and_its_crop_need_no_common_moment(tmp_path: Path) -> None:
+    text = "the crop is made from the photo"
+    data = datasets.Dataset.from_dict(
+        {"sample_id": ["a"], "image": ["one"], "crop": ["other"], "label": [0]}
+    )
+    layers = {"label": SimpleNamespace(scheme="red, blue", values=None, coverage=1.0)}
+    spec = SimpleNamespace(without=[], splits=["test"])
+    card = SimpleNamespace(
+        samples=SimpleNamespace(media={"image": "image", "crop": "image"}), layers=layers,
+        splits={"test": SimpleNamespace(size=1)}, variants={"hub": spec}, alternatives={},
+    )  # fmt: skip
+    content = {"image": np.asarray("one"), "crop": np.asarray("another")}
+    split = script.Split({"label": [0]}, lambda i: content)
+    for note, wanted in ((text, "not_needed"), (None, "not_run")):
+        reader = script.Reader((), lambda _: script.Original({"test": split}), one_moment=note)
+        steps, _ = script.compare(card, "hub", reader, tmp_path, {"test": data})
+        assert steps["same_moment"]["result"] == wanted
+        assert [steps["loader"][k]["differ"] for k in ("image", "crop")] == [0, 1]  # two texts

@@ -20,6 +20,7 @@ A recipe is a YAML or JSON file, schema `recipe/1`:
     precision: "no"                     # no, fp16 or bf16
     grad_clip: 5.0
     checkpoint_every: 10000
+    checkpoint_keep: 2                  # the newest ones (and the best epoch); default null: all
 
 Video clips, augmentation and a validation split with checkpoint selection (all optional):
 
@@ -479,6 +480,9 @@ class Recipe(_Strict):
     precision: Literal["no", "fp16", "bf16"] = "no"
     grad_clip: float | None = Field(default=None, gt=0)
     checkpoint_every: int = Field(default=1000, gt=0)
+    checkpoint_keep: int | None = Field(default=None, ge=2)
+    """The number of newest checkpoints kept; null keeps all. With `select`, the one of the best
+    epoch is kept as well. Two at least: a resume goes back one when the newest is damaged."""
     freeze: list[str] = Field(default_factory=list)
     """Graph nodes whose weights are not trained; they run in eval mode. When they are the
     first part of the graph (they read only the input and each other, and no other node reads

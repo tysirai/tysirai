@@ -231,9 +231,30 @@ def _one_step(
     place = out.absolute()
     while not place.exists():
         place = place.parent
-    free = shutil.disk_usage(place).free
-    text = f"a checkpoint has {size / 2**20:.0f} MB; {free / 2**30:.0f} GB free in the output disk"
-    checks.append(Check("disk", "ok" if free > 2 * size else "fail", text))
+    checks.append(_disk(recipe, len(rows), size, shutil.disk_usage(place).free, out))
+
+
+def _disk(recipe: Any, rows: int, size: int, free: int, out: Path) -> Check:
+    """Whether the checkpoints of the whole run fit in the output disk, each of `size` bytes, with
+    room for one more: the next one is written before an old one is deleted, and the model comes
+    after the last one. A resumed run has some of them already."""
+    from tysirai.train import checkpoint, trainer
+
+    folders = [out / f"seed-{s}" for s in recipe.seeds] if recipe.seeds else [out]
+    each = trainer.checkpoints_of(recipe, rows)
+    there = sum(min(each, len(checkpoint.newest_first(f / "checkpoints"))) for f in folders)
+    number = each * len(folders)
+    need = (number - there + 1) * size
+    written = f" ({there} are written)" if there else ""
+    text = (
+        f"{number} checkpoints of {size / 2**20:.0f} MB{written} and room for one more need "
+        f"{need / 2**30:.1f} GB; {free / 2**30:.1f} GB free in the output disk"
+    )
+    if free > need:
+        return Check("disk", "ok", text)
+    fewer = recipe.checkpoint_keep is None and each > 3
+    fix = "set checkpoint_keep in the recipe" if fewer else "free some space, or give another --out"
+    return Check("disk", "fail", text, fix)
 
 
 def _restored(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:

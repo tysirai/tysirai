@@ -654,6 +654,11 @@ sha256:                               # the files beside the card that belong to
    The function takes the bytes of the file and returns the rows of each `{name}`, so the other
    options of the file are not used with it. With `rows: many`, an image that the file names without
    a row has an empty list, such as a photo without a face; it is not a missing label.
+
+   The label file of NIH ChestX-ray14 has several names in one cell, such as `Mass|Edema`.
+   `findings.nih14@1` gives each image one row with a column for each of the 14 findings, `1` found
+   and `0` not found, so `columns: {findings: [Atelectasis, Cardiomegaly, ...]}` gives the list in
+   the order that the card names. The layer has `range: [0, 1]`.
 5. `protocols.yaml`, beside the card, has the protocols of the dataset. `tysirai evaluate MODEL
    --protocol org/dataset/age@v2` runs one. `tysirai data scan FOLDER --protocol age@v2` checks
    only the files that it needs, and records nothing; the exit code is 0 when one folder has all.

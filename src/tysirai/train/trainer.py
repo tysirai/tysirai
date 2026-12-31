@@ -81,7 +81,7 @@ from tysirai.catalog.cards import ArraySpec
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
-from tysirai.data.arrays import ArrayError, read_array
+from tysirai.data.arrays import ArrayError, read_array, read_rows
 from tysirai.data.images import rgb
 from tysirai.devices import set_rng_states
 from tysirai.files import replace
@@ -488,6 +488,7 @@ def _train(
         if main:
             _cut_log(log, step)
             _cut_val(val_log, step)
+            _prune(ckpt_dir, val_log, recipe)  # a full disk: room before the next one is written
         say(f"resumed at step {step} from {last.name}")
     elif resume:
         if main:
@@ -765,6 +766,7 @@ def _train(
                             if step == end or stopping or chosen_from:
                                 raise
                             say(f"step {step}: no checkpoint, the training goes on: {exc}")
+                        _prune(ckpt_dir, val_log, recipe)  # after the new one is in place
                     accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
                     say(
                         f"step {step}: loss {value:.4f}; data: {waited / timed:.2f} s of "
@@ -855,6 +857,7 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
         )
         for one in (was, now):  # it permits a run and changes no step; a stricter rule may ask
             one["data"].pop("val_on_test")  # for it after the run started (#876)
+            one.pop("checkpoint_keep")  # no step either: a full disk may ask for it (#938)
             one.pop("freeze_cache")  # it changes the speed only (#943)
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
@@ -948,7 +951,13 @@ def row_shapes(
     seen: dict[tuple[int, ...], Sequence[int]] = {}
 
     def shape(i: int) -> Sequence[int]:
-        images = _images(rows[[i]][recipe.data.media], recipe, model, input_name, array=array)
+        images = _images(
+            _batch(rows, [i], recipe, array)[recipe.data.media],
+            recipe,
+            model,
+            input_name,
+            array=array,
+        )
         size = tuple(images[0].shape)
         if size not in seen:
             training = model.training
@@ -1229,7 +1238,7 @@ def _prefix_features(
             raise _NotCachedError(f"the run reads {used} of the {len(rows)} rows")
         shapes: list[tuple[int, ...]] | None = None
         for start in range(0, len(rows), batch):
-            few = rows[start : start + batch]
+            few = _batch(rows, slice(start, start + batch), recipe, array)
             images = _to(
                 _images(
                     few[recipe.data.media],
@@ -1768,7 +1777,7 @@ def _validate(
         with torch.no_grad():
             size = batch_size or recipe.batch_size
             for start in range(0, len(rows), size):
-                batch = rows[start : start + size]
+                batch = _batch(rows, slice(start, start + size), recipe, array)
                 truth.extend(batch[recipe.data.target])  # a list or a NumPy column
                 inputs = _images(
                     batch[recipe.data.media],
@@ -1826,7 +1835,7 @@ def _validate_objective(
         with torch.no_grad():
             for start in range(0, len(rows), size):
                 few = list(range(start, min(start + size, len(rows))))
-                batch = rows[few]
+                batch = _batch(rows, few, recipe, array)
                 images = _images(
                     batch[recipe.data.media], recipe, model, input_name,
                     names=batch.get("sample_id"), array=array,
@@ -1843,13 +1852,56 @@ def _best(val_log: Path, recipe: Recipe) -> dict[str, Any]:
     """The record of the epoch chosen by `select`: the best value, the earlier epoch on a
     tie; an epoch whose metric is undefined (missing or NaN) is never chosen."""
     assert recipe.select is not None
+    if (best := _best_until(_scored(val_log, recipe), recipe)) is None:
+        raise TrainingError(
+            f"select: no epoch has a value of {recipe.select.metric} in {val_log.name}"
+        )
+    return best
+
+
+def _scored(val_log: Path, recipe: Recipe) -> list[dict[str, Any]]:
+    """The records of the epochs with a value of the metric of `select`."""
+    assert recipe.select is not None
     lines = val_log.read_text(encoding="utf-8").splitlines() if val_log.is_file() else []
+    metric = recipe.select.metric
     records = [json.loads(line) for line in lines]
+    return [r for r in records if r.get(metric) is not None and math.isfinite(r[metric])]
+
+
+def _best_until(
+    scored: list[dict[str, Any]], recipe: Recipe, step: float = math.inf
+) -> dict[str, Any] | None:
+    """The best of the epochs that ended at `step` or before."""
+    assert recipe.select is not None
     metric, sign = recipe.select.metric, 1 if recipe.select.mode == "max" else -1
-    scored = [r for r in records if r.get(metric) is not None and math.isfinite(r[metric])]
-    if not scored:
-        raise TrainingError(f"select: no epoch has a value of {metric} in {val_log.name}")
-    return max(scored, key=lambda r: (sign * r[metric], -r["step"]))
+    past = [r for r in scored if r["step"] <= step]
+    return max(past, key=lambda r: (sign * r[metric], -r["step"]), default=None)
+
+
+def _prune(ckpt_dir: Path, val_log: Path, recipe: Recipe) -> None:
+    """Delete the checkpoints that `checkpoint_keep` does not keep: all but the newest ones and,
+    with `select`, the best epoch as each of these knew it. A resume from the older one, when the
+    newest is damaged, can then still choose the best epoch of its past."""
+    if recipe.checkpoint_keep is None:
+        return
+    found = {s: p for p in checkpoint.newest_first(ckpt_dir) if (s := checkpoint.step_of(p))}
+    keep = set(sorted(found, reverse=True)[: recipe.checkpoint_keep])
+    if recipe.select is not None:
+        scored = _scored(val_log, recipe)
+        keep |= {b["step"] for s in set(keep) if (b := _best_until(scored, recipe, s))}
+    checkpoint.delete([p for s, p in found.items() if s not in keep], ckpt_dir)
+
+
+def checkpoints_of(recipe: Recipe, rows: int) -> int:
+    """How many checkpoints a run on `rows` training rows leaves, if it is not interrupted."""
+    epoch = rows // recipe.batch_size
+    total = recipe.steps or epoch * (recipe.epochs or 0)
+    steps = {total, *range(recipe.checkpoint_every, total + 1, recipe.checkpoint_every)}
+    if recipe.data.val:
+        steps |= set(range(epoch, total + 1, epoch))
+    if recipe.checkpoint_keep is None:
+        return len(steps)
+    return min(len(steps), recipe.checkpoint_keep + (recipe.select is not None))
 
 
 def _cut_val(val_log: Path, step: int) -> None:
@@ -1984,7 +2036,7 @@ class _Parts(torch.utils.data.Dataset[Any]):
 
     def read(self, epoch: int, few: list[int]) -> tuple[Any, Any]:
         data = self.recipe.data
-        batch = self.rows[few]
+        batch = _batch(self.rows, few, self.recipe, self.array)
         images = _read_images(
             batch[data.media], self.recipe, self.ragged, few, epoch, batch.get("sample_id"),
             self.array, self.kept,
@@ -2021,6 +2073,11 @@ def _worker_signals(_: int) -> None:
     for name in ("SIGTERM", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), second)
+
+
+def _batch(rows: Any, key: Any, recipe: Recipe, array: ArraySpec | None) -> Any:
+    """`rows[key]`, with the arrays of a parquet column as NumPy arrays."""
+    return rows[key] if array is None else read_rows(rows, key, recipe.data.media)
 
 
 def _images(

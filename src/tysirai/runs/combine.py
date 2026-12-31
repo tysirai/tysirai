@@ -235,7 +235,8 @@ def _mean_records(
         ]
         whole = len(answers) == len(same)
         incomplete += not whole
-        made = {k: v for k, v in record.items() if k != "cut"}  # of the answer of one model
+        # of the answer of one model
+        made = {k: v for k, v in record.items() if k not in ("cut", "mass", "first")}
         made["prediction"] = _mean(answers) if whole or (answers and missing == "others") else None
         if "found" in made:
             # not found by a run: no answer of a model is missing there, so it is no failure

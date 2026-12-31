@@ -105,7 +105,7 @@ Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
 CLASS_METRICS = ("class_accuracy", "one_off")
 CORE_METRIC = re.compile(
     r"(word_accuracy|one_minus_ned|mae|cs@[1-9][0-9]?"
-    r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?"
+    r"|class_accuracy|one_off|ap(@[a-z][a-z0-9_]*)?|coco_ap(50|75)?|coco_ar100"
     r"|dice|iou|accuracy|precision|recall|specificity|pooled_dice|pooled_iou|hd95"
     r"|f1|f1_macro_by|balanced_accuracy|f1_macro|auroc|quadratic_kappa"
     r"|eer|eer_roc|tar@far[1-9][0-9]?"
@@ -484,7 +484,7 @@ class Protocol(_Strict):
         ):
             problems.append("detection: detection metrics need `detection`, no prefix and no clip")
         elif kinds == {False} and self.detection is not None:
-            problems.append("detection: only for the detection metrics (ap)")
+            problems.append("detection: only for the detection metrics (ap, coco_ap)")
         if self.text and self.prefix is not None:
             problems.append("prefix: text protocols do not run a prefix yet")
         if self.text and (self.clip or self.age_groups or self.target_std):
@@ -682,7 +682,7 @@ class Protocol(_Strict):
 
     @property
     def is_detection(self) -> bool:
-        """Detection metrics (`ap`, `ap@<subset>`)."""
+        """Detection metrics (`ap`, `ap@<subset>`, `coco_ap`, ...)."""
         return in_family("detection", self.core_metrics[0])
 
     @property

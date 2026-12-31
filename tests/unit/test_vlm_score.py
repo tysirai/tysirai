@@ -1,4 +1,4 @@
-"""vlm.YesNoScore@1: one probability of yes per image and question, from the next-token logits."""
+"""vlm.YesNoScore and vlm.ChoiceScore: class scores from the next-token logits, and what @2 adds."""
 
 from __future__ import annotations
 
@@ -142,6 +142,25 @@ def test_tiny_vlm_scores_on_cpu(monkeypatch: pytest.MonkeyPatch) -> None:
     torch.testing.assert_close(first, full, atol=1e-5, rtol=1e-4)
 
 
+def test_the_tiny_vlm_gives_the_same_scores_with_version_2() -> None:
+    pytest.importorskip("transformers")
+    from huggingface_hub import snapshot_download
+
+    from tysirai.vlm.score import YesNoScore2
+
+    try:
+        snapshot_download(TINY, revision=TINY_REVISION)
+    except Exception as exc:  # no network: the rest of the suite still runs
+        pytest.skip(f"cannot download {TINY}: {type(exc).__name__}")
+    images = torch.randint(0, 256, (2, 3, 64, 64), dtype=torch.uint8)
+    args: Any = {"questions": QUESTIONS, "image_size": 56}
+    old = YesNoScore(TINY, TINY_REVISION, **args)(images=images)
+    new = YesNoScore2(TINY, TINY_REVISION, **args)(images=images)
+    assert torch.equal(old["probs"], new["probs"])
+    assert ((new["mass"] > 0) & (new["mass"] < 0.5)).all()  # random weights: no answer
+    assert all(isinstance(t, str) for row in new["first"] for t in row)
+
+
 def test_the_cxr_questions_follow_the_findings_of_the_protocol() -> None:
     from tysirai.packs.cxr import NIH14_FINDINGS
     from tysirai.packs.cxr.vlm import yesno_questions
@@ -258,3 +277,105 @@ def test_tiny_vlm_scores_choices_on_cpu() -> None:
         probs = model(images=images)["cls:probs"]
     assert probs.shape == (2, 3)
     torch.testing.assert_close(probs.sum(-1), torch.ones(2), atol=1e-5, rtol=0)
+
+
+WORDS = ["Yes", "yes", "No", "no", "The", "<think>", "A", "B", "C"]
+
+
+class _Words:
+    """A tokenizer whose tokens are `WORDS`; the other spellings are two tokens."""
+
+    def encode(self, word: str, add_special_tokens: bool) -> list[int]:
+        return [WORDS.index(word)] if word in WORDS else [98, 99]
+
+    def decode(self, ids: list[int]) -> str:
+        return WORDS[ids[0]]
+
+
+def _asked(node: Any, *rows: dict[str, float]) -> dict[str, Any]:
+    """The outputs of `node` when the first token of conversation `i` has the probabilities
+    `rows[i]` (the table of #953)."""
+    p = torch.tensor([[r.get(w, 1e-12) for w in WORDS] for r in rows], dtype=torch.float64)
+    log_p = (p / p.sum(-1, keepdim=True)).log().float()
+    node.load = lambda: (None, type("P", (), {"tokenizer": _Words()})())
+    node._next_log_probs = lambda model, processor, chats: log_p
+    images = torch.zeros(len(rows) // len(node.questions), 3, 8, 8, dtype=torch.uint8)
+    found: dict[str, Any] = node(images=images)
+    return found
+
+
+def test_yes_no_2_shows_that_the_answers_hold_almost_nothing() -> None:
+    from tysirai.vlm.score import YesNoScore2
+
+    rows = [
+        {"Yes": 0.6, "No": 0.4},  # answers directly
+        {"The": 0.9999, "Yes": 6e-5, "No": 4e-5},
+        {"<think>": 1.0},
+        {"yes": 0.5, "No": 0.2, "The": 0.3},
+    ]
+    found = _asked(YesNoScore2(TINY, TINY_REVISION, QUESTIONS), *rows)
+    old = _asked(YesNoScore(TINY, TINY_REVISION, QUESTIONS), *rows)
+    assert set(old) == {"probs"} and torch.equal(old["probs"], found["probs"])
+    want = torch.tensor([[1.0, 1e-4], [0.0, 0.7]])  # 2 images x 2 questions
+    torch.testing.assert_close(found["mass"], want, atol=1e-6, rtol=1e-3)
+    assert found["first"] == [["Yes", "The"], ["<think>", "yes"]]
+
+
+def test_choice_2_shows_that_a_letter_began_a_sentence() -> None:
+    from tysirai.vlm.score import ChoiceScore, ChoiceScore2
+
+    rows = [{"A": 0.2, "B": 0.7, "C": 0.1}, {"A": 0.05, "The": 0.94, "B": 0.007, "C": 0.003}]
+    args = (TINY, TINY_REVISION, CHOICE_QUESTION, ["cat", "dog", "bird"])
+    found, old = _asked(ChoiceScore2(*args), *rows), _asked(ChoiceScore(*args), *rows)
+    assert set(old) == {"probs"} and torch.equal(old["probs"], found["probs"])
+    torch.testing.assert_close(found["mass"], torch.tensor([1.0, 0.06]), atol=1e-6, rtol=1e-3)
+    assert found["first"] == ["B", "The"]
+
+
+def test_the_new_outputs_without_an_image() -> None:
+    from tysirai.vlm.score import ChoiceScore2, YesNoScore2
+
+    none = torch.zeros(0, 3, 8, 8, dtype=torch.uint8)
+    found = YesNoScore2(TINY, TINY_REVISION, QUESTIONS)(images=none)
+    assert (found["probs"].shape, found["mass"].shape, found["first"]) == ((0, 2), (0, 2), [])
+    found = ChoiceScore2(TINY, TINY_REVISION, CHOICE_QUESTION, ["cat", "dog"])(images=none)
+    assert (found["probs"].shape, found["mass"].shape, found["first"]) == ((0, 2), (0,), [])
+
+
+def test_a_sample_without_a_prediction_has_no_mass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The prefix found nothing for the second sample, so its answer is not scored."""
+    from types import SimpleNamespace
+
+    from tysirai.eval import evaluator
+
+    def predict(*args: Any) -> Any:
+        args[-1].update({0: {"mass": 0.9}, 1: {"mass": 0.1}})
+        return [[0.2, 0.8], [0.6, 0.4]], [True, False], None
+
+    monkeypatch.setattr(evaluator, "_predict_scores", predict)
+    protocol = SimpleNamespace(
+        target="y", is_multiclass=True, prefix_found=True, class_numbers=lambda labels: labels
+    )
+    batch: Any = SimpleNamespace(
+        model=None, protocol=protocol, media=[], device=None, prefix=None, cache=None,
+        rows={"sample_id": ["a", "b"], "y": [1, 0]}, asked={},
+    )  # fmt: skip
+    records, _ = evaluator._records_scores(batch)
+    assert [r["prediction"] for r in records] == [[0.2, 0.8], None]
+    assert batch.asked == {0: {"mass": 0.9}}
+
+
+def test_a_mass_that_is_not_finite_is_not_noted() -> None:
+    from tysirai.eval.evaluator import FIRST, MASS, _answer_mass, _note_mass
+
+    nan = float("nan")
+    one: dict[int, dict[str, Any]] = {}
+    found = {MASS: torch.tensor([nan, 0.25, 0.75]), FIRST: ["?", "A", "B"]}
+    _note_mass(found, [4, 5, 6], one)
+    assert one == {5: {"mass": 0.25, "first": "A"}, 6: {"mass": 0.75, "first": "B"}}
+    several: dict[int, dict[str, Any]] = {}
+    found = {MASS: torch.tensor([[nan, 0.25], [nan, nan]]), FIRST: [["?", "No"], ["?", "?"]]}
+    _note_mass(found, [0, 1], several)
+    assert several[0] == {"mass": [None, 0.25], "first": [None, "No"]}
+    assert _answer_mass(several.values()) == {"median": 0.25, "below_half": 1, "first": {"No": 1}}
+    assert _answer_mass([several[1]]) == {"median": None, "below_half": None, "first": {}}

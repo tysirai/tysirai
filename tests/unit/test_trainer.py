@@ -736,6 +736,60 @@ def test_a_checkpoint_that_cannot_be_replaced_is_kept(
     assert [p.name for p in tmp_path.iterdir()] == ["step-000000001"]
 
 
+def _steps(run: Path) -> list[int]:
+    return sorted(int(p.name[5:]) for p in (run / "checkpoints").iterdir())
+
+
+def test_a_run_is_resumed_with_another_number_of_checkpoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train import checkpoint
+
+    whole = _recipe(tmp_path, steps=12, checkpoint_every=2)
+    train(whole, tmp_path / "whole", data=_data(), device="cpu")
+    out = tmp_path / "run"
+    train(whole, out, data=_data(), device="cpu", stop_after=8)
+    assert _steps(out) == [2, 4, 6, 8]
+    fewer = _recipe(tmp_path, steps=12, checkpoint_every=2, checkpoint_keep=2)
+    real, there = checkpoint.save, []
+
+    def save(folder: Path, *args: Any, **kwargs: Any) -> Path:
+        there.append(_steps(out))
+        return real(folder, *args, **kwargs)
+
+    monkeypatch.setattr(checkpoint, "save", save)
+    train(fewer, out, data=_data(), device="cpu", resume=True)
+    assert there == [[6, 8], [8, 10]]  # deleted before the first one is written
+    assert _steps(out) == [10, 12] and _losses(out) == _losses(tmp_path / "whole")
+    with pytest.raises(ValueError, match="greater than or equal to 2"):
+        _recipe(tmp_path, checkpoint_keep=1)
+
+
+def test_a_checkpoint_that_cannot_be_deleted_waits_for_the_next_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train import checkpoint
+
+    paths = [tmp_path / f"step-{i:09d}" for i in (1, 2)]
+    for path in paths:
+        path.mkdir()
+        (path / checkpoint.STATE).touch()
+    real = checkpoint.os.replace
+
+    def refuse(source: Path, target: Path) -> None:
+        if Path(source) == paths[0]:
+            raise PermissionError(13, "held")
+        real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoint.os, "replace", refuse)
+        checkpoint.delete(paths, tmp_path)
+    assert [p.name for p in tmp_path.iterdir()] == ["step-000000001"]
+    (tmp_path / ".step-000000002.gone").mkdir()  # a stop in the middle of a deletion
+    checkpoint.delete(paths[:1], tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
 def test_a_damaged_last_checkpoint_resumes_from_the_one_before(tmp_path: Path) -> None:
     from tysirai.train import checkpoint
 

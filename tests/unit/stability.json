@@ -294,6 +294,7 @@
    "--device",
    "--json",
    "--out",
+   "--show",
    "--trust-code",
    "file"
   ],
@@ -786,7 +787,8 @@
    "out",
    "*devices",
    "*trust_code",
-   "*progress"
+   "*progress",
+   "*show"
   ],
   "to_json": [
    "value"

@@ -1522,23 +1522,30 @@ def check_training(
 
 
 def sweep(
-    path: Path,
+    path: Path | None,
     out: Path,
     *,
     devices: Sequence[str] | None = None,
     trust_code: bool = False,
     progress: Say = None,
+    show: bool = False,
 ) -> dict[str, Any]:
     """Train every configuration of a sweep file (`sweep/1`: a recipe and the values of some
     of its fields) into `out`, one process per configuration and one at a time per device;
-    complete configurations are skipped. Gives the summary of `out/sweep.json`."""
-    from tysirai.train.sweep import SweepError, run_sweep
+    complete configurations are skipped. Gives the summary of `out/sweep.json`, with the
+    ranking of the configurations. With `show`, only the summary of the last sweep is read, and
+    `path` can be None."""
+    from tysirai.train.sweep import SweepError, read_summary, run_sweep
 
-    for device in devices or ():
-        _check_device(device)
-    if not path.is_file():
-        raise UsageError(f"no file {path}")
     try:
+        if show:
+            return read_summary(out)
+        if path is None:
+            raise SweepError("give a sweep file, or `show` to read the last result")
+        for device in devices or ():
+            _check_device(device)
+        if not path.is_file():
+            raise UsageError(f"no file {path}")
         return run_sweep(
             path, out, devices=list(devices) if devices else [None], trust_code=trust_code,
             say=progress or (lambda _: None),
