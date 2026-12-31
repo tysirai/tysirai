@@ -526,7 +526,8 @@ def _probe_section(record: dict[str, Any], commit: str) -> str:
         return ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in chosen)
 
     unit = ", whole groups" if recipe.holdout_group else ""
-    chosen_on = splits(recipe.data.val) or f"{recipe.holdout:.0%} of the training rows{unit}"
+    held = f"{recipe.folds} folds" if recipe.folds else f"{recipe.holdout:.0%}"
+    chosen_on = splits(recipe.data.val) or f"{held} of the training rows{unit}"
     rows = [
         ("Training data", f"{splits(recipe.data.train)}; {fit['train_rows']:,} rows"),
         ("Encoder", f"{_code(recipe.model)}, frozen; features {_code(recipe.features)}"),

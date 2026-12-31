@@ -756,6 +756,9 @@ def test_the_training_section_of_a_probe(card: ModelCard) -> None:
         and "1,920 rows" in text
     )
     assert "10% of the training rows; 100 rows, `balanced_accuracy` 0.9123" in text
+    folds = _probe_training(card)
+    folds["recipe"] |= {"folds": 5, "holdout_group": "card"}
+    assert "5 folds of the training rows, whole groups; 100" in training_section(folds, card)
     assert "did not record a commit" in text and f"blob/{'a' * 40}/" in text
     assert "local copy" not in text and "in place of" not in text
     changed = _probe_training(
