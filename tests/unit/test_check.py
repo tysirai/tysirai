@@ -157,6 +157,26 @@ def test_the_check_names_the_trained_weights_without_decay(
     assert "mid" not in said[1] and "head" in said[1]
 
 
+def test_the_check_counts_the_checkpoints_of_the_run(
+    place: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai import check
+    from tysirai.train.recipe import Recipe
+
+    size = 2**30
+    for changes, number, fix in [
+        ({"epochs": 50}, 50, "set checkpoint_keep in the recipe"),  # one after each validation
+        ({"epochs": 50, "seeds": [1, 2]}, 100, "set checkpoint_keep in the recipe"),
+        ({"epochs": 50, "checkpoint_keep": 2}, 3, "free some space"),
+        ({"epochs": None, "steps": 7, "checkpoint_every": 2}, 5, "set checkpoint"),  # 2 3 4 6 7
+    ]:
+        recipe = Recipe.load(_recipe(place, **changes))
+        found = check._disk(recipe, 12, size, (number + 1) * size, place / "new")
+        assert found.status == "fail" and (found.fix or "").startswith(fix[:14])
+        assert found.detail.startswith(f"{number} checkpoints of 1024 MB and room for one more")
+        assert check._disk(recipe, 12, size, (number + 1) * size + 1, place / "new").status == "ok"
+
+
 def test_the_check_warns_of_one_draw_for_the_whole_run(place: Path) -> None:
     recipe = yaml.safe_load(Path(_recipe(place)).read_text(encoding="utf-8"))
     for redraw, warned in (("per_run", True), ("per_epoch", False)):

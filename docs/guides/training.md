@@ -36,6 +36,7 @@ seed: 0
 precision: "no"                     # no, fp16 or bf16
 grad_clip: 5.0
 checkpoint_every: 10000
+checkpoint_keep: 2                   # the newest ones and the best epoch; default null: all
 ```
 
 1. `loss.logits` names the graph output that the loss reads, as `node:port`: an inner output, not a public one. For a CTC model it is the input of its `str.CTCTokenizer` node; list the nodes with `tysirai.load(name).graph.nodes` and their bindings.
@@ -159,7 +160,7 @@ later, all in one call, and trains nothing. It checks the device, the recipe, th
 the batch size, the model and the local copies of the data. When these are there, it trains one
 step on the first rows and validates, in a temporary folder that is removed: a wrong
 `select.metric` or a loss that does not fit the targets is found there, and the disk space is
-compared with the size of a checkpoint. Then every target of the training and validation rows is
+compared with the size of all the checkpoints that the run will leave (Section 3). Then every target of the training and validation rows is
 compared with the loss and the model (`targets`), as a run does at its first step (Section 1, item 3).
 With `data.filter_targets` this check is left out, since the rows that do not fit are dropped.
 
@@ -341,7 +342,7 @@ A recipe without `ema` trains as before. Tests: `tests/unit/test_trainer_ema.py`
 | `graph.json` | the graph of the model, with the version of each node, written when the run starts; the checkpoints are read with it (Section 3.4) |
 | `generation.json` | with an `objective`, what a sampler needs (Section 1.8), written when the run starts; the checkpoints are sampled with it (Section 1.9) |
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
-| `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several; with `ema`, the averaged weights), read with `weights_only=True` |
+| `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several; with `ema`, the averaged weights), read with `weights_only=True`. All of them stay, unless the recipe has `checkpoint_keep` (Section 3) |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model`. With an `objective`, also `generation.json` (Section 1.8) |
 | `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the thread settings (`threads`, Section 3), the code (`code`: git commit and `dirty`, `null` for a wheel), the packages outside TysirAI that gave a node (`plugins`, as in [`run.json`](evaluation.md), read when the last attempt started) and `attempts`: the start time, the code and the end of each attempt, with the type of an error and not its text; for a graph file, its git blob id (`graph_blob`) |
 | `attempts.jsonl` | two lines per attempt: its start (`started`, `code`) and its end (`finished`, `state`, `from_step`, `step`). `state` is `done`, `stopped` (`--stop-after`), `cancelled` (Ctrl+C, SIGTERM, SIGHUP) or `failed`, with `error`: the type, the first line and the category of the exception (Section 3.3). An attempt without an end was killed (out of memory, power loss). `--resume` prints how the last attempt ended |
@@ -352,6 +353,15 @@ A recipe without `ema` trains as before. Tests: `tests/unit/test_trainer_ema.py`
 | `mlflow.json` | with `--track mlflow`, the id of the MLflow run of the curves (Section 3.2) |
 
 ## 3. Exact resume
+
+A checkpoint is written every `checkpoint_every` steps, after each epoch with a validation, and at
+the last step. With AdamW it is about three times as large as the model, so a long run can fill a
+disk. `checkpoint_keep: 2` keeps the two newest ones, and with `select` also the checkpoint of the
+best epoch; the others are deleted when a new one is in place. The smallest value is 2, because a
+resume goes back to the one before when the newest is damaged. The saved model is the same with and
+without it. A run can be resumed with another value, also to free a disk that is full: the resume
+deletes before it writes. `tysirai evaluate-checkpoints` can only evaluate the checkpoints that are
+left, so leave the field out when you want the curve of all epochs.
 
 On Windows a checkpoint cannot be moved into place while another program, a virus scanner for example, has one of its files open. The run tries again for up to 10 s. When it still fails, the run says it and goes on without this checkpoint. It stops when the checkpoint is needed: the last one, that of a stop, and with `select` that of an epoch.
 
