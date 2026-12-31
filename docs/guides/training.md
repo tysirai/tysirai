@@ -625,3 +625,78 @@ task: medical/classification/multiclass  # of the saved graph; default: the enco
 6. Prefix of a protocol (`data.prefix: age/utkface@v2`, for any kind of labels). The prefix graph of that protocol, for example the face detector and the alignment, runs on the images first, and the encoder reads its output, as in an evaluation. The prefix is part of the cache key. A row where the prefix finds nothing is left out of the fit, and `OUT/probe.json` records their number (`rows_without_prefix_output`).
 7. Handcrafted encoders. The encoder can be a graph without weights to learn: `texture.Histograms@1` gives histograms of LBP, LPQ and BSIF codes in the blocks of an image pyramid. The recipes `lbp-bsif-svr.yaml` and `pml-svr.yaml` of the age pack use it. `model` can be a graph file given relative to the recipe.
 8. There is no augmentation and no resume: the features are those of the images as stored. Tests: `tests/unit/test_probe.py` and `tests/unit/test_texture.py`.
+
+## 8. Arrays with missing cells
+
+A depth map, a range image or a signal often has cells without a measurement. The card says which stored value marks them (`missing`, [dataset cards](../reference/dataset-cards.md), section 12), and the node `array.Prepare@1` fills them and scales the others. This example trains a small network on depth maps in metres, where 0 means missing.
+
+The entry in the card:
+
+```yaml
+samples:
+  id: "{path}"
+  media: {depth: array}
+  arrays:
+    depth: {shape: [1, 64, 64], stored: uint16, scale: 0.001, unit: m, missing: 0}
+layers:
+  label: {type: cls.label, scheme: the class of the object}
+```
+
+The graph, `depth.json`:
+
+```json
+{
+  "schema": "graph/1",
+  "task": "image-classification",
+  "inputs": {"depth": "tensor"},
+  "nodes": {
+    "prepare": {"type": "array.Prepare@1",
+                "args": {"missing": 0, "fill": "mean", "mean": [4.0], "std": [1.2], "clip": [0.2, 10.0]},
+                "inputs": {"values": "depth"}},
+    "conv": {"type": "torch.nn.Conv2d", "args": {"in_channels": 1, "out_channels": 24, "kernel_size": 3, "stride": 4},
+             "inputs": {"x": "prepare:values"}},
+    "act": {"type": "torch.nn.ReLU", "inputs": {"x": "conv:out"}},
+    "flat": {"type": "torch.nn.Flatten", "inputs": {"x": "act:out"}},
+    "head": {"type": "cls.LinearHead@1", "args": {"in_features": 6144, "num_classes": 2},
+             "inputs": {"features": "flat:out"}}
+  },
+  "outputs": {"cls:logits": "head:logits", "cls:probs": "head:probs", "cls:label": "head:label"}
+}
+```
+
+The recipe names the medium, and nothing else changes:
+
+```yaml
+recipe: recipe/1
+model: depth.json
+data:
+  train: [{dataset: lab/Depth@v1, split: train}]
+  media: depth
+  target: label
+loss: {type: cross_entropy, logits: "head:logits"}
+optimizer: {name: adam, lr: 0.002}
+epochs: 20
+batch_size: 64
+```
+
+```bash
+tysirai train depth.yaml --out runs/depth --check
+tysirai train depth.yaml --out runs/depth
+tysirai evaluate file://runs/depth/model --protocol lab/depth@v1
+```
+
+The steps of the node, always in this order:
+
+| Step | Argument | Meaning |
+|---|---|---|
+| 1 | `missing` | The value that means missing, as in the card, or `"nan"`. Without it every value counts. |
+| 2 | `clip` | The lowest and the highest value, for the outliers of a sensor. A missing cell is not concerned. |
+| 3 | `mean`, `std` | One value per channel, in the unit of the card. |
+| 4 | `fill` | What a missing cell gets: `mean` (default), which is 0 after the scaling, or a number in the unit of the card. |
+| 5 | `mask` | `true` adds one channel per input channel, 1 where the cell is missing. The next layer then has twice as many input channels. |
+
+1. Compute `mean` and `std` without the missing cells. With them, the scale is wrong.
+2. The output `mask` is True where a cell is missing, for a node of your own that needs it.
+3. The arrays are `(B, C, H, W)`, `(B, C, T)` or of any other rank with the channels second, or a list of arrays. A list of equal sizes is stacked to one batch; with different sizes the output is a list too, and the next node must accept one.
+4. The node does not resize: a depth must not be interpolated across a missing cell.
+5. The settings are part of the graph, so the model prepares its input in the same way in an evaluation, a pipeline and an export.

@@ -174,6 +174,7 @@ def _one_step(
     import copy
     import json
 
+    from tysirai.nodes.arrays import unhandled_missing
     from tysirai.train import trainer
 
     rows = trainer._data(recipe.data.train, recipe, lists)
@@ -203,6 +204,11 @@ def _one_step(
             trainer._adapt(trained_model, recipe.adapter)
         names = trainer.named_without_decay(trained_model)
         checks.ok("no weight decay", f"named by the model: {', '.join(names)}")
+    spec = trainer._array_spec(recipe)
+    if spec is not None:
+        said = unhandled_missing(model.document, spec.missing, recipe.data.media)
+        if said is not None:
+            checks.append(Check("missing values", "warn", said, "add an array.Prepare@1 node"))
     augment = recipe.data.augment
     epochs = recipe.epochs or recipe.steps / max(1, len(rows) // recipe.batch_size)
     if augment is not None and augment.redraw == "per_run" and epochs > 1:

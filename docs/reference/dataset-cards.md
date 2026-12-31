@@ -364,8 +364,9 @@ samples:
    A `.bin` file has the values only, little endian; at most one axis of its `shape` is `null`.
 2. `tysirai train` and `tysirai evaluate` give the model the same float32 tensor: the stored
    shape, times `scale`. The input of the graph has the type `tensor`.
-3. A missing cell keeps its stored value: it is not scaled and not filled. The graph decides what
-   to do with it.
+3. A missing cell keeps its stored value: it is not scaled and not filled. The node
+   `array.Prepare@1` fills it ([training](../guides/training.md), section 8). `tysirai train` and
+   its `--check` warn when the graph has no such node with the missing value of the card.
 4. An array whose type or shape is not the one of the card, or with a value that is not finite and
    not declared missing, stops the run and is named.
 5. `tysirai train` writes the unit and the missing value of its data into `training.json`

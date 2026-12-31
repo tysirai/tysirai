@@ -345,6 +345,12 @@ def _train(
         (out / "data-in-code").touch()
     (input_name,) = _single_input(model, recipe.objective)
     _check_sensors(model, recipe, of_cards)
+    if spec is not None and main:
+        from tysirai.nodes.arrays import unhandled_missing
+
+        warned = unhandled_missing(model.document, spec.missing, recipe.data.media)
+        if warned is not None:
+            say(f"warning: {warned}")
     rows = data if data is not None else _data(recipe.data.train, recipe, lists)
     checked = val_data
     if checked is None and recipe.data.val:
