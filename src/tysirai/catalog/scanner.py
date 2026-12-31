@@ -257,7 +257,9 @@ def check_copy(
             if record.sha256 != sha:
                 copy.changed.append(rel)
     bad = set(copy.missing) | set(copy.changed)
-    copy.splits_ok = [s for s, names in variant.splits.items() if not set(names) & bad]
+    of_splits = {rel for rels in variant.splits.values() for rel in rels}
+    if set(copy.changed) <= of_splits:  # any split can use another file, such as a table of labels
+        copy.splits_ok = [s for s, names in variant.splits.items() if not set(names) & bad]
     listed = set(variant.files)
     folders = {PurePosixPath(rel).parent for rel in variant.files}
     suffixes = {PurePosixPath(rel).suffix for rel in variant.files}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -166,6 +167,28 @@ def test_a_changed_file_of_no_split_is_refused(env: dict[str, Path], rehash: boo
         os.utime(table, ns=(1, 1))
     with pytest.raises(ScanError, match=r"labels\.csv does not match"):
         verify_split(copy, card, "test", registry, rehash=rehash)
+
+
+def test_a_copy_with_a_changed_file_of_no_split_is_not_complete(env: dict[str, Path]) -> None:
+    table, readme = env["copy"] / "labels.csv", env["copy"] / "README.csv"
+    table.write_text("a,1\n", encoding="utf-8")
+    readme.write_text("text\n", encoding="utf-8")
+    data = toy_card(env).model_dump(mode="json", exclude_none=True)
+    data["variants"]["parquet"]["files"] |= {p.name: sha256_file(p) for p in (table, readme)}
+    DatasetCard.parse(data).save(env["catalog"] / "Toy-STR")
+    good = env["root"] / "Zoo"  # scanned after the other one
+    shutil.copytree(env["copy"], good)
+    (good / readme.name).unlink()  # a missing file of no split changes nothing
+    table.write_text("a,2\n", encoding="utf-8")
+    registry = Registry()
+    copies = scan([env["root"]], [toy_card(env)], registry)
+    registry.update(copies, [env["root"]])
+    registry.save()
+    assert {Path(c.root).name: (c.splits_ok, c.changed) for c in copies} == {
+        "Toy": ([], ["labels.csv"]),
+        "Zoo": (["test", "train"], []),
+    }
+    assert load_dataset("lab/Toy-STR@v1", split="test")["text"] == ["CAT", "dog", "Owl"]
 
 
 def test_registry_index_resolves_the_copy_root(env: dict[str, Path], monkeypatch) -> None:
