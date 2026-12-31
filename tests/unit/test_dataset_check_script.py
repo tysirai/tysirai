@@ -473,6 +473,19 @@ def test_the_slices_of_figshare_are_scaled_like_in_its_readme(tmp_path: Path) ->
     assert pixels.shape == (2, 2, 3) and pixels[..., 0].tolist() == [[0, 1], [1, 255]]  # 0.5 is 1
 
 
+def test_the_classes_of_nct_crc_are_numbers_in_v1_and_names_in_v2(tmp_path: Path) -> None:
+    for name in ("NCT-CRC-HE-100K", "CRC-VAL-HE-7K"):
+        with ZipFile(tmp_path / f"{name}.zip", "w") as archive:
+            for tissue in ("TUM", "ADI"):
+                archive.writestr(f"{name}/{tissue}/{tissue}-A.tif", b"")
+    for version, want in (("v1", [8, 0]), ("v2", ["TUM", "ADI"])):
+        made = script.READERS[f"tysirai/NCT-CRC-HE@{version}"].read(tmp_path)
+        assert {k: s.labels["tissue"] for k, s in made.splits.items()} == {
+            "train": want,
+            "test": want,
+        }
+
+
 def test_the_patches_of_patchcamelyon(tmp_path: Path) -> None:
     h5py = pytest.importorskip("h5py")
     for k, name in enumerate(("train", "valid", "test")):

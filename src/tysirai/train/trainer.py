@@ -1283,7 +1283,8 @@ def _prefix_features(
     if len(rows) == 0:
         return "there is no training row"
     executor = model.executor
-    nodes = torch.nn.ModuleDict({executor.keys[n]: executor.node(n) for n in frozen})
+    nodes = torch.nn.ModuleDict()
+    nodes._modules.update({executor.keys[n]: executor.node(n) for n in frozen})  # as Executor
     fingerprint = getattr(rows, "_fingerprint", None)
     read: dict[str, Any] = {
         "outputs": boundary,
