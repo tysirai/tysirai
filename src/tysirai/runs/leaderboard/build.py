@@ -448,6 +448,8 @@ def _choose(
             why.append(f"{r.id} was scored from a prediction file; no model ran")
         elif r.record.get("combined"):  # #961
             why.append(f"{r.id} combines the predictions of several runs; no model ran")
+        elif r.record.get("folds"):
+            why.append(f"{r.id} joins the folds of several models; a board names each model")
         elif identity.get("limit"):
             why.append(f"{r.id} is limited to {identity['limit']} samples")
         elif any(c.get("commit") and c.get("dirty") is not False for c in run_codes(r.record)):

@@ -51,6 +51,7 @@ __all__ = [
     "name_pattern",
     "read_listed",
     "read_tree",
+    "row_code",
 ]
 
 TREE_FILE = "files.yaml"
@@ -305,6 +306,11 @@ def name_pattern(text: str, words: Collection[str] = ()) -> re.Pattern[str]:
 def file_code(path: str, sha256: str) -> str:
     """The code of a file in a hidden list."""
     return hashlib.sha256(f"{path}\n{sha256}".encode()).hexdigest()[:16]
+
+
+def row_code(sample_id: str) -> str:
+    """The code of a row of a dataset in parquet files, in a benchmark."""
+    return hashlib.sha256(sample_id.encode()).hexdigest()[:16]
 
 
 def disk_name(path: str) -> str:

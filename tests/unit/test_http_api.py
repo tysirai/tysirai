@@ -49,7 +49,8 @@ JOBS = {  # long commands: jobs (POST /api/jobs/{kind})
     "data make": "data_make", "data overlap": "data_overlap",
     "data audit": "data_audit",
     "data download": "data_download", "data extract": "data_extract",
-    "data prepare": "data_prepare",
+    "data prepare": "data_prepare", "data init": "data_init", "data folds": "data_folds",
+    "runs folds": "runs_folds", "evaluate-suite": "evaluate_suite",
     "protocol check": "protocol_check",
     "protocol export": "protocol_export", "protocol import": "protocol_import",
     "runs merge": "runs_merge", "runs score": "runs_score",
@@ -58,6 +59,8 @@ JOBS = {  # long commands: jobs (POST /api/jobs/{kind})
     "score": "score_file", "sweep": "sweep", "evaluate-checkpoints": "evaluate_checkpoints",
 }  # fmt: skip
 LAUNCHERS = {"mcp", "runs show", "api", "ui"}
+BY_HAND = {"data publish"}
+"""What sends data to others is only for a person at the command line."""
 
 
 @pytest.fixture
@@ -75,7 +78,7 @@ def commands(group: typer.Typer, prefix: str = "") -> set[str]:
 
 def test_every_command_has_its_place() -> None:
     every = commands(cli)
-    placed = set(ENDPOINTS) | set(JOBS) | LAUNCHERS
+    placed = set(ENDPOINTS) | set(JOBS) | LAUNCHERS | BY_HAND
     assert every - placed == set(), "a command without an endpoint, a job or a launcher"
     assert placed - every == set(), "a place for a command that is gone"
 

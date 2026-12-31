@@ -44,9 +44,11 @@ from tysirai.catalog.derived import Derived, bases, closure, function, trusting_
 from tysirai.catalog.listed import card_name, file_code
 from tysirai.catalog.protocols import (
     ProtocolFileError,
+    ProtocolSource,
     fold_codes,
     is_file_name,
     parts_of,
+    row_ids,
     version_codes,
 )
 from tysirai.catalog.scanner import LISTED, Copy, Registry, verify_files, verify_split
@@ -198,6 +200,8 @@ class SplitSource:
     """What is chosen of the split (`tysirai.catalog.selection`)."""
     chosen: frozenset[str] | None = None
     """The ids of the chosen samples."""
+    bases: tuple[str, ...] = ()
+    """Of a card of the format 3 with parquet files: the splits whose files are read, in order."""
     fields: Mapping[str, Derived] = field(default_factory=dict)
     """The fields that `read_split` makes from others, in the order they are needed."""
 
@@ -211,9 +215,15 @@ class SplitSource:
         if self.found is None:
             return None
         try:
-            codes = version_codes(self.found, dataset.partition("@")[2], split)
-            rule, (_, chosen) = self.card.samples.id, split_name(split)
-            ids = {rule.format(path=self.known[c]) for c in codes & self.known.keys()}
+            rule, (base, chosen) = self.card.samples.id, split_name(split)
+            if self.card.in_rows and base in self.card.splits:
+                ids = {rule.format(split=base, row=i) for i in range(self.card.splits[base].size)}
+            else:
+                codes = version_codes(self.found, dataset.partition("@")[2], split)
+                known = row_ids(self.card) if self.card.in_rows else {
+                    c: rule.format(path=path) for c, path in self.known.items()
+                }  # fmt: skip
+                ids = {known[c] for c in codes & known.keys()}
             # by the parts alone: with `where`, these are more samples than the split has
             return {i for i in ids if chosen is None or chosen.takes(_group(self.card, i))}
         except (ProtocolFileError, LookupError):  # LookupError: an id that needs more than a path
@@ -366,6 +376,9 @@ def _group(card: DatasetCard, sample_id: str) -> str:
 
 def _choose(source: SplitSource, rule: Selection, registry: Registry) -> frozenset[str]:
     whole = _read_split(source, registry, rehash=False)
+    if source.chosen is not None:  # a fold of the rows of parquet files
+        fold = source.chosen
+        whole = whole.select([i for i, sid in enumerate(whole["sample_id"]) if sid in fold])
     data = _derived(_items(whole, rule.each, source.card), source, only=rule.where)
     if lost := sorted(set(rule.where) - set(data.column_names)):
         raise DataNotFoundError(f"{source.card.name}: this copy has no {lost}")
@@ -497,6 +510,8 @@ def _resolve_listed(
     card = found.card
     assert card.files is not None and card.listed is not None
     ref = f"{card.name}@{card.version}"
+    if card.in_rows:
+        return _resolve_rows(found, split, registry, needs)
     if card.files.format != "image-folder":
         raise DataNotFoundError(f"{ref}: format {card.files.format!r} cannot be read yet")
     try:
@@ -575,6 +590,40 @@ def _resolve_listed(
     raise DataNotFoundError(
         f"no local copy of {ref} has all the files of {split!r} ({most} of {len(need)}). Obtain "
         f"the data ({card.acquire.source}), then run: {get}tysirai data scan FOLDER"
+    )
+
+
+def _resolve_rows(
+    found: Found, split: str, registry: Registry, needs: frozenset[str]
+) -> SplitSource:
+    """A split of a card of the format 3 with parquet files, or a fold of a benchmark, whose rows
+    can be in the files of several splits."""
+    card = found.card
+    assert card.listed is not None
+    ref = f"{card.name}@{card.version}"
+    chosen, base = None, [split]
+    if split not in card.splits:
+        try:
+            known, codes = row_ids(card), fold_codes(found, split)
+        except ProtocolFileError as exc:
+            raise DataNotFoundError(str(exc)) from None
+        chosen = frozenset(known[code] for code in codes)
+        base = [s for s in card.splits if any(i.startswith(f"{s}/") for i in chosen)]
+    want = frozenset().union(*(card.listed.splits[s] for s in base))
+    for copy, have in _codes_of(registry, card, LISTED):
+        if want <= have.keys():
+            parts = {s: sorted(have[code][0] for code in card.listed.splits[s]) for s in base}
+            files = {rel: sha for rel, sha in sorted(have[code] for code in want)}
+            # a fold is read as one split of its files, with the ids of the splits they are of
+            parts[split] = [rel for s in base for rel in parts[s]]
+            source = SplitSource(
+                card.with_copy(LISTED, files, parts), copy, split, files, needs, found,
+                chosen=chosen, bases=tuple(base),
+            )  # fmt: skip
+            return source
+    raise DataNotFoundError(
+        f"no local copy of {ref} has all the files of {split!r}. Obtain the data "
+        f"({card.acquire.source}), then run: tysirai data scan FOLDER"
     )
 
 
@@ -714,6 +763,8 @@ def _read_split(source: SplitSource, registry: Registry, *, rehash: bool) -> Any
     if variant.format != "parquet":
         raise DataNotFoundError(f"{card.name}: format {variant.format!r} cannot be read yet")
     data = datasets.load_dataset("parquet", data_files=[str(p) for p in paths], split="train")
+    if card.in_rows:
+        data = class_names(data)
     rename = {column: field for field, column in variant.columns.items() if column != field}
     more = _sensor_columns(card, variant.columns)
     data = data.select_columns(list(dict.fromkeys([*variant.columns.values(), *more])))
@@ -733,9 +784,27 @@ def _read_split(source: SplitSource, registry: Registry, *, rehash: bool) -> Any
                 f"{card.name}: the array column {name!r} of a parquet file must hold the numbers "
                 f"as lists, not {data.features[name].dtype}"
             )
-    ids = [card.samples.id.format(split=split, row=row) for row in range(len(data))]
+    sizes = {s: card.splits[s].size for s in source.bases} or {split: len(data)}
+    if sum(sizes.values()) != len(data):
+        raise DataNotFoundError(f"{card.name}: {len(data)} rows, the card says {sizes}")
+    ids = [card.samples.id.format(split=s, row=row) for s, n in sizes.items() for row in range(n)]
     data = data.add_column("sample_id", ids)
     return data.select_columns(["sample_id", *variant.columns, *more])
+
+
+def class_names(data: Any) -> Any:
+    """The table with the names of its classes, which `datasets` stores as numbers."""
+    import datasets
+    import pyarrow as pa
+
+    for name, kind in dict(data.features).items():
+        if not isinstance(kind, datasets.ClassLabel):
+            continue
+        numbers = data.select_columns([name]).with_format("arrow")[:][name].to_pylist()
+        texts = [None if n is None or n < 0 else kind.names[n] for n in numbers]  # -1: no label
+        order, column = data.column_names, pa.array(texts, pa.string())
+        data = data.remove_columns([name]).add_column(name, column).select_columns(order)
+    return data
 
 
 def _in_files(card: DatasetCard) -> set[str]:
@@ -1114,14 +1183,24 @@ def _load(
 def _load_protocol(
     name: str, part: str, registry: Registry, catalogs: list[Path] | None, rehash: bool
 ) -> Any:
-    """One set of samples of a protocol, with the fields that it names and no other."""
-    import datasets
-
-    from tysirai.eval.protocol import find_source, returned, split_fields
+    """One set of samples of a protocol by name."""
+    from tysirai.eval.protocol import find_source
 
     source = find_source(name, catalogs)
     if source is None:
         raise DataNotFoundError(f"protocol {name} not found")
+    return load_set(source, part, registry, rehash, name)
+
+
+def load_set(
+    source: ProtocolSource, part: str, registry: Registry, rehash: bool = False, name: str = ""
+) -> Any:
+    """One set of samples of a protocol, with the fields that it names and no other."""
+    import datasets
+
+    from tysirai.eval.protocol import returned, split_fields
+
+    name = name or source.name
     sets, fields = parts_of(source), returned(source)
     if part not in sets:
         raise DataNotFoundError(f"{name} has no {part!r}; it has {[*sets]}")

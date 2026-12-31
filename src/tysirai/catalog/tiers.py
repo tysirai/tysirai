@@ -30,6 +30,7 @@ __all__ = [
     "imported_catalogs",
     "imports_folder",
     "list_cards",
+    "own_root",
 ]
 
 
@@ -58,14 +59,22 @@ def core_catalog() -> Path:
 
 
 def catalog_dirs(extra: list[Path] | None = None, *, core: bool = True) -> list[Path]:
-    """Catalog folders in search order: `extra`, the configured catalogs, the core catalog.
+    """Catalog folders in search order: `extra`, the configured catalogs, the datasets of the
+    user (`own_root`), the core catalog.
 
     With `core=False` the core catalog is left out, so it is not fetched.
     """
     dirs = list(extra or []) + [Path(p) for p in load_config().catalogs]
+    dirs += sorted(home().glob("own/*/datasets"))
     if core:
         dirs.append(core_catalog())
     return [d for d in dirs if d.is_dir()]
+
+
+def own_root(dataset: str) -> Path:
+    """The folder of the user for `org/name`: the cards that `tysirai data init` writes
+    (`datasets/`) and the folds that are made here (`benchmarks/`). It has one folder per `org`."""
+    return home() / "own" / dataset.partition("/")[0]
 
 
 def imports_folder() -> Path:

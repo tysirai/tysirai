@@ -636,6 +636,114 @@ _ONLY = typer.Option(
 _YES = typer.Option("--yes", help="Do it; without it, only the plan is shown.")
 
 
+@data_app.command("init")
+def data_init(
+    path: Annotated[
+        str,
+        typer.Argument(help="Folder or file of your data, or hf://datasets/user/name."),
+    ],
+    name: Annotated[str | None, typer.Option(help="Name of the dataset, e.g. me/photos.")] = None,
+    version: Annotated[str, typer.Option(help="Its version.")] = "v1",
+    inputs: Annotated[
+        str | None,
+        typer.Option(help="Columns a model gets, comma-separated, when they cannot be guessed."),
+    ] = None,
+    task: Annotated[str, typer.Option(help="Its task, e.g. facial-age-estimation.")] = "unknown",
+    to: Annotated[Path | None, typer.Option(help="Folder for the parquet files.")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Make a dataset from your images, audio or tables: parquet files and a draft card. Your files
+    stay as they are, and nothing is sent anywhere."""
+    try:
+        made = service.data_init(
+            path, name, version=version, inputs=_listed(inputs), task=task, to=to
+        )
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(made, indent=2))
+        return
+    splits = ", ".join(f"{split} ({size:,})" for split, size in made["splits"].items())
+    labels = ", ".join(f"{label} ({kind})" for label, kind in made["labels"].items())
+    for line in (
+        f"{made['dataset']}: {splits}", f"inputs: {', '.join(made['inputs'])}", f"labels: {labels}",
+        f"a draft card, check the labels and the license: {made['card']}",
+    ):  # fmt: skip
+        console.print(line, markup=False, soft_wrap=True)
+
+
+def _listed(text: str | None) -> list[str]:
+    return [part.strip() for part in (text or "").split(",") if part.strip()]
+
+
+@data_app.command("folds")
+def data_folds(
+    dataset: Annotated[str, typer.Argument(help="Dataset, e.g. me/photos@v1.")],
+    name: Annotated[str, typer.Option(help="Name of the folds, e.g. age/my-5fold@v1.")],
+    kind: Annotated[str, typer.Option(help="kfold, holdout or leave_one_out.")] = "kfold",
+    folds: Annotated[int | None, typer.Option(help="kfold: the number of folds, or 5.")] = None,
+    test: Annotated[float | None, typer.Option(help="holdout: share of the test part.")] = None,
+    repeats: Annotated[int, typer.Option(help="Divide again this many times.")] = 1,
+    group: Annotated[
+        str | None, typer.Option(help="Label whose samples stay together, e.g. patient.")
+    ] = None,
+    stratify: Annotated[
+        str | None, typer.Option(help="Label with similar shares in every fold.")
+    ] = None,
+    val: Annotated[
+        float | None, typer.Option(help="Share of the training samples for validation.")
+    ] = None,
+    seed: Annotated[int, typer.Option(help="Seed of the draw.")] = 0,
+    split: Annotated[str | None, typer.Option(help="Split to divide, when it has several.")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Divide a dataset for cross-validation and save which sample is in which fold, for
+    protocols."""
+    try:
+        made = service.data_folds(
+            dataset, name, kind=kind, folds=folds, test=test, repeats=repeats, group=group,
+            stratify=stratify, val=val, seed=seed, split=split,
+        )  # fmt: skip
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(made, indent=2))
+        return
+    parts = list(made["folds"][0])
+    table = Table("Fold", *parts)
+    for i, sizes in enumerate(made["folds"]):
+        table.add_row(str(i), *(f"{sizes[part]:,}" for part in parts))
+    console.print(table)
+    console.print(f"saved as {made['benchmark']}", markup=False)
+
+
+@data_app.command("publish")
+def data_publish(
+    dataset: Annotated[str, typer.Argument(help="Dataset, e.g. me/photos@v1.")],
+    files: Annotated[
+        bool, typer.Option("--files", help="The data files too, not only the card.")
+    ] = False,
+    public: Annotated[
+        bool, typer.Option("--public", help="Everybody can read it; without this it is private.")
+    ] = False,
+    to: Annotated[
+        Path | None, typer.Option(help="A folder in place of Hugging Face, e.g. a shared disk.")
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Publish the card of a dataset, its protocols and its folds to Hugging Face, with your login
+    (`hf auth login`), or to a folder."""
+    try:
+        made = service.data_publish(dataset, public=public, files=files, to=to)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(made, indent=2))
+        return
+    what = "the card and the files" if files else "the card, without the files"
+    console.print(f"{what}: {made['address']}", markup=False, soft_wrap=True)
+
+
 @data_app.command("download")
 def data_download(
     name: Annotated[
@@ -945,6 +1053,43 @@ def _show_scores(result: dict[str, Any]) -> None:
     console.print(table)
     reused = " (reused)" if result["reused"] else ""
     console.print(f"run {result['id']}{reused}: {escape(result['path'])}")
+
+
+@app.command("evaluate-suite")
+def evaluate_suite_command(
+    name: Annotated[str, typer.Argument(help="Model name, see `tysirai describe`.")],
+    suite: Annotated[str, typer.Argument(help="Suite, e.g. face/age@v1, or its YAML file.")],
+    device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, ...")] = None,
+    batch_size: Annotated[int, typer.Option(help="Samples per batch.")] = 64,
+    limit: Annotated[
+        int | None, typer.Option(help="Only the first N samples of each dataset.")
+    ] = None,
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow code named by the graph.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Evaluate a model on every protocol of a suite and average the scores; each protocol gives a
+    run of its own, and one that exists is used again."""
+    say = None if as_json else (lambda message: console.print(escape(message)))
+    try:
+        made = service.evaluate_suite(
+            name, suite, device=device, batch_size=batch_size, limit=limit,
+            trust_code=trust_code, progress=say,
+        )  # fmt: skip
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(made, indent=2))
+        return
+    metrics = list(made["average"])
+    table = Table("Protocol", *metrics, "Run")
+    for protocol, scores in made["scores"].items():
+        shown = ["-" if scores[m] is None else f"{scores[m]:.4f}" for m in metrics]
+        table.add_row(escape(protocol), *shown, made["runs"][protocol])
+    average = ["-" if v is None else f"{v:.4f}" for v in made["average"].values()]
+    table.add_row("average", *average, "")
+    console.print(table)
 
 
 @app.command("evaluate-checkpoints")
@@ -1633,6 +1778,27 @@ def runs_combine(
                 markup=False,
             )
     console.print(f"run {result['id']}{' (reused)' if result['reused'] else ''}")
+
+
+@runs_app.command("folds")
+def runs_folds(
+    run_ids: Annotated[
+        list[str], typer.Argument(help="The run of the model of each fold, each on its fold.")
+    ],
+    name: Annotated[str | None, typer.Option(help="Label of the result in its record.")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Join the runs of a cross-validation, where each fold has its own model (`tysirai evaluate
+    MODEL --protocol P --datasets fold0`): the mean and the standard deviation over the folds."""
+    try:
+        result = service.runs_folds(run_ids, name=name)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        shown = {"id": result["id"], "reused": result["reused"], **result["metrics"]}
+        typer.echo(json.dumps(shown, indent=2))
+        return
+    _show_scores(result)
 
 
 @runs_app.command("merge")

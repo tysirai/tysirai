@@ -49,6 +49,7 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import stdev
 from typing import Annotated, Any, Literal
 
 import numpy as np
@@ -62,6 +63,7 @@ from tysirai.catalog.protocols import (
     ProtocolSource,
     find_protocol,
     is_file_name,
+    needed_samples,
     own_protocol,
     test_sets,
 )
@@ -129,7 +131,7 @@ def pack_card(family: str, name: str) -> MetricCard | None:
 ADDED_FIELDS = (
     "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
     "binary", "multilabel", "vqa", "multiclass", "by_layers",
-    "generation",
+    "generation", "folds",
 )  # fmt: skip
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
@@ -443,6 +445,10 @@ class Protocol(_Strict):
     with two model inputs, the images and the questions."""
     generation: Generation | None = None
     """Metrics of generated sets: `frechet` and `mmd`."""
+    folds: Literal["pooled"] | None = None
+    """Of a protocol whose datasets are the folds of one dataset: the average is the score of all
+    predictions together, not the mean of the scores of the folds."""
+    _several_folds: bool = PrivateAttr(default=False)
     groups: dict[str, Group] = Field(min_length=1)
     datasets: list[DatasetEntry] = Field(min_length=1)
     notes: list[Line] = Field(default_factory=list)
@@ -458,7 +464,8 @@ class Protocol(_Strict):
             problems.append(f"version: {exc}")
         for name in ("target", "prediction"):
             if self.generation is None and not getattr(self, name):
-                problems.append(f"{name}: Field required")
+                what = "the output of the model, for example age:years"
+                problems.append(f"{name}: Field required" + f": {what}" * (name == "prediction"))
             elif self.generation is not None and getattr(self, name):
                 problems.append(f"{name}: a generation protocol has none")
         if self.primary not in self.metrics:
@@ -1012,12 +1019,16 @@ class Protocol(_Strict):
             | dict[str, VqaScores]
             | dict[str, SetScores]
         ),
+        pooled: Any = None,
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
         mean weighted by the number of samples (`<metric>_weighted`). Every dataset of the
         group must be scored. A metric whose card scores a missing answer (`wrong`, `worst`,
         `lowest`) is weighted by all the samples of each dataset, since they are all in its
-        value; any other by the samples it scored (#717)."""
+        value; any other by the samples it scored (#717).
+
+        Of the folds of a dataset, `<metric>_std` is the standard deviation over them (with
+        `n - 1`). With `folds: pooled`, the values are `pooled`, the scores of `pooled_scores`."""
         from tysirai.eval.metrics.card import card_for
 
         def weight(score: Any, metric: str) -> int:
@@ -1035,6 +1046,9 @@ class Protocol(_Strict):
                 raise ProtocolError([f"group {key!r}: no scores for {missing}"], self.ref)
             values: dict[str, float | None] = {}
             for metric in self.metrics:
+                if pooled is not None:
+                    values[metric] = values[f"{metric}_weighted"] = _value(pooled, metric)
+                    continue
                 per = [(_value(scores[m], metric), weight(scores[m], metric)) for m in members]
                 if any(v is None for v, _ in per):  # a dataset without a scored sample
                     values[metric] = values[f"{metric}_weighted"] = None
@@ -1044,6 +1058,8 @@ class Protocol(_Strict):
                 values[f"{metric}_weighted"] = (
                     sum(v * n for v, n in per if v is not None) / total if total else None
                 )
+                if self._several_folds and len(per) > 1:
+                    values[f"{metric}_std"] = stdev(v for v, _ in per if v is not None)
             result[key] = values
         return result
 
@@ -1197,12 +1213,20 @@ def returned(source: ProtocolSource) -> list[str]:
 
 
 def _dataset_protocol(name: str, catalogs: list[Path] | None) -> Protocol:
-    from tysirai.catalog.tiers import CatalogError, core_catalog
-
     try:
         source = find_source(name, catalogs)
         if source is None:
             raise ProtocolError([f"protocol {name} not found"])
+        return protocol_of(source)
+    except (CatalogError, ProtocolFileError) as exc:
+        raise ProtocolError([str(exc)]) from None
+
+
+def protocol_of(source: ProtocolSource) -> Protocol:
+    """The protocol of an evaluation from an entry of a dataset. Raises `ProtocolError`."""
+    from tysirai.catalog.tiers import core_catalog
+
+    try:
         protocol = _of_dataset(source)
     except (CatalogError, ProtocolFileError) as exc:
         raise ProtocolError([str(exc)]) from None
@@ -1228,8 +1252,17 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
     if missing not in ("error", "drop"):
         problems.append("data.missing: only error and drop are supported yet")
     score = dict(entry.pop("score", None) or {})
-    if score.pop("folds", "mean") != "mean":
-        problems.append("score.folds: only mean is supported yet")
+    folds = score.pop("folds", "mean")
+    if folds not in ("mean", "pooled"):
+        problems.append("score.folds: write mean or pooled")
+    several = len(sets) > 1
+    if folds == "pooled" and several:
+        seen: set[str] = set()
+        for codes in needed_samples(source).values():
+            if seen & codes:
+                problems.append("score.folds: a sample is in several folds, so they have no pool")
+                break
+            seen |= codes
     groups, by = score.pop("age_groups", None) or [], score.pop("by", None) or []
     problems += [f"score: unknown field {key!r}" for key in sorted(score)]
     inputs = dict(entry.pop("inputs", None) or {})
@@ -1302,6 +1335,7 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
             "prefix": None if prefix is None else prefix.model_dump(),
             "age_groups": groups,
             "by_layers": by,
+            "folds": "pooled" if folds == "pooled" and several else None,
             "groups": {"test": {"title": "Test sets"}},
             "datasets": [
                 {"name": key, "dataset": f"{card.name}@{card.version}", "split": splits,
@@ -1313,6 +1347,7 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
         ref,
     )  # fmt: skip
     protocol._folder = source.found.folder if field is None else field.folder
+    protocol._several_folds = several
     return protocol
 
 

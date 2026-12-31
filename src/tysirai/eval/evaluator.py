@@ -87,7 +87,7 @@ from tysirai.eval.metrics.card import card_for
 from tysirai.eval.overlap_reports import Compared, Without, read_reports
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Prefix, Protocol, load_protocol
-from tysirai.eval.scorers import RecordFile, count_records, score_records
+from tysirai.eval.scorers import RecordFile, count_records, pooled_scores, score_records
 from tysirai.files import replace
 from tysirai.nodes import oracle
 from tysirai.runs.plugins import changed, plugins
@@ -1321,6 +1321,8 @@ def _evaluate(
     say = progress or (lambda message: None)
     if isinstance(protocol, str):
         protocol = load_protocol(protocol, catalogs)
+    elif not isinstance(protocol, Protocol):  # `Dataset.protocol`
+        protocol = protocol.protocol
     if datasets is not None:
         protocol = protocol.subset(datasets)
     problems = protocol.check_datasets(catalogs)  # before a model or a sample is read (#471)
@@ -1957,7 +1959,7 @@ def _evaluate_into(
     metrics = {
         "protocol": protocol.ref,
         "datasets": {name: s.as_dict() for name, s in scores.items()},
-        "averages": protocol.averages(scores),
+        "averages": protocol.averages(scores, pooled_scores(protocol, work / "predictions")),
         **({"cut": cut} if marks_cut else {}),  # only counted: the scores do not change
     }
     write_json(work / "metrics.json", metrics)

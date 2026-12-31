@@ -900,6 +900,133 @@ def _archive_plan(plan: Any, files: dict[str, Any], done: bool) -> dict[str, Any
     }
 
 
+@contextmanager
+def _dataset_errors() -> Iterator[None]:
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.protocols import ProtocolFileError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.hosts import HostError
+    from tysirai.hosts.config import ConfigError
+    from tysirai.hosts.names import RefError
+
+    with _raised(
+        usage=(RefError, ProtocolFileError),
+        failed=(
+            CardError, CatalogError, ConfigError, DataNotFoundError, HostError, ImportError,
+            ScanError, OSError, ValueError,
+        ),
+    ):  # fmt: skip
+        yield
+
+
+def data_init(
+    path: str,
+    name: str | None = None,
+    *,
+    version: str = "v1",
+    inputs: Sequence[str] = (),
+    task: str = "unknown",
+    to: Path | None = None,
+) -> dict[str, Any]:
+    """Make a dataset of the user `name` (`org/name`) from the folder or file `path`, which stays
+    as it is, or from `hf://datasets/user/name`, which has its own name: the data in parquet files
+    and a draft card. Gives `dataset`, `card` (the file), `splits`, `inputs` and `labels`."""
+    from tysirai.data import own
+
+    with _dataset_errors():
+        if path.startswith("hf://"):
+            if name is not None or to is not None:
+                raise UsageError("a dataset of Hugging Face keeps its name: no name and folder")
+            made = own.from_hub(path, download=True, inputs=inputs)
+        elif name is None:
+            raise UsageError("give the dataset a name, org/name, for example me/photos")
+        else:
+            made = own.from_files(path, name, version=version, inputs=inputs, task=task, to=to)
+    return {
+        "dataset": made.ref,
+        "card": str(made.found.folder / "card.yaml"),
+        "splits": made.splits,
+        "inputs": dict(made.card.samples.media),
+        "labels": {name: layer.type for name, layer in made.card.layers.items()},
+    }
+
+
+def data_folds(dataset: str, name: str, **rule: Any) -> dict[str, Any]:
+    """Divide a dataset by a rule and save the folds as the benchmark `name` (`age/my-5fold@v1`);
+    `rule` is that of `Dataset.make_folds`. Gives the size of each part of each fold."""
+    from tysirai.catalog.protocols import fold_codes, fold_parts
+    from tysirai.data.dataset import open_dataset
+
+    with _dataset_errors():
+        made = open_dataset(dataset)
+        made.make_folds(name, **rule)
+        folds = [
+            {
+                part: len(fold_codes(made.found, f"{name}#{i}" + f"-{part}" * (part != "test")))
+                for part in parts
+            }
+            for i, parts in enumerate(fold_parts(made.found, name))
+        ]
+    return {"dataset": made.ref, "benchmark": name, "folds": folds}
+
+
+def data_publish(
+    dataset: str, *, public: bool = False, files: bool = False, to: Path | None = None
+) -> dict[str, Any]:
+    """Publish the card of a dataset with its protocols and folds, and with `files` the data, to
+    Hugging Face with the login of the user, or to the folder `to`. Private without `public`."""
+    from tysirai.data.dataset import open_dataset
+
+    with _dataset_errors():
+        made = open_dataset(dataset)
+        address = made.publish(private=not public, data=files, to=to)
+    return {"dataset": made.ref, "address": address, "files": files, "private": not public}
+
+
+def evaluate_suite(name: str, suite: str, **options: Any) -> dict[str, Any]:
+    """Evaluate a model on each protocol of a suite; `options` are `device`, `batch_size`, `limit`,
+    `trust_code` and `progress`. Gives `suite`, `runs`, `scores` and `average`."""
+    from tysirai.eval import suite as module
+    from tysirai.eval.evaluator import EvaluationError
+    from tysirai.eval.protocol import ProtocolError
+
+    _check_device(options.get("device"))
+    _check_positive(batch_size=options.get("batch_size", 64), limit=options.get("limit"))
+    with (
+        _dataset_errors(),
+        _raised(usage=(ProtocolError, module.SuiteError), failed=(EvaluationError, RuntimeError)),
+    ):
+        made = module.evaluate_suite(name, suite, **options)
+    return {
+        "suite": made.suite.ref,
+        "runs": {one: run.id for one, run in made.runs.items()},
+        "scores": made.scores,
+        "average": made.average,
+    }
+
+
+def runs_folds(run_ids: Sequence[str], *, name: str | None = None) -> dict[str, Any]:
+    """Join the runs of the models of a cross-validation, one for each fold: `id`, `reused`,
+    `path` and `metrics`, with the mean and the standard deviation over the folds."""
+    from tysirai.runs.combine import CombineError, join_folds
+    from tysirai.runs.store import RunError, RunStore
+
+    store = RunStore()
+    with _raised(usage=(CombineError,), failed=(RunError, OSError, ValueError)):
+        found = []
+        for rid in run_ids:
+            if (run := store.get(rid)) is None:
+                raise UsageError(f"no run {rid} in the run store")
+            found.append(run)
+        made = join_folds(found, name=name, store=store)
+    return {
+        "complete": True, "id": made.id, "reused": made.reused, "path": str(made.path),
+        "metrics": made.metrics,
+    }  # fmt: skip
+
+
 def data_list() -> list[dict[str, Any]]:
     """The datasets of the catalogs, their terms, and the splits available locally."""
     from tysirai.catalog.cards import CardError

@@ -15,6 +15,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 ## Guides
 
 - [Datasets: local copies, scan and load](guides/data.md): `tysirai data scan`, `tysirai data list`, `tysirai.load_dataset`.
+- [Open, divide and share a dataset](guides/your-dataset.md): `tysirai.open_dataset`, folds, protocols, your own data, Hugging Face, suites.
 - [Evaluation and runs](guides/evaluation.md): `tysirai evaluate`, run ids, run folders, `tysirai runs merge`.
 - [Prediction explorer](guides/explorer.md): `tysirai runs show`, the samples of a run with labels, predictions and per-sample values in the FiftyOne app.
 - [Page and HTTP API](guides/ui.md): `tysirai ui` and `tysirai api`, the catalogs, boards with your local runs, runs, datasets and literature in the browser.

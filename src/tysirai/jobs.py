@@ -64,12 +64,15 @@ KINDS: dict[str, tuple[str, ...]] = {
     "data_download": ("to",),
     "data_extract": ("source", "to"),
     "data_prepare": (),
+    "data_init": ("to",),
+    "data_folds": (),
     "protocol_check": (),
     "protocol_export": ("out",),
     "protocol_import": ("path",),
     "runs_merge": ("source",),
     "runs_score": (),
     "runs_combine": (),
+    "runs_folds": (),
     "catalog_refresh": (),
     "leaderboard_build": ("out", "runs"),
     "report": ("spec", "out", "runs"),
@@ -77,10 +80,12 @@ KINDS: dict[str, tuple[str, ...]] = {
     "score_file": ("path",),
     "sweep": ("path", "out"),
     "evaluate_checkpoints": ("out",),
+    "evaluate_suite": (),
 }
 """The service functions run as jobs, with the arguments that are paths (a path or a list)."""
 PROGRESS = (
     "evaluate", "export", "train", "sample", "sweep", "evaluate_checkpoints", "data_prepare",
+    "evaluate_suite",
 )  # fmt: skip
 """The functions that take a `progress` callback; their lines go to the log."""
 MAX_WAITING = 16
