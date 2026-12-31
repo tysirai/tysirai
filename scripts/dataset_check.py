@@ -225,6 +225,32 @@ def _slake(folder: Path) -> Original:
     return Original({name: split(name) for name in ("train", "validation", "test")})
 
 
+def _vqa_rad(folder: Path) -> Original:
+    """The official questions as the mirror says that it made its rows: without repeated ones and
+    without those of the test set in train, in lower case, and in the order of the names img_0,
+    img_1, img_10."""
+    listed = json.loads((folder / "VQA_RAD Dataset Public.json").read_text(encoding="utf-8"))
+    rows: dict[str, dict[tuple[str, str, str], None]] = {"test": {}, "train": {}}
+    for row in listed:
+        split = "test" if row["phrase_type"].startswith("test") else "train"
+        rows[split][row["image_name"], row["question"], str(row["answer"])] = None
+
+    def split(name: str) -> Split:
+        kept = [key for key in rows[name] if name == "test" or key not in rows["test"]]
+        kept = [kept[i] for i in sorted(range(len(kept)), key=str)]
+
+        def plain(text: str) -> str:
+            return re.sub(" +", " ", text.lower()).replace(" ?", "?").strip()
+
+        def content(i: int) -> dict[str, np.ndarray | None]:
+            photo = (folder / "VQA_RAD Image Folder" / kept[i][0]).read_bytes()
+            return {"image": _image(photo), "question": np.asarray(plain(kept[i][1]))}
+
+        return Split({"answer": [plain(answer) for _, _, answer in kept]}, content)
+
+    return Original({"train": split("train"), "test": split("test")})
+
+
 def _nct_crc(folder: Path) -> Original:
     """A folder per class in two archives."""
 
@@ -289,7 +315,8 @@ def _appa_real(folder: Path) -> Original:
 
         def of_voters(column: str, read: Callable[[str], Any]) -> list[list[Any]]:
             return [
-                [None if v[column] == "-1" else read(v[column]) for v in votes[f]] for f in files
+                [None if v[column] in ("", "-1") else read(v[column]) for v in votes[f]]
+                for f in files
             ]
 
         def content(i: int) -> dict[str, np.ndarray | None]:
@@ -348,6 +375,19 @@ READERS = {
             ),
         ),
         _slake,
+    ),
+    "tysirai/VQA-RAD@v1": Reader(
+        (
+            File(
+                "VQA_RAD Dataset Public.json",
+                "https://osf.io/download/6qdas/",
+                "sha256:948b7156059b864cf72344fb10669233526b175c243e5a046d20d4201d297a95",
+            ),
+        ),
+        _vqa_rad,
+        "The images are compared with those of `VQA_RAD Image Folder` of https://osf.io/89kps/. "
+        "The mirror wrote the texts in lower case and left out 4 repeated questions; the same is "
+        "done to the official file before the comparison.",
     ),
     "tysirai/NCT-CRC-HE@v1": Reader(
         (

@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import importlib.util
 import io
+import json
 import sys
 import tarfile
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
+from zipfile import ZipFile
 
 import numpy as np
 import pytest
@@ -413,6 +415,41 @@ def test_the_checksum_or_the_size_of_the_official_page(
     out = _run(tmp_path, monkeypatch, "--issue", "7")
     step = yaml.safe_load(out.read_text(encoding="utf-8"))["checks"][0]["steps"]["files"]
     assert step["result"] == ("passed" if passed else "failed") and "note" not in step
+
+
+def test_the_votes_of_appa_real_are_joined_with_their_photo(tmp_path: Path) -> None:
+    release, more = (f.name for f in script.READERS["tysirai/APPA-REAL@v2"].files)
+    with ZipFile(tmp_path / release, "w") as a, ZipFile(tmp_path / more, "w") as b:
+        for name in script.APPA:
+            photo = f"appa-real-release/{name}/1.jpg"
+            a.writestr(photo, _png(PIXELS[0]))
+            a.writestr(f"{photo}_face.jpg", _png(PIXELS[1]))
+            a.writestr(f"appa-real-release/gt_avg_{name}.csv", "file_name,num_ratings,"
+                       "apparent_age_avg,apparent_age_std,real_age\n1.jpg,2,5.5,1,4\n")  # fmt: skip
+            a.writestr(f"appa-real-release/gt_{name}.csv", "file_name,real_age,apparent_age,"
+                       "worker_age,worker_gender\n1.jpg,4,5,-1,\n1.jpg,4,6,30,male\n")  # fmt: skip
+            b.writestr(f"allcategories_{name}.csv", "file,gender,race,makeup,time,happiness\n"
+                       "1.jpg,female,asian,makeup,oldphoto,happy\n")  # fmt: skip
+    split = script._appa_real(tmp_path).splits["valid"]
+    assert split.ids == ["valid/1.jpg"] and split.labels["apparent"] == [5.5]
+    assert split.labels["votes"] == [[5, 6]] and split.labels["voter_age"] == [[None, 30]]
+    assert split.labels["voter_gender"] == [[None, "male"]] and split.labels["race"] == ["asian"]
+    assert np.array_equal(split.content(0)["image_face"], PIXELS[1])
+
+
+def test_the_rows_of_vqa_rad_are_made_like_those_of_the_mirror(tmp_path: Path) -> None:
+    rows = [("para", f"Q{i}", "Yes") for i in range(11)]
+    rows += [("freeform", "Q0", "Yes"), ("test_para", "Q1", "Yes"), ("test_para", "Is  it ?", 3)]
+    listed = [{"phrase_type": kind, "image_name": "a.jpg", "question": q, "answer": answer}
+              for kind, q, answer in rows]  # fmt: skip
+    write(tmp_path / "VQA_RAD Dataset Public.json", json.dumps(listed))
+    write(tmp_path / "VQA_RAD Image Folder/a.jpg", _png(PIXELS[0]))
+    splits = script._vqa_rad(tmp_path).splits
+    train = [str(splits["train"].content(i)["question"]) for i in range(10)]
+    # Q0 is there once, Q1 is in the test set, so Q10 is number 9
+    assert train == ["q0", *(f"q{i}" for i in range(2, 11))]
+    assert splits["test"].labels["answer"] == ["yes", "3"]
+    assert str(splits["test"].content(1)["question"]) == "is it?"
 
 
 def test_a_photo_and_its_crop_need_no_common_moment(tmp_path: Path) -> None:
