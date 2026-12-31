@@ -804,6 +804,9 @@ train.column_names  # ["sample_id", "image", "age"]
 6. For a label with names, such as a gender, an ethnicity or a diagnosis, `classes` lists them in
    the order of the outputs of the model, which gives one probability per class. `metrics` are then
    those of single labels, such as `accuracy` and `auroc` ([protocols](protocols.md), Section 15).
+   When an image can have several of them, such as findings, `prediction` is `multilabel:probs`, the
+   label is a list of 0 and 1 in the order of `classes`, and `metrics` are `auroc_mean` and
+   `auroc_<class>` (Section 12 there).
    A sample without one of these labels stops the evaluation; `where` leaves it out.
 7. `target` can have several labels: a sample then has all of them. As a list, `[age, gender]`, they
    are only loaded. With a mapping, each label also says how it is measured:

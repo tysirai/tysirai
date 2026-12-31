@@ -1289,7 +1289,8 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
         entry.setdefault("primary", entry["metrics"][0])
     classes = entry.get("classes")
     if classes and not any(isinstance(c, int | float) for c in classes):  # else edges of an age
-        entry["multiclass"] = {"classes": entry.pop("classes")}
+        several = str(entry.get("prediction")).startswith("multilabel:")
+        entry["multilabel" if several else "multiclass"] = {"classes": entry.pop("classes")}
     elif len(card.tasks) == 1:  # with classes, the target can be another label of the card
         entry.setdefault("task", card.tasks[0])
     protocol = Protocol.parse(
