@@ -1673,9 +1673,8 @@ def _array_spec(recipe: Recipe, splits: list[TrainSplit] | None = None) -> Array
 
 
 def _data(splits: list[TrainSplit], recipe: Recipe, lists: dict[str, bytes]) -> Any:
-    from datasets import concatenate_datasets
-
     from tysirai.data.loaders import load_dataset
+    from tysirai.data.photos import joined
 
     parts = []
     for s in splits:
@@ -1685,7 +1684,7 @@ def _data(splits: list[TrainSplit], recipe: Recipe, lists: dict[str, bytes]) -> 
             text = lists[s.ids].decode("utf-8")
             rows = _select(rows, str(recipe.data.id), text, Path(s.ids).name)
         parts.append(rows)
-    return parts[0] if len(parts) == 1 else concatenate_datasets(parts)
+    return parts[0] if len(parts) == 1 else joined(parts)
 
 
 def _read_ids(recipe: Recipe, data: Any, val_data: Any) -> dict[str, bytes]:

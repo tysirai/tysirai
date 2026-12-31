@@ -16,12 +16,25 @@ from typing import Any, NoReturn
 from tysirai.catalog.cards import DatasetCard
 from tysirai.data.images import ImageDepthError
 
-__all__ = ["SOMEWHERE", "BrokenSampleError", "Place", "broken", "each_row", "raise_named"]
+__all__ = [
+    "SOMEWHERE",
+    "BrokenSampleError",
+    "Place",
+    "broken",
+    "each_row",
+    "hides_names",
+    "raise_named",
+]
 
 
 class BrokenSampleError(RuntimeError):
     """A sample cannot be read. The error of the reader is attached: as `__cause__`, or for a card
     with hidden file names as `__context__` only, which a traceback does not print."""
+
+
+def hides_names(card: DatasetCard) -> bool:
+    """Whether the card hides the names of its files."""
+    return card.files is not None and card.files.names == "hidden"
 
 
 @dataclass(frozen=True)
@@ -35,8 +48,7 @@ class Place:
 
     @classmethod
     def of(cls, card: DatasetCard, split: str) -> Place:
-        hidden = card.files is not None and card.files.names == "hidden"
-        return cls(f"{card.name}@{card.version} {split}", hidden)
+        return cls(f"{card.name}@{card.version} {split}", hides_names(card))
 
     @classmethod
     def any_of(cls, places: Iterable[Place]) -> Place:

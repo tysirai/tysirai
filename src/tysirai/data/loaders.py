@@ -54,6 +54,7 @@ from tysirai.catalog.protocols import (
 from tysirai.catalog.scanner import LISTED, Copy, Registry, verify_files, verify_split
 from tysirai.catalog.selection import Selection, split_name, whole_id
 from tysirai.catalog.tiers import Found, find_card
+from tysirai.data.broken import hides_names
 
 if TYPE_CHECKING:
     from tysirai.eval.protocol import MadeField
@@ -838,7 +839,7 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
     """A folder of images: one row per file of the split, the fields from the label reader."""
     import datasets
 
-    from tysirai.data.photos import Photo
+    from tysirai.data.photos import HiddenPhoto, Photo
 
     card, copy, split = source.card, source.copy, source.split
     variant = card.variants[copy.variant]
@@ -898,7 +899,7 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
     data = datasets.Dataset.from_dict(columns)
     for name, kind in card.media.items():
         if kind == "image" and name in names:
-            data = data.cast_column(name, Photo())
+            data = data.cast_column(name, HiddenPhoto() if hides_names(card) else Photo())
     return data.select_columns(["sample_id", *names])
 
 
@@ -907,7 +908,7 @@ def _read_records(source: SplitSource, paths: list[Path]) -> Any:
     of the split, checked like every other file, and so are the files of arrays and scans."""
     import datasets
 
-    from tysirai.data.photos import Photo
+    from tysirai.data.photos import HiddenPhoto, Photo
 
     card, copy, split = source.card, source.copy, source.split
     variant = card.variants[copy.variant]
@@ -941,7 +942,7 @@ def _read_records(source: SplitSource, paths: list[Path]) -> Any:
     data = datasets.Dataset.from_dict(columns)
     for name, kind in card.samples.media.items():
         if kind == "image" and name in variant.columns:
-            data = data.cast_column(name, Photo())
+            data = data.cast_column(name, HiddenPhoto() if hides_names(card) else Photo())
     return data.select_columns(["sample_id", *variant.columns, *more])
 
 
@@ -1128,6 +1129,8 @@ def _join(
 ) -> Any:  # fmt: skip
     import datasets
 
+    from tysirai.data.photos import joined
+
     names = [f"{card.name}@{card.version}" for card in cards]
     fields = list(dict.fromkeys(needs)) or [
         c for c in tables[0].column_names
@@ -1171,7 +1174,7 @@ def _join(
         for key, kind in casts.items():
             table = table.cast_column(key, kind)
         ready.append(table.add_column("dataset", [name] * len(table)))
-    return datasets.concatenate_datasets(ready)
+    return joined(ready)
 
 
 def _load(

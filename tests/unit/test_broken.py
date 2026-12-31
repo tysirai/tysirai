@@ -21,6 +21,7 @@ import tysirai  # noqa: E402
 from tysirai import service  # noqa: E402
 from tysirai.data.broken import BrokenSampleError, Place  # noqa: E402
 from tysirai.data.images import ImageDepthError  # noqa: E402
+from tysirai.data.photos import DamagedImageWarning, joined  # noqa: E402
 from tysirai.eval import evaluator  # noqa: E402
 
 HERE = Place("lab/Toy@v1 test")
@@ -79,6 +80,32 @@ def test_a_hidden_name_is_not_written(photos: Path, tmp_path: Path) -> None:  # 
     assert f"lab/Toy@v2 all, row {split.ids.index(name)}: cannot be read (" in str(err.value)
     assert Path(name).stem not in "".join(traceback.format_exception(err.value))
     assert isinstance(err.value.__context__, Exception)  # still there for a debugger
+
+
+def test_the_warning_for_a_cut_photo_has_no_hidden_name(
+    photos: Path,  # noqa: F811
+    tmp_path: Path,
+) -> None:
+    buffer = io.BytesIO()
+    Image.effect_noise((64, 64), 50).convert("RGB").save(buffer, "JPEG")
+    name = sorted(FILES)[1]
+    file = tmp_path / "data/toy" / name
+
+    def warned(data: Any) -> str:
+        with pytest.warns(DamagedImageWarning, match="cut short") as found:
+            list(data)
+        return " ".join(str(w.message) for w in found if w.category is DamagedImageWarning)
+
+    hidden = tysirai.open_dataset("lab/Toy@v2").split("all", fields=["image"])
+    make_card(photos, names="readable")
+    service.data_scan([tmp_path / "data"])
+    readable = tysirai.open_dataset("lab/Toy@v2").split("all", fields=["image"])
+    file.write_bytes(buffer.getvalue()[:1500])
+    assert Path(name).stem in warned(readable)
+    assert Path(name).stem not in warned(hidden)
+    for parts in ([readable, hidden], [hidden, readable]):  # a hidden name wins, in any order
+        both = joined([part.to_hf() for part in parts])
+        assert Path(name).stem not in warned(both.shuffle(seed=1))
 
 
 def test_the_evaluation_names_a_broken_image_or_clip(monkeypatch: pytest.MonkeyPatch) -> None:
