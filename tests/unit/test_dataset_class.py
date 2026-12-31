@@ -34,6 +34,7 @@ from tysirai.eval.protocol import load_protocol, protocol_names
 from tysirai.eval.suite import SuiteError, evaluate_suite
 from tysirai.hosts.base import HostError, VersionExistsError
 from tysirai.runs.combine import CombineError, join_folds
+from tysirai.runs.compare import CompareError, _value, compare_runs
 
 ID = "sample_id"
 
@@ -392,6 +393,15 @@ def test_a_cross_validation_of_one_model_and_of_one_per_fold(mine: Dataset, pool
     assert one["mae"] == pytest.approx(1.0, abs=1e-3)
     if not pooled:
         assert scores["mae_std"] == pytest.approx(1.0, abs=1e-3)
+    folds = [*joined.metrics["datasets"]]
+    assert _value(joined, load_protocol("me/pets/age@v1"), folds, "mae") == scores["mae"]
+    single = evaluate(model(1.0), "me/pets/age@v1", device="cpu")
+    if pooled:  # the statistics are of the mean of the folds, which is another number
+        with pytest.raises(CompareError, match="pools its folds"):
+            compare_runs([joined, single])  # type: ignore[list-item]
+    else:
+        (pair,) = compare_runs([joined, single], resamples=100)["pairs"]  # type: ignore[list-item]
+        assert pair["difference"] == pytest.approx(0.0, abs=1e-3)
     assert join_folds(runs).reused and len(joined.record["folds"]) == 3  # type: ignore[arg-type]
     shown = CliRunner().invoke(app, ["runs", "folds", *(r.id for r in runs if r), "--json"])
     assert json.loads(shown.stdout)["id"] == joined.id
