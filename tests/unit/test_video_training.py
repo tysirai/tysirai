@@ -644,6 +644,7 @@ def test_training_reads_the_frames_that_the_graph_keeps(
 
 
 def test_a_transform_that_draws_for_each_frame_still_gets_every_frame(tmp_path: Path) -> None:
+    pytest.importorskip("torchvision", "0.24")  # before it, GaussianNoise refuses uint8
     data = _recipe(tmp_path).data.model_dump()
     noise = {"transforms": [{"name": "GaussianNoise", "args": {}}]}
     recipe = _recipe(tmp_path, data={**data, "augment": noise})
