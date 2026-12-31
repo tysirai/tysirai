@@ -452,6 +452,63 @@ def test_the_rows_of_vqa_rad_are_made_like_those_of_the_mirror(tmp_path: Path) -
     assert str(splits["test"].content(1)["question"]) == "is it?"
 
 
+def test_the_slices_of_figshare_are_scaled_like_in_its_readme(tmp_path: Path) -> None:
+    h5py = pytest.importorskip("h5py")
+    stored = np.array([[0, 1], [2, 510]], np.int16)
+    for i, name in enumerate(script.FIGSHARE):
+        file = io.BytesIO()
+        with h5py.File(file, "w") as slices:
+            slices["cjdata/image"] = stored.T
+            slices["cjdata/label"] = np.array([[1.0 + i % 3]])
+            slices["cjdata/PID"] = np.array([[ord(c)] for c in f"P{i}"], np.uint16)
+        with ZipFile(tmp_path / name, "w") as archive:
+            archive.writestr(f"{i + 1}.mat", file.getvalue())
+    with h5py.File(tmp_path / "cvind.mat", "w") as folds:
+        folds["cvind"] = np.array([[1.0], [2.0], [1.0], [5.0]])
+    splits = script._figshare(tmp_path).splits
+    assert splits["fold1"].ids == ["P0/1.mat", "P2/3.mat"] and splits["fold3"].ids == []
+    assert splits["fold1"].labels["tumor"] == [0, 2]
+    pixels = splits["fold5"].content(0)["image"]
+    assert pixels.shape == (2, 2, 3) and pixels[..., 0].tolist() == [[0, 1], [1, 255]]  # 0.5 is 1
+
+
+def test_the_faces_of_wider_face(tmp_path: Path) -> None:
+    savemat = pytest.importorskip("scipy.io").savemat
+    names = {"train": "0--Parade/a", "val": "59--people--driving--car/b", "test": "1--Hand_Shake/c"}
+    for name, photo in names.items():
+        with ZipFile(tmp_path / f"WIDER_{name}.zip", "w") as archive:
+            archive.writestr(f"WIDER_{name}/images/{photo}.jpg", _png(PIXELS[0]))
+    lines = {
+        "train": f"{names['train']}.jpg\n0\n{'0 ' * 10}\n",
+        "val": f"{names['val']}.jpg\n2\n1 2 3 4 0 0 0 0 0 0 \n5 6 7 8 2 1 1 1 2 1 \n",
+    }
+    with ZipFile(tmp_path / "wider_face_split.zip", "w") as archive:
+        for name, text in lines.items():
+            archive.writestr(f"wider_face_split/wider_face_{name}_bbx_gt.txt", text)
+
+    def cell(value: Any) -> np.ndarray:
+        out = np.empty((1, 1), object)
+        out[0, 0] = value
+        return out
+
+    event, _, photo = names["val"].rpartition("/")
+    file = io.BytesIO()
+    savemat(file, {"event_list": cell(event), "file_list": cell(cell(photo)),
+                   "gt_list": cell(cell(np.array([[2]])))})  # fmt: skip
+    with ZipFile(tmp_path / "eval_tools.zip", "w") as archive:
+        for level in ("easy", "medium", "hard"):
+            archive.writestr(f"eval_tools/ground_truth/wider_{level}_val.mat", file.getvalue())
+    splits = script._wider(tmp_path).splits
+    assert [splits[k].labels["event"] for k in splits] == [["Parade"], ["people"], ["Hand Shake"]]
+    assert [splits[k].labels["faces"] for k in splits] == [
+        [[]],
+        [[[1, 2, 3, 4], [5, 6, 7, 8]]],
+        [None],
+    ]
+    assert splits["val"].labels["occlusion"] == [["none", "heavy"]]
+    assert [splits[k].labels["hard"] for k in splits] == [[None], [[1]], [None]]
+
+
 def test_a_photo_and_its_crop_need_no_common_moment(tmp_path: Path) -> None:
     text = "the crop is made from the photo"
     data = datasets.Dataset.from_dict(

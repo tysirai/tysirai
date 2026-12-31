@@ -181,6 +181,30 @@ UTK = {
     "part2.tar.gz": ("19vdaXVRtkP-nyxz1MYwXiFsh_m_OL72b", 458577713),
     "part3.tar.gz": ("1oj9ZWsLV2-k2idoW_nRSrLQLUP3hus3b", 56967299),
 }
+FACES = {
+    "blur": ("clear", "normal", "heavy"),
+    "expression": ("typical", "exaggerated"),
+    "illumination": ("normal", "extreme"),
+    "invalid": ("no", "yes"),
+    "occlusion": ("none", "partial", "heavy"),
+    "pose": ("typical", "atypical"),
+}
+"""The numbers of a face after its box in the label file of WIDER FACE, by its readme.txt."""
+WIDER = {
+    "WIDER_train.zip": "e23b76129c825cafae8be944f65310b2e1ba1c76885afe732f179c41e5ed6d59",
+    "WIDER_val.zip": "f9efbd09f28c5d2d884be8c0eaef3967158c866a593fc36ab0413e4b2a58a17a",
+    "WIDER_test.zip": "3b0313e11ea292ec58894b47ac4c0503b230e12540330845d70a7798241f88d3",
+}
+WIDER_AT = (
+    "https://huggingface.co/datasets/CUHK-CSE/wider_face/resolve/"
+    "db171f1b7fedf4d3453e81297ff02f9915356d19/data/"
+)
+FIGSHARE = {
+    "brainTumorDataPublic_1-766.zip": ("3381290", "74b949ad33f042e6e103523091cd1428"),
+    "brainTumorDataPublic_767-1532.zip": ("3381296", "7e8a875500d2c8a346f270538e29890e"),
+    "brainTumorDataPublic_1533-2298.zip": ("3381293", "8227bf6080cb71f15a88be8d25c79ae7"),
+    "brainTumorDataPublic_2299-3064.zip": ("3381302", "b378a80d6174e5317d59eb28430c6652"),
+}
 SLAKE_AT = (
     "https://huggingface.co/datasets/BoKelvin/SLAKE/resolve/"
     "a9083ce6c34ac3ffb17671a605962924d8a8f9e9/"
@@ -251,6 +275,39 @@ def _vqa_rad(folder: Path) -> Original:
     return Original({"train": split("train"), "test": split("test")})
 
 
+def _figshare(folder: Path) -> Original:
+    """A MATLAB file per slice, `cvind.mat` with the fold of slice 1, 2, ..., and the image as the
+    README makes it: `uint8(255/(max1-min1)*(im1-min1))`."""
+    import h5py
+
+    where: dict[int, ZipFile] = {}
+    for name in FIGSHARE:
+        archive = ZipFile(folder / name)
+        where |= {int(Path(n).stem): archive for n in archive.namelist() if n.endswith(".mat")}
+
+    def read(number: int, field: str) -> np.ndarray:
+        with h5py.File(io.BytesIO(where[number].read(f"{number}.mat"))) as file:
+            return np.asarray(file["cjdata"][field])
+
+    def pixels(number: int) -> np.ndarray:
+        stored = read(number, "image").T.astype(np.float64)  # MATLAB writes column by column
+        scaled = 255 / (stored.max() - stored.min()) * (stored - stored.min())
+        # MATLAB rounds a half up
+        return np.repeat(np.floor(scaled + 0.5).astype(np.uint8)[..., None], 3, axis=2)
+
+    def split(fold: int) -> Split:
+        numbers = [i + 1 for i, f in enumerate(folds) if f == fold]
+        patients = ["".join(map(chr, read(n, "PID").ravel())) for n in numbers]
+        labels = [int(read(n, "label").item()) - 1 for n in numbers]
+        ids = [f"{p}/{n}.mat" for p, n in zip(patients, numbers, strict=True)]
+        return Split({"tumor": labels}, lambda i: {"image": pixels(numbers[i])}, ids)
+
+    with h5py.File(folder / "cvind.mat") as file:
+        folds = np.asarray(file["cvind"]).ravel().tolist()
+    names = ["meningioma", "glioma", "pituitary tumor"]
+    return Original({f"fold{k}": split(k) for k in range(1, 6)}, {"tumor": names})
+
+
 def _nct_crc(folder: Path) -> Original:
     """A folder per class in two archives."""
 
@@ -261,6 +318,60 @@ def _nct_crc(folder: Path) -> Original:
         return Split({"tissue": labels}, lambda i: {"image": _image(archive.read(ids[i]))}, ids)
 
     return Original({"train": split("NCT-CRC-HE-100K"), "test": split("CRC-VAL-HE-7K")})
+
+
+def _wider(folder: Path) -> Original:
+    """The label file has a name, the number of faces and a line per face: x, y, w, h, then six
+    numbers. A photo without a face has one line of zeros. The lists of the Easy, Medium and Hard
+    faces count from 1."""
+    from scipy.io import loadmat
+
+    with ZipFile(folder / "wider_face_split.zip") as archive:
+        lines = {
+            name: archive.read(f"wider_face_split/wider_face_{name}_bbx_gt.txt")
+            .decode()
+            .split("\n")
+            for name in ("train", "val")
+        }
+    subsets: dict[str, dict[str, list[int]]] = {}
+    with ZipFile(folder / "eval_tools.zip") as archive:
+        for level in ("easy", "medium", "hard"):
+            data = archive.read(f"eval_tools/ground_truth/wider_{level}_val.mat")
+            found = loadmat(io.BytesIO(data))
+            events = zip(found["event_list"], found["file_list"], found["gt_list"], strict=True)
+            subsets[level] = {
+                f"{event[0].item()}/{name[0].item()}.jpg": [int(i) - 1 for i in kept[0].ravel()]
+                for event, names, lists in events
+                for name, kept in zip(names[0], lists[0], strict=True)
+            }
+
+    def faces(name: str) -> dict[str, list[list[int]]]:
+        out, rest = {}, iter(line.strip() for line in lines[name])
+        for photo in rest:
+            if photo:
+                n = int(next(rest))
+                rows = [[int(v) for v in next(rest).split()] for _ in range(max(n, 1))]
+                out[photo] = rows[:n]
+        return out
+
+    def split(name: str) -> Split:
+        archive = ZipFile(folder / f"WIDER_{name}.zip")
+        ids = [n for n in archive.namelist() if n.endswith(".jpg")]
+        photos = [n.split("/images/")[1] for n in ids]
+        known = faces(name) if name in lines else {}
+        rows = [known.get(photo) for photo in photos]
+        labels: dict[str, list[Any]] = {
+            # 59--people--driving--car is `people` in the card
+            "event": [photo.split("--")[1].split("/")[0].replace("_", " ") for photo in photos],
+            "faces": [of and [face[:4] for face in of] for of in rows],
+        }
+        for place, (layer, meanings) in enumerate(FACES.items(), start=4):
+            labels[layer] = [of and [meanings[face[place]] for face in of] for of in rows]
+        for level, lists in subsets.items():
+            labels[level] = [lists[photo] if name == "val" else None for photo in photos]
+        return Split(labels, lambda i: {"image": _image(archive.read(ids[i]))}, ids)
+
+    return Original({name: split(name) for name in ("train", "val", "test")})
 
 
 def _nih(folder: Path) -> Original:
@@ -389,6 +500,16 @@ READERS = {
         "The mirror wrote the texts in lower case and left out 4 repeated questions; the same is "
         "done to the official file before the comparison.",
     ),
+    "tysirai/Figshare-Brain-Tumor@v1": Reader(
+        tuple(
+            File(name, f"https://ndownloader.figshare.com/files/{key}", f"md5:{md5}")
+            for name, (key, md5) in {
+                **FIGSHARE,
+                "cvind.mat": ("7005344", "5ea82eb3212c9fcb84290ccf0beb486d"),
+            }.items()
+        ),
+        _figshare,
+    ),
     "tysirai/NCT-CRC-HE@v1": Reader(
         (
             File(
@@ -412,6 +533,22 @@ READERS = {
             File("test_list.txt"),
         ),
         _nih,
+    ),
+    "tysirai/WIDER-FACE@v2": Reader(
+        (
+            *(File(n, f"{WIDER_AT}{n}", f"sha256:{sha256}") for n, sha256 in WIDER.items()),
+            File(
+                "wider_face_split.zip",
+                "http://shuoyang1213.me/WIDERFACE/support/bbx_annotation/wider_face_split.zip",
+                size=3591642,
+            ),
+            File(
+                "eval_tools.zip",
+                "http://shuoyang1213.me/WIDERFACE/support/eval_script/eval_tools.zip",
+                size=8447003,
+            ),
+        ),
+        _wider,
     ),
     "tysirai/UTKFace@v2": Reader(
         tuple(
