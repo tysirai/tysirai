@@ -52,9 +52,9 @@ from tysirai.data.loaders import (
     _group,
     _load_one,
     contents,
+    iter_rows,
     load_set,
     read_column,
-    read_rows,
 )
 
 if TYPE_CHECKING:
@@ -255,7 +255,7 @@ class Split:
     def _labels(self) -> Iterator[_Labels]:
         media = tuple(self._media)
         plain = self._data.select_columns([n for n in self._data.column_names if n not in media])
-        for row in read_rows(plain):
+        for row in iter_rows(plain):
             labels = _Labels(row)
             labels.media = media
             yield labels

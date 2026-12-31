@@ -374,7 +374,7 @@ def _group(card: DatasetCard, sample_id: str) -> str:
         raise DataNotFoundError(f"{card.name}: {exc}") from None
 
 
-def read_rows(data: Any) -> Iterator[dict[str, Any]]:
+def iter_rows(data: Any) -> Iterator[dict[str, Any]]:
     """The rows of a table without media. They are read many at once: one by one, `datasets` takes
     about eight times as long."""
     for table in data.with_format("arrow").iter(10_000):
@@ -382,8 +382,8 @@ def read_rows(data: Any) -> Iterator[dict[str, Any]]:
 
 
 def read_column(data: Any, name: str) -> list[Any]:
-    """A column without media, read as `read_rows` does."""
-    return [row[name] for row in read_rows(data.select_columns([name]))]
+    """A column without media, read as `iter_rows` does."""
+    return [row[name] for row in iter_rows(data.select_columns([name]))]
 
 
 def _choose(source: SplitSource, rule: Selection, registry: Registry) -> frozenset[str]:
@@ -404,7 +404,7 @@ def _choose(source: SplitSource, rule: Selection, registry: Registry) -> frozens
         }
     ids = [
         str(row["sample_id"])
-        for row in read_rows(data.select_columns(["sample_id", *rule.where]))
+        for row in iter_rows(data.select_columns(["sample_id", *rule.where]))
         if rule.fits(row) and (taken is None or _whole(rule, row["sample_id"]) in taken)
     ]
     if not ids:

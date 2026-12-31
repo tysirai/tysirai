@@ -28,7 +28,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.data.dataset import Dataset, Split
-from tysirai.data.loaders import read_column, read_rows
+from tysirai.data.loaders import iter_rows, read_column
 from tysirai.data.share import FolderDatasets, HuggingFaceDatasets
 from tysirai.eval.evaluator import evaluate
 from tysirai.eval.protocol import load_protocol, protocol_names
@@ -124,7 +124,7 @@ def test_rows_read_at_once_are_the_rows_one_by_one() -> None:
         }
     )
     for table in (data, data.shuffle(seed=1), data.select([]), data.select(range(3, 50, 7))):
-        assert list(read_rows(table)) == list(table)
+        assert list(iter_rows(table)) == list(table)
         assert read_column(table, "many") == list(table["many"])
 
 
