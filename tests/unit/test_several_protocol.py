@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import warnings
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -206,6 +207,34 @@ def test_several_labels_and_a_class_that_a_dataset_does_not_have(both: SeveralPr
     (listed / "protocols/face").mkdir(parents=True, exist_ok=True)
     (listed / "protocols/face" / path.name).write_bytes(path.read_bytes())
     assert set(names) <= set(service._catalog_protocols())
+
+
+def test_a_dataset_without_a_class_is_joined_for_training(two: dict[str, Any]) -> None:
+    """The cards name other values, and the protocol says so with `lacks`."""
+    b = {"train": table(range(25, 45), ["White", "Black"]),
+         "test": table(range(15, 25), ["White", "Black"])}  # fmt: skip
+    Dataset.from_hf(datasets.DatasetDict(b), name="me/c")
+    for key, name in (("A", "a"), ("B", "c")):  # `from_hf` gives text without `values`
+        two[key] |= {"dataset": f"me/{name}@v1"}
+        two[key].pop("fields", None)
+    p = new_protocol(
+        "face/race@v1", datasets=two, inputs={"images": "image"}, target="race", **RACE
+    )
+    assert p.check() == []
+    for source, names in zip(
+        p.members.values(), (RACE["classes"], ["White", "Black"]), strict=True
+    ):
+        source.found.card.layers["race"].values = {n: n for n in names}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", IdenticalFilesWarning)
+        assert {*p.data("train")["race"]} == {*RACE["classes"]}
+        p.members["B"].found.card.layers["race"].values = {"White": "caucasian", "Black": "Black"}
+        with pytest.raises(ProtocolError, match="caucasian"):
+            p.data("train")
+        p.members["B"].found.card.layers["race"].values = None
+        p.members["B"].found.card.layers["race"].type = "face.other"
+        with pytest.raises(ValueError, match="not the same label"):
+            p.data("train")
 
 
 def test_a_missing_class_is_named(both: SeveralProtocol) -> None:

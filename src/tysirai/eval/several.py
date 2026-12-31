@@ -256,7 +256,20 @@ class SeveralProtocol:
         sources = [self.members[key] for key in keys]
         fields = returned(sources[0])
         types = [_types(source.found, fields) for source in sources]
-        return _join(tables, [s.found.card for s in sources], fields, types, frozenset())
+        cards = [source.found.card for source in sources]
+        # the cards may name other values (`lacks`): the classes of the protocol decide
+        declared = {k: c for k, c in _classes(sources[0].entry).items() if c}
+        for label, classes in declared.items():
+            named = {c.name: {*(c.layers[label].values or {}).values()}
+                     for c in cards if label in c.layers}  # fmt: skip
+            outside = {n: sorted(v - {*classes}) for n, v in named.items() if v - {*classes}}
+            if outside and len({*map(frozenset, named.values())}) > 1:
+                raise ProtocolError(
+                    [f"{label}: not in classes {classes}: {outside}; translate them with `fields`"],
+                    self.name,
+                )
+        same = frozenset(k for k in declared if len({of[k] for of in types if k in of}) < 2)
+        return _join(tables, cards, fields, types, same)
 
     def _files(self, key: str, part: str) -> dict[str, str | None]:
         """The SHA-256 of the image of each sample of a set; None for a sample without one."""
@@ -370,15 +383,22 @@ class SeveralProtocol:
         return self.name
 
 
+def _classes(entry: dict[str, Any]) -> dict[str, list[str]]:
+    """The classes of each label; [] for a label without classes."""
+    target = entry.get("target")
+    known = target if isinstance(target, dict) else {str(target): entry}
+    return {k: (own or {}).get("classes") or entry.get("classes") or [] for k, own in known.items()}
+
+
 def _lacks(block: dict[str, Any], entry: dict[str, Any]) -> dict[str, list[str]]:
-    given, target = block.get("lacks") or {}, entry.get("target")
+    given = block.get("lacks") or {}
     if not isinstance(given, dict) or not all(isinstance(v, list) for v in given.values()):
         raise ValueError("lacks: write the classes of a label, {race: [Indian]}")
-    known = target if isinstance(target, dict) else {str(target): entry}
+    known = _classes(entry)
     for label, classes in given.items():
         if label not in known:
             raise ValueError(f"lacks: no label {label!r}; it has {[*known]}")
-        has = (known[label] or {}).get("classes") or entry.get("classes") or []
+        has = known[label]
         if wrong := [c for c in classes if c not in has]:
             raise ValueError(f"lacks: {label}: {wrong} is not in classes {has}")
     return {label: list(classes) for label, classes in given.items()}
