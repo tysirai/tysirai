@@ -877,6 +877,46 @@ def test_a_batch_read_ahead_gives_the_same_training(tmp_path: Path) -> None:
     assert all(torch.equal(a[k], b[k]) for k in a)
 
 
+def test_a_resume_with_a_random_transform_is_exact(tmp_path: Path) -> None:
+    graph = {
+        "schema": "graph/1", "inputs": {"images": "image"},
+        "nodes": {
+            "prepare": {"type": "cls.ImagePreprocess@1", "args": {"resize": 4, "crop": 4},
+                        "inputs": {"images": "images"}},
+            "flat": {"type": "torch.nn.Flatten", "inputs": {"x": "prepare:pixels"}},
+            "head": {"type": "cls.LinearHead@1", "args": {"in_features": 48, "num_classes": 3},
+                     "inputs": {"features": "flat:out"}},
+        },
+        "outputs": {"logits": "head:logits"},
+    }  # fmt: skip
+    recipe = _recipe(
+        tmp_path, steps=6, loss={"type": "cross_entropy", "logits": "head:logits"},
+        data={"train": [{"dataset": "toy/T@v1", "split": "train"}], "target": "label"},
+    )  # fmt: skip
+    (tmp_path / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+
+    def rows(labels: list[int]) -> Any:
+        def darker(batch: dict[str, Any]) -> dict[str, Any]:  # the check of the labels draws too
+            made = [np.uint8(np.array(i) * float(torch.rand(()))) for i in batch["image"]]
+            return {"image": [PIL.fromarray(i) for i in made], "label": batch["label"]}
+
+        images = [PIL.new("RGB", (4, 4), (80 * (i % 3), 90, 120)) for i in range(len(labels))]
+        return datasets.Dataset.from_dict({"image": images, "label": labels}).with_transform(darker)
+
+    data = rows([0, 1, 2] * 8)
+    whole = train(recipe, tmp_path / "whole", data=data, device="cpu")
+    for out in ("parts", "wrong"):
+        train(recipe, tmp_path / out, data=data, device="cpu", stop_after=3)
+    parts = train(recipe, tmp_path / "parts", data=data, device="cpu", resume=True)
+    assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
+    a = GraphModel.from_pretrained(whole).state_dict()
+    b = GraphModel.from_pretrained(parts).state_dict()
+    assert all(torch.equal(a[k], b[k]) for k in a)
+    with pytest.raises(TrainingError, match="row 23: label 7 does not fit"):
+        train(recipe, tmp_path / "wrong", data=rows([0, 1, 2] * 7 + [0, 1, 7]), device="cpu",
+              resume=True)  # fmt: skip
+
+
 def test_order_pair_gives_each_seed_and_epoch_its_own_order(tmp_path: Path) -> None:
     from tysirai.train.trainer import _order_seed
 

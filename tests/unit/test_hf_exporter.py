@@ -258,7 +258,8 @@ def _example_card(card: ModelCard, name: str, task: str, **inputs: str) -> Model
     [
         ("CRNN-STR", "str/recognition", "str/word.png"),
         ("YuNet-FaceDet", "face/detection", "face/portrait.jpg"),
-        ("ResNet18-CIFAR-100", "image-classification", "cifar/cat.jpg"),
+        ("ResNet18-CIFAR-10", "image-classification", "cifar/cat.jpg"),
+        ("ResNet18-CIFAR-100", "image-classification", "cifar/leopard.jpg"),
         ("Virchow", "medical/histopathology/embedding", "histo/colon.png"),
         ("Virchow-NCT-CRC", "medical/classification/multiclass", "histo/colon.png"),
         ("Virchow-PCam", "medical/classification/multiclass", "histo/lymph-node.png"),
@@ -282,8 +283,9 @@ def test_example_loads_the_image_of_the_topic(
     ast.parse(code)
     assert ("urlopen" in code) == (image is not None)
     if image is not None:
-        assert f"/tysirai/examples/samples-v1/samples/{image}" in code
-        assert "/blob/samples-v1/samples/README.md" in text  # CC BY: where the credit is
+        tag = "samples-v2" if image == "cifar/leopard.jpg" else "samples-v1"
+        assert f"/tysirai/examples/{tag}/samples/{image}" in code
+        assert f"/blob/{tag}/samples/README.md" in text  # CC BY: where the credit is
     assert ("not a diagnosis" in text) == (image is not None and task.startswith("medical/"))
     assert check_readme(text, shown) == []
 
@@ -754,6 +756,9 @@ def test_the_training_section_of_a_probe(card: ModelCard) -> None:
         and "1,920 rows" in text
     )
     assert "10% of the training rows; 100 rows, `balanced_accuracy` 0.9123" in text
+    folds = _probe_training(card)
+    folds["recipe"] |= {"folds": 5, "holdout_group": "card"}
+    assert "5 folds of the training rows, whole groups; 100" in training_section(folds, card)
     assert "did not record a commit" in text and f"blob/{'a' * 40}/" in text
     assert "local copy" not in text and "in place of" not in text
     changed = _probe_training(
@@ -788,3 +793,15 @@ def test_a_probe_record_names_no_local_encoder(card: ModelCard) -> None:
     record["recipe"]["model"] = "file:///data/staged/FLAIR"
     with pytest.raises(ValueError, match="local sources"):
         training_section(record, card)
+
+
+def test_the_output_of_a_run_stays_only_with_its_example(card: ModelCard) -> None:
+    from tysirai.hosts.exporters.huggingface import keep_output, with_output
+
+    page = export_readme(card)
+    shown = with_output(page, "\n### Output\n\n```text\nlabel  [0]\n```\n")
+    assert shown.count("### Output") == 1 and check_readme(shown, card) == []
+    assert keep_output(page, shown) == shown  # generated again, for example with new results
+    assert keep_output(page, page) == keep_output(page, None) == page
+    newer = export_readme(card.model_copy(update={"version": "v9"}))
+    assert keep_output(newer, shown) == newer  # the output of another version

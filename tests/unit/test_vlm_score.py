@@ -340,3 +340,26 @@ def test_the_new_outputs_without_an_image() -> None:
     assert (found["probs"].shape, found["mass"].shape, found["first"]) == ((0, 2), (0, 2), [])
     found = ChoiceScore2(TINY, TINY_REVISION, CHOICE_QUESTION, ["cat", "dog"])(images=none)
     assert (found["probs"].shape, found["mass"].shape, found["first"]) == ((0, 2), (0,), [])
+
+
+def test_a_sample_without_a_prediction_has_no_mass(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The prefix found nothing for the second sample, so its answer is not scored."""
+    from types import SimpleNamespace
+
+    from tysirai.eval import evaluator
+
+    def predict(*args: Any) -> Any:
+        args[-1].update({0: {"mass": 0.9}, 1: {"mass": 0.1}})
+        return [[0.2, 0.8], [0.6, 0.4]], [True, False], None
+
+    monkeypatch.setattr(evaluator, "_predict_scores", predict)
+    protocol = SimpleNamespace(
+        target="y", is_multiclass=True, prefix_found=True, class_numbers=lambda labels: labels
+    )
+    batch: Any = SimpleNamespace(
+        model=None, protocol=protocol, media=[], device=None, prefix=None, cache=None,
+        rows={"sample_id": ["a", "b"], "y": [1, 0]}, asked={},
+    )  # fmt: skip
+    records, _ = evaluator._records_scores(batch)
+    assert [r["prediction"] for r in records] == [[0.2, 0.8], None]
+    assert batch.asked == {0: {"mass": 0.9}}

@@ -47,11 +47,11 @@ Packages can add types with `tysirai.core.graph.register_input_type`.
 ```
 
 1. `type` is one of:
-   - a registered node type with its version, `namespace.Name@version`;
-   - a dotted path to a `torch.nn.Module` class or a factory function, for example
+    - a registered node type with its version, `namespace.Name@version`;
+    - a dotted path to a `torch.nn.Module` class or a factory function, for example
      `torch.nn.Linear` or `timm.create_model` (with `"build": "factory"`). Plain modules get
      the default signature: one input `x`, one output `out`;
-   - `graph`, with a `source`, for a published component (Section 9) or a
+    - `graph`, with a `source`, for a published component (Section 9) or a
      module of this machine (Section 9.2).
 2. `args` are the constructor arguments. Their names must be parameters of the constructor, and a value must have the type of its parameter when the type is a plain one (`int`, `float`, `bool`, `str`, or one of them or `null`): `"16"`, `3.5` and `true` are refused for an `int`, and an integer is taken for a `float`. A value that the constructor still refuses stops the build with the name of the node (`nodes.drop (torch.nn.Dropout): cannot be built: ...`).
 3. `inputs` binds each input port of the node to a graph input name or to `node:port`.

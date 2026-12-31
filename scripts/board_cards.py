@@ -63,6 +63,7 @@ from tysirai.hosts.exporters.huggingface import (
     TRAINING_NAME,
     board_results,
     export_readme,
+    keep_output,
 )
 from tysirai.hosts.integrity import HOST_MANIFEST, sha256_file
 from tysirai.models.cards import CARD_NAME, ModelCard
@@ -194,11 +195,12 @@ def main() -> None:
             training = None if training_text is None else json.loads(training_text)
             if training_text is not None and not isinstance(training, dict):  # e.g. null
                 raise ValueError(f"{TRAINING_NAME} is not a training record")
-            readme = export_readme(card, results, training)
+            old = _text(model, README_NAME, head)
+            readme = keep_output(export_readme(card, results, training), old)
         except (ValueError, RecursionError, OverflowError) as exc:  # a record that is not valid
             print(f"skip {model}: {exc}")
             return "skipped"
-        if _text(model, README_NAME, head) == readme:
+        if old == readme:
             print(f"same {model}")
             return "same"
         HubCard(readme).validate()  # the Hub's own check of the metadata, before any write

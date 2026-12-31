@@ -24,6 +24,13 @@ Gives every clip `num_frames` frames. A longer clip keeps the frames at
 An empty clip is refused with an error that names it. An empty batch is a `(0, T, 3, H, W)`
 tensor; an empty list is refused, since it has no frame size.
 
+When this node (or several, with the same `num_frames`) is all that reads the clips of a graph,
+evaluation and training turn only the frames it keeps into pixels, so the memory of a clip
+follows `num_frames` and not its length. The output is the same. Every frame is still kept when
+another node reads the clip too, and in training with `augment.transforms`, since some
+transforms draw a value for each frame. A node of your own asks for the same with
+`keeps_frames = {"video": "num_frames"}`, if it keeps the frames named above.
+
 ## 2. `video.VideoMAEProcessor@1`
 
 `transformers.VideoMAEImageProcessorPil` on every frame: the shortest edge resized to `size`

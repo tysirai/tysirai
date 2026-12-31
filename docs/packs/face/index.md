@@ -147,6 +147,24 @@ were trained on WIDER FACE train (CC BY-NC-ND 4.0).
 }
 ```
 
+The published model `tysirai/YuNet-FaceCrop@v1` gives the same crops, as a stack of
+`tysirai/YuNet-FaceDet@v2`, `face.KeepOne@1` and `face.Align5@1`. It has the outputs `faces`,
+`found` and `landmarks`, and the settings of the detector can be changed when it is loaded:
+
+```python
+import tysirai
+
+crop = tysirai.load("tysirai/YuNet-FaceCrop@v1")
+out = crop(images=[image])  # RGB, uint8, 3 x H x W
+strict = tysirai.load("tysirai/YuNet-FaceCrop@v1", overrides={"det__detect.score_threshold": 0.8})
+```
+
+1. `tysirai/YuNet-FaceDet@v2` has the weights and the outputs of `v1`; its `score_threshold`,
+   `nms_threshold` and `max_size` can be set by a stack.
+2. Both were compared on 2,009 photos of UTKFace, on a CPU: every crop is identical to the one of
+   the graph above, and every output of `v2` to the one of `v1`.
+3. The age protocols keep the graph above.
+
 ## 6. Licenses
 
 | Part | License | Source |

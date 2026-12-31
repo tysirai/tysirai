@@ -21,7 +21,7 @@ from typing import Any
 import numpy as np
 import torch
 
-from tysirai.catalog.cards import ArraySpec
+from tysirai.catalog.cards import ArraySpec, LidarSensor
 
 __all__ = ["ArrayError", "array_meaning", "compare_meanings", "read_array", "read_point_labels"]
 
@@ -53,9 +53,26 @@ def read_array(value: Any, spec: ArraySpec, name: str = "array") -> torch.Tensor
 
 def array_meaning(spec: ArraySpec) -> dict[str, Any]:
     """What the values of `read_array` mean, whatever the stored type and the scale: the unit (or
-    the `fields` with theirs) and the value of a missing cell. For `arrays` of `training.json`."""
+    the `fields` with theirs), the value of a missing cell, and the `sensor` of a lidar scan. For
+    `arrays` of `training.json`."""
     unit = {"unit": spec.unit} if spec.fields is None else {"fields": dict(spec.fields)}
-    return {**unit, "missing": spec.missing}
+    sensor = {} if spec.sensor is None else {"sensor": sensor_meaning(spec.sensor)}
+    return {**unit, "missing": spec.missing, **sensor}
+
+
+def sensor_meaning(sensor: LidarSensor) -> dict[str, Any]:
+    """What makes two lidars differ, for models that convert scans to range images: the beams,
+    their start, the way to find the row and the pose. The width, the edges and the range of the
+    image are a choice of the model."""
+    angles, heights = sensor.angles(), sensor.heights
+    if heights is None and "heights" not in (sensor.per_sample or {}):
+        heights = [0.0] * len(angles)  # the default, so it is the same as heights of 0
+    return {
+        "beams": angles or None,
+        "heights": heights or None,
+        "rows": sensor.model_dump(mode="json").get("rows"),
+        "pose": sensor.pose,
+    }
 
 
 def compare_meanings(
@@ -78,6 +95,12 @@ def compare_meanings(
         pairs.append(("unit" if name is None else f"unit of {name}", a, b))
         if was != now:
             unknown.append(f"field {was!r} in the training, {now!r} here")
+    if known := trained.get("sensor"):  # recorded for a model with a lidar node only
+        here = tested.get("sensor")
+        if here is None:
+            wrong.append("the card does not describe the sensor")
+        else:
+            wrong += [f"{k} of the sensor differ" for k in known if known[k] != here.get(k)]
     for what, a, b in pairs:
         if a != b:
             said = f"{what} {a!r} in the training, {b!r} here"

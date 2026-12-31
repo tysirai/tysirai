@@ -22,6 +22,8 @@ the samples of `tysirai/examples` that fit the model: `EXAMPLES`), and lists the
 interface, the lineage, the models loaded from other repositories (with their commit and
 license), the licenses, the notes and the fidelity tolerances.
 `check_readme` reports every disagreement between a README and its card.
+A page may show what a run of its example gave, in the section `### Output` after the example. The
+card does not know it, so `keep_output` carries it over when the page is generated again.
 
 `export_dataset_readme` does the same for a dataset card (`card.yaml`): a dataset repository of
 TysirAI holds the card and this README, never the data.
@@ -205,11 +207,15 @@ name in the tags and in `model-index`."""
 EXAMPLE_TAG = "samples-v1"
 """Tag of `tysirai/examples` at which the usage example reads its files: a fixed tag, so that a
 changed set of samples never changes or breaks a page."""
+LATER_TAGS = {"cifar/leopard.jpg": "samples-v2"}
+"""The tag of a file added after `EXAMPLE_TAG`, so that the pages of the other files stay as they
+are."""
 EXAMPLES: tuple[tuple[str, dict[str, str | list[str]]], ...] = (
     (r"str/recognition .*", {"images": "str/word.png"}),
     (r"face/detection .*", {"images": "face/portrait.jpg"}),
     (r"face/age/\w+ .*", {"images": "face/face.png"}),
-    (r"image-classification .*-CIFAR-100?", {"images": "cifar/cat.jpg"}),
+    (r"image-classification .*-CIFAR-10", {"images": "cifar/cat.jpg"}),
+    (r"image-classification .*-CIFAR-100", {"images": "cifar/leopard.jpg"}),  # it has no cat
     (r"medical/chest_xray/embedding .*", {"images": "cxr/chest-pa.jpg"}),
     (r"medical/histopathology/embedding .*", {"images": "histo/colon.png"}),
     (r"medical/retina/embedding .*", {"images": "retina/normal.jpg"}),
@@ -339,6 +345,39 @@ def export_readme(
     if training is not None:
         body += "\n" + training_section(training, card)
     return f"---\n{data.to_yaml()}\n---\n\n{body}"
+
+
+_INTERFACE = "\n## Interface\n"
+_OUTPUT = re.compile(r"\n### Output\n(?:(?!#{1,3} |```).*\n|```.*\n(?:(?!```).*\n)*```\n)*")
+"""The section up to the next heading of its level or above, outside a code block."""
+
+
+def split_output(readme: str) -> tuple[str, str]:
+    """A README without its section `### Output`, and that section (empty without one)."""
+    before, interface, after = readme.partition(_INTERFACE)
+    found = _OUTPUT.search(before)
+    if found is None:
+        return readme, ""
+    section = found[0].rstrip("\n") + "\n"  # the blank line belongs to what follows
+    return before.replace(section, "", 1) + interface + after, section
+
+
+def with_output(readme: str, section: str) -> str:
+    """The README with `section` (as `split_output` gives it) in place of its own."""
+    before, interface, after = split_output(readme)[0].partition(_INTERFACE)
+    return before + section + interface + after
+
+
+def keep_output(readme: str, old: str | None) -> str:
+    """The newly generated `readme` with the section `### Output` of the `old` one, when both
+    show the same example: an output of another version or input says nothing about this one."""
+
+    def example(text: str) -> str:
+        return split_output(text)[0].partition(_INTERFACE)[0].partition("```python\n")[2]
+
+    if old is None or example(old) != example(readme):
+        return readme
+    return with_output(readme, split_output(old)[1])
 
 
 _USED = {
@@ -487,7 +526,8 @@ def _probe_section(record: dict[str, Any], commit: str) -> str:
         return ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in chosen)
 
     unit = ", whole groups" if recipe.holdout_group else ""
-    chosen_on = splits(recipe.data.val) or f"{recipe.holdout:.0%} of the training rows{unit}"
+    held = f"{recipe.folds} folds" if recipe.folds else f"{recipe.holdout:.0%}"
+    chosen_on = splits(recipe.data.val) or f"{held} of the training rows{unit}"
     rows = [
         ("Training data", f"{splits(recipe.data.train)}; {fit['train_rows']:,} rows"),
         ("Encoder", f"{_code(recipe.model)}, frozen; features {_code(recipe.features)}"),
@@ -667,7 +707,8 @@ def check_readme(text: str, card: ModelCard, training: dict[str, Any] | None = N
     for key in ("license_name", "datasets"):
         if key in found and key not in readme_metadata(card):
             problems.append(f"{README_NAME}: {key} is not in the card")
-    body = HubCard(text.replace("\r\n", "\n")).text  # a README saved with CRLF as well
+    # a README saved with CRLF as well; the output of a run is not in the card
+    body = split_output(HubCard(text.replace("\r\n", "\n")).text)[0]
     end = "\n" + training_section(training, card) if training is not None else ""
     # a page written before the examples had their inputs shows the call alone
     wants = [_normalize(_body(card, call_only=old) + end) for old in (False, True)]
@@ -801,8 +842,11 @@ def _example(card: ModelCard, *, call_only: bool = False) -> list[str]:
     given = None if call_only else _example_inputs(card)
     if given is None:
         return ["```python", "import tysirai", "", load, *_usage(card)]
-    base = f"https://raw.githubusercontent.com/tysirai/examples/{EXAMPLE_TAG}/samples"
-    page = f"https://github.com/tysirai/examples/blob/{EXAMPLE_TAG}/samples"
+    files = [value for value in given.values() if isinstance(value, str)]
+    # one tag per page: every file of an older tag is in the later ones too
+    tag = max((LATER_TAGS.get(file, EXAMPLE_TAG) for file in files), default=EXAMPLE_TAG)
+    base = f"https://raw.githubusercontent.com/tysirai/examples/{tag}/samples"
+    page = f"https://github.com/tysirai/examples/blob/{tag}/samples"
     imports: set[str] = set()
     read = []
     for name, value in given.items():
@@ -812,7 +856,6 @@ def _example(card: ModelCard, *, call_only: bool = False) -> list[str]:
             read += [f'url = "{base}/{value}"', line.format(name=name)]
         else:
             read.append(f"{name} = {json.dumps(value)}")
-    files = [value for value in given.values() if isinstance(value, str)]
     lines = ["```python", *(["from urllib.request import urlopen", ""] if files else [])]
     lines += ["import tysirai", *sorted(imports), "", *read, "", load, *_usage(card)]
     about = [f"Input file: [{file}]({page}/{file})." for file in dict.fromkeys(files)]

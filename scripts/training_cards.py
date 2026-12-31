@@ -54,6 +54,7 @@ from tysirai.hosts.exporters.huggingface import (
     TRAINING_NAME,
     TRAINING_SCHEMA,
     export_readme,
+    keep_output,
     training_section,
 )
 from tysirai.hosts.integrity import HOST_MANIFEST, sha256_file
@@ -268,7 +269,7 @@ def main() -> None:
                 )
     old = _text(args.model, README_NAME, head)
     results = HubCard(old).data.eval_results if old else None  # the board results, kept
-    readme = export_readme(card, results or None, doc)
+    readme = keep_output(export_readme(card, results or None, doc), old)
     HubCard(readme).validate()
     if not args.apply:
         print(section)

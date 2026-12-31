@@ -21,13 +21,13 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, ClassVar
 
-import numpy as np
 import torch
 from torch import nn
 
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, register_tag
+from tysirai.data.video import kept_frames
 
 __all__ = [
     "R3D18",
@@ -57,7 +57,7 @@ def sample_or_pad(clip: torch.Tensor, num_frames: int) -> torch.Tensor:
     if count == 0:
         raise ValueError("an empty clip has no frame to sample or repeat")
     if count >= num_frames:
-        return clip[torch.from_numpy(np.linspace(0, count - 1, num_frames, dtype=int))]
+        return clip[torch.from_numpy(kept_frames(count, num_frames))]
     return torch.cat([clip, clip[-1:].expand(num_frames - count, *clip.shape[1:])])
 
 
@@ -73,6 +73,7 @@ class SampleOrPad(Node):
     }
     sizes: ClassVar[dict[str, str]] = {"N": "num_frames"}
     ragged: ClassVar[frozenset[str]] = frozenset({"video"})
+    keeps_frames: ClassVar[dict[str, str]] = {"video": "num_frames"}
 
     def __init__(self, num_frames: int = 16, size: list[int] | None = None) -> None:
         super().__init__()

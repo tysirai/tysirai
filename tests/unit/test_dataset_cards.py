@@ -185,13 +185,16 @@ def test_catalog() -> None:
     assert sum(n.endswith("-STR") for n in cards) == 13
     # the personal data by the first part of a task; a card can have several tasks (#891)
     personal = {"face": "faces", "video": "faces", "medical": "health", "audio": "voice"}
+    # tasks without a pack of their own have the plain names of tasks.yaml (tysirai/catalog)
+    listed = yaml.safe_load((ROOT / "catalog" / "tasks.yaml").read_text(encoding="utf-8"))
+    named = {task["name"] for task in listed["tasks"]}
     task_endings = ("-Age", "-Detection", "-Seg", "-Kinship", "-Cls", "-VQA", "-Blink")
     for name, card in cards.items():
         assert name.startswith("tysirai/"), name
         assert not name.endswith(task_endings), f"{name}: a card has the name of the dataset only"
         for task in card.tasks:
             domain = task.partition("/")[0]
-            assert domain in {*personal, "str", "image-classification"}, f"{name}: {task}"
+            assert task in named or domain in {*personal, "str"}, f"{name}: {task}"
             if domain in personal:
                 assert personal[domain] in card.governance.personal_data, name
         # cards name only official sources, but for the Hub copies of HUB_VARIANTS

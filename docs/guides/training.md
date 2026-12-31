@@ -126,7 +126,7 @@ select: {metric: f1, mode: max}
 seeds: [42, 43, 44, 45, 46]
 ```
 
-1. **Clips and arrays.** A clip read without decoding (a `video` column of a parquet card, or bytes) is decoded with `tysirai.data.video.decode_video` into uint8 frames `(T, 3, H, W)`. Clips of different lengths go to the graph as a list, so the graph starts with `video.SampleOrPad@1` ([video nodes](video.md)). A medium of type `array` (a depth map, a latent) is read as float32 in the unit of its card ([dataset cards](../reference/dataset-cards.md), Section 12); `resize` and `augment` are refused for it, and all the splits must describe it the same way.
+1. **Clips and arrays.** A clip read without decoding (a `video` column of a parquet card, or bytes) is decoded with `tysirai.data.video.decode_video` into uint8 frames `(T, 3, H, W)`. Clips of different lengths go to the graph as a list, so the graph starts with `video.SampleOrPad@1` ([video nodes](video.md)); only the frames it keeps are then held in memory, unless `augment.transforms` is set, another node also reads the clip, or two nodes keep different numbers of frames. A medium of type `array` (a depth map, a latent) is read as float32 in the unit of its card ([dataset cards](../reference/dataset-cards.md), Section 12); `resize` and `augment` are refused for it, and all the splits must describe it the same way.
 2. **Sample ids.** `ids` names a file with one sample id per line, as written by `scripts/blink_validation_split.py`; only these rows of the split are used, in the order of the split. `data.id` is the column the ids are matched against. An id that no row has is refused. A relative `ids` file, like a relative graph file in `model`, is read from the folder of the recipe file when it is there (a recipe shipped in a pack with its graphs and split files), else from the current folder.
 3. **Augmentation**, training rows only, in this order: a horizontal flip with probability `hflip`, then a brightness factor and a contrast factor drawn uniformly in their ranges (`torchvision.transforms.v2.functional`). A row gets one draw, applied to all frames of a clip. The draw depends only on the seed, the row number in the training rows and, with `redraw: per_epoch` (the default), the epoch. With `redraw: per_run` a row keeps its draw for the whole run: the model then sees one changed version of each image and never the original, which can be worse than no augmentation. Use it to reproduce a paper that prepared its augmented data once. Before v0.1.9 the default was `per_run`; a run started then resumes with it. The run prints the value. A resumed run therefore gets the same rows as a run that was never stopped. `transforms` adds a list of transforms of `torchvision.transforms.v2` (or `HorizontalFlipSwap` of `tysirai.data.transforms`), each `{name, args}`, applied after the contrast in that order; their random draws come from the same seed, row and epoch, so they are reproduced too. For example `transforms: [{name: RandomRotation, args: {degrees: 10}}]`. A name that is not a v2 transform (or `Lambda`), a transform that gives several images (`FiveCrop`, `TenCrop`), or arguments it refuses, stop the run before the data is read. A transform must give a tensor of the dtype, frames and channels of the image, only its height and width may change (not `ToPILImage` or `Grayscale`); one that does not stops the run at its first batch. With `filter_targets`, an image that a transform resized or cropped is resized back to its size before the transforms, the size the targets were filtered for.
    `mixup: 0.2` and `cutmix: 1.0` mix the rows of a batch, for the `cross_entropy` loss only, with `MixUp` and `CutMix` of `torchvision.transforms.v2`; the number is the alpha of the Beta distribution that gives the weight. Mixup averages each image with another one; CutMix takes a box from it. The target is weighted in the same way, so the `loss` of `log.jsonl` is that of the mixed targets and does not go to 0; the validation is not mixed. They come last, on the uint8 images, and all the frames of a clip are mixed alike. With both, each forward pass takes one of them, evenly. The draw is new at every step, whatever `redraw` says, and depends on the seed and the step, so a resume is exact. A row is mixed with another one of the same forward pass, so `device_batch_size` must be 2 or more, and another `device_batch_size` gives other pairs.
@@ -140,13 +140,16 @@ seeds: [42, 43, 44, 45, 46]
 
 ```yaml
 freeze: [backbone]                  # graph nodes whose weights are not trained
+freeze_cache: auto                  # auto (default), off, or a limit such as 20GB
 ```
 
 1. **Frozen nodes.** The nodes in `freeze` keep their weights (new, loaded or pretrained, as `init` gives them) and run in eval mode for the whole run, so their dropout is off and their batch norm uses its running statistics. A name that is not a node of the graph stops the run.
 2. **Feature cache.** When the frozen nodes are the first part of the graph, their outputs are computed once per training row and the trained nodes read them from there at every step. The first part means: the frozen nodes read only the graph input and each other, no trained node reads the graph input, and at least one trained node lies between them and `loss.logits`. The run says `feature cache: computed N rows` or `feature cache: read N rows`.
-3. **Key.** The outputs are saved in `TYSIRAI_CACHE/features/prefix-<key>.npz` (`TYSIRAI_CACHE` defaults to the user cache folder of the platform). The key is the hash of the frozen nodes (their entries in the graph and their resolved types), the hash of their weights, the outputs read from them, the fingerprint of the training rows, `media`, `resize` and the device type. A change to any of these computes the outputs again into a new file; an unreadable file is computed again. Rows without a fingerprint (a dataset in memory that has none) are kept for this run only.
-4. **When it is off.** The cache is not used, and the run says `feature cache: off` with the reason, when the training rows are augmented (`augment`; the frozen nodes then run at every step on the augmented images), when the frozen nodes are not the first part of the graph, or when an output of the frozen nodes is not a tensor with one row per image of the same shape in every batch. The frozen nodes still keep their weights.
-5. **Results.** Without mixed precision, a run gives the same losses with and without the cache (the cached outputs are computed in float32). On CPU, a head on a frozen 4-layer CNN with 256 images of 64 x 64 and 320 steps took 10.7 s without the cache, 2.0 s with the cache computed and 1.7 s with it read (4 threads). Tests: `tests/unit/test_trainer_cache.py`.
+3. **Key.** The outputs are saved in `TYSIRAI_CACHE/features/prefix-<key>-<i>.npy`, one file per output that a trained node reads (`TYSIRAI_CACHE` defaults to the user cache folder of the platform). The key is the hash of the frozen nodes (their entries in the graph and their resolved types), the hash of their weights, the outputs read from them, the fingerprint of the training rows, `media`, `resize` and the device type. A change to any of these computes the outputs again into a new file; an unreadable file is computed again. Rows without a fingerprint (a dataset in memory that has none) are kept for this run only, in memory. The files `prefix-<key>.npz` of earlier versions are not read; they can be deleted.
+4. **When it is off.** The cache is not used, and the run says `feature cache: off` with the reason, when the training rows are augmented (`augment`; the frozen nodes then run at every step on the augmented images), when the frozen nodes are not the first part of the graph, when the run reads fewer rows than there are (`steps` times `batch_size`) and no file has the outputs yet, when the outputs do not fit (item 5), or when an output of the frozen nodes is not a tensor with one row per image of the same shape in every batch. The frozen nodes still keep their weights. On several processes, all use the cache or none does.
+5. **Memory and disk.** The outputs are written batch by batch and read memory-mapped, so a run holds one batch of them, and the system keeps in memory what fits. The first batch gives the size of them all: one vector per image is small, but the tokens of a ViT-L/14 are 1.05 MB per image, 53 GB for 50,000 images. The cache is off when that is more than 90% of the free space of the cache folder (the rest is for the checkpoints), or more than the limit in `freeze_cache` (`20GB`, `500MB`). The limit is for new files: those of an earlier run are read, since they take no more space. On Linux and macOS, only the owner of the files can read them. `freeze_cache: off` never uses it. The field changes the speed and not the steps, so a resume may give another value. The files stay after the run, for the next one; delete them when they are not needed.
+6. **Several runs.** A run that needs outputs which another run is computing waits for them, and says so. A run that is stopped before the files are whole leaves none with their names.
+7. **Results.** Without mixed precision, a run gives the same losses with and without the cache (the cached outputs are computed in float32). On CPU, a head on a frozen 4-layer CNN with 256 images of 64 x 64 and 320 steps took 10.7 s without the cache, 2.9 s with the cache computed and 2.6 s with it read (4 threads). Tests: `tests/unit/test_trainer_cache.py`.
 
 ### 1.5 Check before a long run
 
@@ -244,10 +247,10 @@ outputs: {velocity: "net:velocity", sample: "restore:images"}
 5. **Draws.** The time and the noise of a row depend on the seed, the epoch and the row number only. They do not depend on `device_batch_size`, the number of processes or a resume.
 6. **Validation.** The score of the validation rows is their mean `loss`, with the same draws after every epoch, so `select: {metric: loss}` compares the epochs on one task. A lower loss does not always mean better samples.
 7. **Check.** `--check` runs `prepare`, then `restore`, on one row, and fails when the result is more than 10 % of the deviation of the data away from it.
-8. **`generation.json`** in the saved model has the objective, the times of the data and of the noise, and the shape of a sample in the space of the model. For `ddpm` with the `linear` schedule it also has `beta_start` and `beta_end`; for a model without them the sampler takes 0.0001 and 0.02, which every number of steps had before they were written.
+8. **`generation.json`**, in the saved model and, from the start of the training, in the run folder, has the objective, the times of the data and of the noise, and the shape of a sample in the space of the model. For `ddpm` with the `linear` schedule it also has `beta_start` and `beta_end`; for a model without them the sampler takes 0.0001 and 0.02, which every number of steps had before they were written.
 9. **Own objectives.** A package adds one with an entry point of the group `tysirai.objectives`: a function or class that takes the settings and returns `(run, batch, draws) -> loss`, where `run(x, t)` runs the network and `draws` holds one random generator per row. `train.json` records the package in `plugins`.
 
-Not yet: FSDP2, a condition (a class, a text) and the moving average of the weights. The outputs of frozen nodes are not cached with an objective.
+Not yet: FSDP2 and a condition (a class, a text). The moving average of the weights is in Section 1.11. The outputs of frozen nodes are not cached with an objective.
 
 ### 1.9 Samples of a generative model
 
@@ -258,12 +261,20 @@ tysirai sample file://runs/flow/model --n 1000 --first-seed 0 --steps 50 --out r
 1. **Seeds.** Sample `i` uses the seed `first-seed + i` for its first noise and for the noise of every step. Two models are so compared from the same noise. On the CPU with the same versions, shards and a resume give the same samples, and another `--batch-size` gives them up to rounding. On a GPU they are close, not equal.
 2. **Solvers.** `euler` for `flow_matching`, `ancestral` for `ddpm`, both of diffusers (extra `generate`). The one that fits is the default. The `--steps` times are evenly spaced from the noise to the data. The predicted data are not clipped, unlike the default of diffusers, since the data need not be in [-1, 1].
 3. **Files.** The folder has parts of 128 samples, `part-<K>.arrow`, with the columns `seed` and `sample`: a PNG image when the graph input is an image and `restore` gives it back (rounded, and cut to 0 to 255), else a float32 array. `tysirai.sampling.load_samples(folder)` reads a complete folder as one dataset.
-4. **`sample.json`** (`sample/1`) has the model, the hashes of its graph and weights, the arguments changed at load (`overrides`), the content of `generation.json`, the solver, the steps, the seeds and the precision. `made_by` has the parts of each call, with the device, the batch size, the code and the environment.
+4. **`sample.json`** (`sample/1`) has the model, the hashes of its graph and weights, the arguments changed at load (`overrides`), the content of `generation.json`, the solver, the steps, the seeds and the precision; for a training checkpoint also its step (`checkpoint`). `made_by` has the parts of each call, with the device, the batch size, the code and the environment.
 5. **Long runs.** `--resume` keeps the finished parts. `--shard I/N`, one per GPU, writes its parts into the same folder; the folder is complete when all shards are done. Another model or other settings in the same folder are refused.
 6. **Half precision.** `--precision fp16` or `bf16` runs the network under `torch.autocast`, which is faster on most GPUs. The noise, the solver and `restore` stay in float32. The samples are close to those of full precision, not equal. `sample.json` records it (`precision.autocast`), and a folder has samples of one precision only. `fp16` needs a GPU. The default, `no`, runs the network in the dtype of its weights.
 7. **Python.** `tysirai.sample("file://runs/flow/model", "runs/flow-samples", n=1000)`, with the options of the command as arguments.
 
-A training checkpoint has no `generation.json`, so only the final model is sampled. A protocol with a `generation` section scores the samples ([Protocols](../reference/protocols.md), Section 16).
+A training checkpoint is sampled in the same way, also while the training runs:
+
+```bash
+tysirai sample file://runs/flow/checkpoints/step-000010000 --n 64 --out runs/flow-at-10000
+```
+
+It reads `generation.json` of the run folder and writes nothing there. With `ema`, it samples the averaged weights, so without `select` the last checkpoint gives the samples of the final model. A run started by an older version has the file after its training is resumed or done.
+
+A protocol with a `generation` section scores the samples ([Protocols](../reference/protocols.md), Section 16).
 
 ### 1.10 Worker processes for the images
 
@@ -327,6 +338,7 @@ A recipe without `ema` trains as before. Tests: `tests/unit/test_trainer_ema.py`
 |---|---|
 | `recipe.json` | the recipe as it was run |
 | `graph.json` | the graph of the model, with the version of each node, written when the run starts; the checkpoints are read with it (Section 3.4) |
+| `generation.json` | with an `objective`, what a sampler needs (Section 1.8), written when the run starts; the checkpoints are sampled with it (Section 1.9) |
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
 | `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several; with `ema`, the averaged weights), read with `weights_only=True` |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model`. With an `objective`, also `generation.json` (Section 1.8) |
@@ -342,7 +354,7 @@ A recipe without `ema` trains as before. Tests: `tests/unit/test_trainer_ema.py`
 
 On Windows a checkpoint cannot be moved into place while another program, a virus scanner for example, has one of its files open. The run tries again for up to 10 s. When it still fails, the run says it and goes on without this checkpoint. It stops when the checkpoint is needed: the last one, that of a stop, and with `select` that of an epoch.
 
-The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. This holds where the computation itself is repeatable: on CPU it is tested, while on a GPU two runs with the same seed can already differ after the first steps (CUDA kernels that are not deterministic), so there a resumed run is as close to the uninterrupted one as a second uninterrupted run is. `--stop-after N` stops after N more steps with a checkpoint, counted from the step where the run starts or resumes, for jobs with a time limit (a resume with `--stop-after 50` runs 50 more steps); `--resume` continues from the last checkpoint and drops the log and validation lines written after it. A last checkpoint that is damaged (cut by a full disk, or a bad copy) is named, the run resumes from the one before, and the damaged one is renamed to `damaged-step-<N>`, so that no later resume takes it; nothing is deleted. An error of the disk or of the memory while a checkpoint is read is not damage: a failed read is tried once more, then the resume stops with that error and the checkpoints stay as they are, so the same command can be run again. On CPU, a run repeats exactly only with the same thread settings; `train.json` records them in `threads` (`torch.get_num_threads()`, `torch.get_num_interop_threads()`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`).
+The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. These are the states of torch, on the CPU and on the accelerators, and not those of `random` and `numpy.random`: a random transform of a dataset given in code (`with_transform`) must draw on the CPU from torch, else its images differ after a resume. This holds where the computation itself is repeatable: on CPU it is tested, while on a GPU two runs with the same seed can already differ after the first steps (CUDA kernels that are not deterministic), so there a resumed run is as close to the uninterrupted one as a second uninterrupted run is. `--stop-after N` stops after N more steps with a checkpoint, counted from the step where the run starts or resumes, for jobs with a time limit (a resume with `--stop-after 50` runs 50 more steps); `--resume` continues from the last checkpoint and drops the log and validation lines written after it. A last checkpoint that is damaged (cut by a full disk, or a bad copy) is named, the run resumes from the one before, and the damaged one is renamed to `damaged-step-<N>`, so that no later resume takes it; nothing is deleted. An error of the disk or of the memory while a checkpoint is read is not damage: a failed read is tried once more, then the resume stops with that error and the checkpoints stay as they are, so the same command can be run again. On CPU, a run repeats exactly only with the same thread settings; `train.json` records them in `threads` (`torch.get_num_threads()`, `torch.get_num_interop_threads()`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`).
 
 A loss that is not finite stops the run before the optimizer step, so the weights stay as they were. The message names the first node of the graph that gave a value that is not finite on the last batch of the step (or says that every node gave finite values, so the loss itself is not finite), and the rows of that batch: their `data.id` values, else their row numbers in the training rows.
 
@@ -583,6 +595,7 @@ select: balanced_accuracy            # or accuracy, f1_macro, quadratic_kappa, a
 holdout: 0.1
 holdout_group: null                  # or card: the patient or subject that the dataset card names;
                                      # or a regex on the sample id, for example '(\d{8})_'
+folds: null                          # or 5: in place of `holdout`, every row is used to choose C
 max_iter: 1000
 seed: 0
 task: medical/classification/multiclass  # of the saved graph; default: the encoder's
@@ -590,7 +603,11 @@ task: medical/classification/multiclass  # of the saved graph; default: the enco
 
 1. Features. The encoder runs once on each split, frozen, and its output is cached in `TYSIRAI_CACHE/features/<key>.npz` (`tysirai.train.features`). The key is the SHA-256 of the graph and weights of the encoder, its node types as resolved (with their versions), the output read, the card and files of the split, and the media and target read; a change of any of them gives a new file. The split is read on every call, so the copy is checked and the labels are those the reader gives now; only the features come from the cache, and only when their sample ids match. The output must come from nodes the model runs (the public graph); a node outside it would get state that was not loaded, and is refused. A batch with images of different sizes runs once per size, as in the evaluator, unless the graph input accepts images of different sizes (RFMiD has photographs of three sizes).
 2. Fit. The features are standardized with the mean and standard deviation of the training rows, then scikit-learn `LogisticRegression` (L-BFGS) is fitted for each `C` on the training rows without the validation rows: the `val` splits, or `holdout` of the training rows drawn with `seed`. With `holdout_group`, the holdout takes whole groups, drawn until they hold `holdout` of the rows, so no group is on both sides. `holdout_group: card` takes the clusters of the dataset cards (`samples.cluster` or `clusters.tsv`, for example the patient). The dataset is part of the group, and the rows of a dataset whose card names no cluster are drawn one by one; when no card names one, the fit stops. Any other value is a regex on the sample id: its first group names the group of a row (`(\d{8})_` gives the patient of an NIH ChestX-ray14 image), and a sample id without a match stops the fit. Without `holdout_group` single rows are drawn; when a card names a cluster, a warning says so, since images of one patient on both sides make the scores in `probe.json` too good. A `val` row that is also a training row (same card and version, split and sample id), or a row read twice, stops the fit. The `C` with the best `select` on the validation rows is kept (the first on ties), and the head is fitted again with it on all training rows. `select` is scored as the multiclass protocols score it ([protocols](../reference/protocols.md)): `quadratic_kappa` is Cohen's kappa with quadratic weights of the class of highest probability, for ordered grades; `auroc` is, with two classes, the AUROC of the probability of class 1, and with more the mean of the AUROCs of the classes.
-3. Model. The standardization is folded into the linear layer, so `OUT/model` is the encoder graph and one `cls.LinearHead@1` node (`probe`) reading the raw features, with the outputs `cls:logits`, `cls:probs` and `cls:label`, and the task `task` when the recipe gives one (an encoder graph usually has an embedding task); it is evaluated and published as any graph model. `OUT/probe.json` records the recipe, the score of each `C`, the unit and the number of groups held out (`select.unit`: the unit of the card, one per dataset when they differ, `group` for a regex, `row` without groups), the `C` kept, the cache keys of the features and the environment, and `OUT/model/training.json` the splits, for the leak check of an evaluation. They are written in a staging folder next to `OUT`, which is then renamed to `OUT`, so a stopped fit leaves no model without its record. An unreadable cache file is computed again.
+
+   A holdout of 10% of a small dataset is a few images, and the `C` it chooses is mostly chance. `folds: 5` takes its place (not together with `holdout` or `data.val`): the training rows are split into 5 parts drawn with `seed`, each part is held out once, and the score of a `C` is the mean over the parts. The classes are spread evenly over the folds (scikit-learn `StratifiedKFold`; with `labels: multilabel` a row counts for the rarest of its classes), and with `holdout_group` each group is in one fold (`StratifiedGroupKFold`). Equal scores are decided by the lowest log loss, not by the order of the list (for number targets, whose score is the error itself, the first is kept). A class with fewer rows (or groups) than folds is named in `select.fewer_than_folds` of `OUT/probe.json`; when every class has fewer rows than folds, the rows are shared out without regard to their class. When a class has no row in the training part of a fold, `select.log_loss` can be very large (above 100). The same is added for each `C`, so this does not mean a bad fit. Folds need about as many times more fits as there are folds; the features are still computed once. Use them below about 5,000 rows, and a holdout above, where it is large enough.
+
+   With or without folds, a warning says when the best `C` is the smallest or the largest of the list, since a longer list may then hold a better one; it does not when every `C` has the same score. When the rows that choose `C` give no AUROC at all, because each class has one value only among them, the recipe is refused before the first fit.
+3. Model. The standardization is folded into the linear layer, so `OUT/model` is the encoder graph and one `cls.LinearHead@1` node (`probe`) reading the raw features, with the outputs `cls:logits`, `cls:probs` and `cls:label`, and the task `task` when the recipe gives one (an encoder graph usually has an embedding task); it is evaluated and published as any graph model. `OUT/probe.json` records the recipe, the score of each `C` (with `folds` the mean, and also `select.spread`, the standard deviation over the folds, and `select.log_loss`), the iterations of each fit and whether they converged (`converged: false` when a fit reached `max_iter`; raise it then), the unit and the number of groups held out (`select.unit`: the unit of the card, one per dataset when they differ, `group` for a regex, `row` without groups), the `C` kept, the cache keys of the features and the environment, and `OUT/model/training.json` the splits, for the leak check of an evaluation. They are written in a staging folder next to `OUT`, which is then renamed to `OUT`, so a stopped fit leaves no model without its record. An unreadable cache file is computed again.
 4. Multi-label targets (`labels: multilabel`, for example the 14 findings of NIH ChestX-ray14). Each target is a list of `classes` values 0 or 1. One binary `LogisticRegression` per class is fitted on the same standardized features (a class with one value in the training rows gets the constant logit of that value), `C` is chosen by `auroc_mean`, the mean of the per-class AUROCs on the validation rows (`select: auroc_mean` is required, and allowed only here), and the head is `cls.MultiLabelHead@1`, with the outputs `multilabel:logits` and `multilabel:probs` (the sigmoid of each logit).
 5. Number targets (`labels: number`, for example an age). The head is a linear support vector regression (scikit-learn `LinearSVR` with the squared epsilon-insensitive loss), saved as `reg.LinearSVR@1` with one output. `classes` is not given, `select: mae` is required and allowed only here (the lowest error is kept), and these fields are added:
 
@@ -608,3 +625,78 @@ task: medical/classification/multiclass  # of the saved graph; default: the enco
 6. Prefix of a protocol (`data.prefix: age/utkface@v2`, for any kind of labels). The prefix graph of that protocol, for example the face detector and the alignment, runs on the images first, and the encoder reads its output, as in an evaluation. The prefix is part of the cache key. A row where the prefix finds nothing is left out of the fit, and `OUT/probe.json` records their number (`rows_without_prefix_output`).
 7. Handcrafted encoders. The encoder can be a graph without weights to learn: `texture.Histograms@1` gives histograms of LBP, LPQ and BSIF codes in the blocks of an image pyramid. The recipes `lbp-bsif-svr.yaml` and `pml-svr.yaml` of the age pack use it. `model` can be a graph file given relative to the recipe.
 8. There is no augmentation and no resume: the features are those of the images as stored. Tests: `tests/unit/test_probe.py` and `tests/unit/test_texture.py`.
+
+## 8. Arrays with missing cells
+
+A depth map, a range image or a signal often has cells without a measurement. The card says which stored value marks them (`missing`, [dataset cards](../reference/dataset-cards.md), section 12), and the node `array.Prepare@1` fills them and scales the others. This example trains a small network on depth maps in metres, where 0 means missing.
+
+The entry in the card:
+
+```yaml
+samples:
+  id: "{path}"
+  media: {depth: array}
+  arrays:
+    depth: {shape: [1, 64, 64], stored: uint16, scale: 0.001, unit: m, missing: 0}
+layers:
+  label: {type: cls.label, scheme: the class of the object}
+```
+
+The graph, `depth.json`:
+
+```json
+{
+  "schema": "graph/1",
+  "task": "image-classification",
+  "inputs": {"depth": "tensor"},
+  "nodes": {
+    "prepare": {"type": "array.Prepare@1",
+                "args": {"missing": 0, "fill": "mean", "mean": [4.0], "std": [1.2], "clip": [0.2, 10.0]},
+                "inputs": {"values": "depth"}},
+    "conv": {"type": "torch.nn.Conv2d", "args": {"in_channels": 1, "out_channels": 24, "kernel_size": 3, "stride": 4},
+             "inputs": {"x": "prepare:values"}},
+    "act": {"type": "torch.nn.ReLU", "inputs": {"x": "conv:out"}},
+    "flat": {"type": "torch.nn.Flatten", "inputs": {"x": "act:out"}},
+    "head": {"type": "cls.LinearHead@1", "args": {"in_features": 6144, "num_classes": 2},
+             "inputs": {"features": "flat:out"}}
+  },
+  "outputs": {"cls:logits": "head:logits", "cls:probs": "head:probs", "cls:label": "head:label"}
+}
+```
+
+The recipe names the medium, and nothing else changes:
+
+```yaml
+recipe: recipe/1
+model: depth.json
+data:
+  train: [{dataset: lab/Depth@v1, split: train}]
+  media: depth
+  target: label
+loss: {type: cross_entropy, logits: "head:logits"}
+optimizer: {name: adam, lr: 0.002}
+epochs: 20
+batch_size: 64
+```
+
+```bash
+tysirai train depth.yaml --out runs/depth --check
+tysirai train depth.yaml --out runs/depth
+tysirai evaluate file://runs/depth/model --protocol lab/depth@v1
+```
+
+The steps of the node, always in this order:
+
+| Step | Argument | Meaning |
+|---|---|---|
+| 1 | `missing` | The value that means missing, as in the card, or `"nan"`. Without it every value counts. |
+| 2 | `clip` | The lowest and the highest value, for the outliers of a sensor. A missing cell is not concerned. |
+| 3 | `mean`, `std` | One value per channel, in the unit of the card. |
+| 4 | `fill` | What a missing cell gets: `mean` (default), which is 0 after the scaling, or a number in the unit of the card. |
+| 5 | `mask` | `true` adds one channel per input channel, 1 where the cell is missing. The next layer then has twice as many input channels. |
+
+1. Compute `mean` and `std` without the missing cells. With them, the scale is wrong.
+2. The output `mask` is True where a cell is missing, for a node of your own that needs it.
+3. The arrays are `(B, C, H, W)`, `(B, C, T)` or of any other rank with the channels second, or a list of arrays. A list of equal sizes is stacked to one batch; with different sizes the output is a list too, and the next node must accept one.
+4. The node does not resize: a depth must not be interpolated across a missing cell.
+5. The settings are part of the graph, so the model prepares its input in the same way in an evaluation, a pipeline and an export.
