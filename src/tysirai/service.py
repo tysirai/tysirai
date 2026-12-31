@@ -156,7 +156,7 @@ def validate(
                 from tysirai.core.shapes import preview
 
                 try:
-                    found = preview(flat, shapes)
+                    found = preview(flat, shapes, trust_code=trust_code)
                 except ValueError as exc:
                     raise UsageError(str(exc)) from None
                 notes = [f"nodes.{n}: {v['note']}" for n, v in found.items() if v["note"]]
