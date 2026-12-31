@@ -12,7 +12,8 @@ import yaml
 from test_listed_cards import catalog, photos, write  # noqa: F401  (fixtures)
 
 from tysirai.catalog.cards import Layer
-from tysirai.catalog.derived import register_function
+from tysirai.catalog.derived import register_function, sensitive_inputs
+from tysirai.catalog.tiers import find_card
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
@@ -22,7 +23,7 @@ from tysirai.eval.evaluator import evaluate
 from tysirai.eval.protocol import Protocol, ProtocolError, load_protocol
 from tysirai.train.probe import ProbeRecipe, fit_probe
 from tysirai.train.recipe import Recipe, TrainSplit, sensitive_media, training_data
-from tysirai.train.trainer import TrainingError, train
+from tysirai.train.trainer import TrainingError, check_folder, train, training_record
 
 
 @register_function("sensitivetest.mark@1")
@@ -143,6 +144,27 @@ def recipe(folder: Path, **data: Any) -> Recipe:
     return Recipe.load(path)
 
 
+def test_two_labels_are_allowed_together(photos: Path) -> None:  # noqa: F811
+    card = find_card("lab/Toy@v2").card
+    layers = {n: Layer(type=f"face.{n}", scheme="s") for n in ("gender", "race")}
+    card = card.model_copy(update={"layers": layers})
+    names = ["gender", "race"]
+    assert sensitive_inputs(card, names, iter(names), {}, {}) == names
+    assert sensitive_inputs(card, names, None, {}, {}) == names
+    with pytest.raises(ValueError, match=r"\['race'\]"):
+        sensitive_inputs(card, names, iter(["gender"]), {}, {})
+
+
+def test_a_made_field_with_the_name_of_a_medium(photos: Path) -> None:  # noqa: F811
+    file = photos / "Toy/protocols.yaml"
+    data = yaml.safe_load(file.read_text(encoding="utf-8"))
+    data["fields"]["image"] = {"from": "gender", "apply": "sensitivetest.mark@1"}
+    write(file, data)
+    splits = [TrainSplit(dataset="lab/Toy@v2", split="all")]
+    with pytest.raises(ValueError, match=r"\['gender'\]"):
+        sensitive_media(splits, "image", [])
+
+
 def test_a_recipe_names_the_label(photos: Path, tmp_path: Path) -> None:  # noqa: F811
     of_the_dataset(photos)
     file = photos / "Toy/protocols.yaml"
@@ -159,6 +181,15 @@ def test_a_recipe_names_the_label(photos: Path, tmp_path: Path) -> None:  # noqa
     train(recipe(tmp_path, allow_sensitive=["gender"]), out, device="cpu")
     record = json.loads((out / "model/training.json").read_text(encoding="utf-8"))
     assert record["sensitive_inputs"] == ["gender"]
+
+    # a run from before this rule: the permission can be added, and its model is still read
+    saved = json.loads((out / "recipe.json").read_text(encoding="utf-8"))
+    del saved["data"]["allow_sensitive"]
+    (out / "recipe.json").write_text(json.dumps(saved), encoding="utf-8")
+    check_folder(out, recipe(tmp_path, allow_sensitive=["gender"]), resume=True)
+    old = Recipe.model_validate(saved)
+    model = GraphModel(GRAPH)
+    assert training_record(old, out, model)["sensitive_inputs"] == ["gender"]
     train(recipe(tmp_path, media="image"), tmp_path / "plain", device="cpu")  # as a target
     record = json.loads((tmp_path / "plain/model/training.json").read_text(encoding="utf-8"))
     assert "sensitive_inputs" not in record

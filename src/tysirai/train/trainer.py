@@ -860,6 +860,7 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
         )
         for one in (was, now):  # it permits a run and changes no step; a stricter rule may ask
             one["data"].pop("val_on_test")  # for it after the run started (#876)
+            one["data"].pop("allow_sensitive")
             one.pop("freeze_cache")  # it changes the speed only (#943)
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
@@ -2404,7 +2405,7 @@ def training_record(recipe: Recipe, out: Path, model: GraphModel) -> dict[str, A
     init = recipe.init if isinstance(recipe.init, str) else "pretrained"
     chosen = named(recipe.data.val) if recipe.select is not None else []
     spec, splits = _array_spec(recipe), [*recipe.data.train, *recipe.data.val]
-    read = sensitive_media(splits, recipe.data.media, recipe.data.allow_sensitive)
+    read = sensitive_media(splits, recipe.data.media, None)  # refused before the training
     arrays = None if spec is None else {recipe.data.media: model_meaning(model.document, spec)}
     return training_data(recipe.model, init, named(recipe.data.train), chosen, arrays, read)
 

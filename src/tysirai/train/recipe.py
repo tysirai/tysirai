@@ -130,11 +130,14 @@ def training_data(
 
 
 def sensitive_media(
-    splits: list[TrainSplit], media: str, allowed: list[str], catalogs: list[Path] | None = None
+    splits: list[TrainSplit],
+    media: str,
+    allowed: list[str] | None,
+    catalogs: list[Path] | None = None,
 ) -> list[str]:
     """The sensitive labels that `media` of the datasets of `splits` is made from. Raises
-    `ValueError` for one that `allowed` does not name, and when `media` is itself a label. An
-    unknown dataset fails when it is read."""
+    `ValueError` for one that `allowed` does not name, and when `media` is itself a label. With
+    None as `allowed` nothing is refused. An unknown dataset fails when it is read."""
     from tysirai.catalog.derived import sensitive_inputs
     from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.catalog.tiers import CatalogError, find_card
@@ -146,11 +149,11 @@ def sensitive_media(
         except (CatalogError, CatalogUnavailableError):
             continue
         card = each.card
-        if media in card.layers:
+        if allowed is not None and media in card.layers:
             raise ValueError(
                 f"data.media: {media!r} is a label of {name}, not an image, a clip or an array"
             )
-        if card.files is None or media in card.samples.media:
+        if card.files is None:
             continue
         from tysirai.data.fields import known_fields  # needs torch
 

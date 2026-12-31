@@ -256,17 +256,18 @@ def bases(names: Iterable[str], known: Mapping[str, Derived]) -> set[str]:
 def sensitive_inputs(
     card: DatasetCard,
     names: Iterable[str],
-    allowed: Iterable[str],
+    allowed: Iterable[str] | None,
     derived: Mapping[str, Derived],
     models: Mapping[str, Any],
 ) -> list[str]:
     """The sensitive labels of `card` that the inputs `names` of a model are, or are made from: by
     functions (`derived`) or by a model (`models`, with its `source`). One that `allowed` does not
-    name raises `ValueError`."""
+    name raises `ValueError`; None refuses nothing."""
     needed = bases(names, derived)
     needed |= bases([models[n].source for n in needed & models.keys()], derived)
     found = sorted(n for n in needed & card.layers.keys() if card.layers[n].is_sensitive)
-    if refused := [n for n in found if n not in {*allowed}]:
+    permitted = found if allowed is None else {*allowed}
+    if refused := [n for n in found if n not in permitted]:
         raise ValueError(
             f"the model would read the sensitive labels {refused} of {card.name}; to allow it, "
             f"write allow_sensitive: [{', '.join(found)}]"
