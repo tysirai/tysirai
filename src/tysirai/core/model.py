@@ -277,8 +277,16 @@ def untrusted_types(doc: GraphDocument, registry: Registry | None = None) -> lis
 
 def untrusted_errors(doc: GraphDocument) -> list[str]:
     """An error for each node of `doc` whose type is code that resolving it would import. A
-    registered name with an unknown version is not one: the build refuses it by itself."""
-    risky = {t for t in untrusted_types(doc) if "@" not in t}
+    name with a version and a name that cannot be parsed are not: the registry refuses them
+    before any import."""
+
+    def is_path(type_: str) -> bool:
+        try:
+            return parse_type_name(type_).version is None
+        except ValueError:
+            return False
+
+    risky = {t for t in untrusted_types(doc) if is_path(t)}
     return [
         f"nodes.{name}.type: {spec.type!r} is no node type, but code that building it would run; "
         f"pass trust_code=True if you trust it{REGISTRY.close_names(spec.type)}"

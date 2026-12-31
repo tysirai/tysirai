@@ -710,3 +710,5 @@ def test_the_checks_of_a_graph_import_no_unregistered_code(
     assert "somecode1083" in sys.modules
     doc.nodes["n"].type = "cls.LinearHead@99"  # no code: the message of the registry stays
     assert "known versions" in validate(doc)[0]
+    doc.nodes["n"].type = "Linear"
+    assert "invalid type name" in validate(doc)[0] and "trust_code" not in validate(doc)[0]
