@@ -976,7 +976,7 @@ def protocol_check(name: str, *, trust_code: bool = False) -> dict[str, Any]:
     from dataclasses import replace
 
     from tysirai.catalog.derived import bases, closure, trusting_code
-    from tysirai.catalog.protocols import ProtocolFileError, fold_codes, parts_of, test_sets
+    from tysirai.catalog.protocols import ProtocolFileError, kept_codes, parts_of, test_sets
     from tysirai.catalog.scanner import Registry, ScanError
     from tysirai.data.loaders import DataNotFoundError, read_split, resolve_split
     from tysirai.eval.protocol import (
@@ -1052,8 +1052,8 @@ def protocol_check(name: str, *, trust_code: bool = False) -> dict[str, Any]:
                 if sizes[key] is None:
                     sizes[key] = sum(
                         card.splits[split].size
-                        if split in card.splits
-                        else len(fold_codes(source.found, split))
+                        if split in card.splits and card.removed is None
+                        else len(kept_codes(source.found, split))
                         for split in splits
                     )
     return {

@@ -115,13 +115,24 @@ def training_data(
     (`tysirai.eval.evaluator.TRAINING_RECORD`): the splits of `data` gave the weights, those of
     `selected_on` chose the epoch or a value of the recipe. A split has `dataset`, `split` and
     `ids`, the hash of the file that names its samples (None: the whole split). `arrays` has what
-    the values of a medium of numbers mean (`tysirai.data.arrays.array_meaning`)."""
+    the values of a medium of numbers mean (`tysirai.data.arrays.array_meaning`). A dataset with
+    samples that its card leaves out (`removed.tsv`) has the version of this list in `removed`."""
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError, find_card
+
+    def known(split: dict[str, Any]) -> dict[str, Any]:
+        try:
+            listed = find_card(split["dataset"]).card.removed
+        except (CatalogError, CatalogUnavailableError):
+            return split
+        return split if listed is None else {**split, "removed": listed.version}
+
     return {
         "training": "training/2",
         "model": model,
         "init": init,
-        "data": data,
-        "selected_on": selected_on,
+        "data": [known(s) for s in data],
+        "selected_on": [known(s) for s in selected_on],
         **({"arrays": arrays} if arrays else {}),
     }
 

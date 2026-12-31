@@ -46,6 +46,7 @@ from tysirai.catalog.protocols import (
     ProtocolFileError,
     fold_codes,
     is_file_name,
+    kept_codes,
     parts_of,
     version_codes,
 )
@@ -60,6 +61,7 @@ __all__ = [
     "DataNotFoundError",
     "DeprecatedDatasetWarning",
     "IdenticalFilesWarning",
+    "RemovedSamplesWarning",
     "SplitSource",
     "UnpinnedDatasetWarning",
     "WithdrawnDatasetError",
@@ -69,6 +71,7 @@ __all__ = [
     "read_split",
     "register_labels",
     "register_records",
+    "removal",
     "resolve_split",
     "split_ids",
 ]
@@ -164,6 +167,10 @@ def allowing_withdrawn(allow: bool = True) -> Iterator[None]:
         _ALLOW_WITHDRAWN.reset(token)
 
 
+class RemovedSamplesWarning(UserWarning):
+    """Samples of the split are in `removed.tsv` of the card, so they are left out."""
+
+
 class UnpinnedDatasetWarning(UserWarning):
     """A dataset name without a version was resolved to the version of the catalog."""
 
@@ -192,6 +199,8 @@ class SplitSource:
     """The files with labels of many images."""
     official: SplitSource | None = None
     """Of an alternative: the official files, which have the tables."""
+    removed: frozenset[str] = frozenset()
+    """The samples of the split that `removed.tsv` of the card leaves out."""
     left_out: int = 0
     """Samples of the split that the alternative does not have (`missing="drop"`)."""
     selection: Selection | None = None
@@ -234,7 +243,17 @@ class SplitSource:
         if self.chosen is not None:
             return len(self.chosen)
         known = None if self.samples or self.left_out else self.card.splits.get(self.split)
-        return len(self.files) if known is None else known.size
+        return len(self.files) if known is None else known.size - len(self.removed)
+
+
+def removal(sources: Iterable[SplitSource]) -> dict[str, Any]:
+    """What a run records when samples of its splits, of one card, are left out by `removed.tsv`:
+    the version of the list and their number. Empty when none is, so the id of the run stays."""
+    sources = list(sources)
+    ids = {i for source in sources for i in source.removed}
+    if not ids or (listed := sources[0].card.removed) is None:
+        return {}
+    return {"removed": {"version": listed.version, "samples": len(ids)}}
 
 
 def resolve_split(
@@ -341,9 +360,12 @@ def resolve_split(
         )
     copy = fits[0]
     variant = card.variants[copy.variant]
+    out = card.removed.samples.keys() if card.removed is not None else ()
     return SplitSource(
         card, copy, split, {rel: variant.files[rel] for rel in variant.splits[split]},
         frozenset(needed),
+        removed=frozenset(i for i in split_ids(card, copy, split) if i in out)
+        if out else frozenset(),
     )  # fmt: skip
 
 
@@ -500,9 +522,12 @@ def _resolve_listed(
     if card.files.format != "image-folder":
         raise DataNotFoundError(f"{ref}: format {card.files.format!r} cannot be read yet")
     try:
-        want = fold_codes(found, split)
+        want = kept_codes(found, split)
+        removed = fold_codes(found, split) - want
     except ProtocolFileError as exc:
         raise DataNotFoundError(str(exc)) from None
+    if removed and not want:
+        raise DataNotFoundError(f"{ref}: removed.tsv leaves out every sample of {split!r}")
     most = 0
     asked = [k for k, a in card.alternatives.items() if a.field in needs]
     copies = [*_codes_of(registry, card, LISTED)]
@@ -565,7 +590,7 @@ def _resolve_listed(
                 needs, found, {code: card_name(rel) for code, (rel, _) in have.items()},
                 beside=beside,
                 tables=tuple(tables),
-                left_out=left_out,
+                left_out=left_out, removed=removed,
             )  # fmt: skip
             if not asked:
                 return source
@@ -662,6 +687,13 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
 
     A run never leaves samples out by itself, since its score would be of another set: when an
     array or a scan of `source.needs` is missing in some samples, this is an error."""
+    if source.removed and source.card.removed is not None:
+        warnings.warn(
+            f"{source.card.name}@{source.card.version} {source.split}: {len(source.removed):,} "
+            f"samples are left out (removed.tsv, version {source.card.removed.version})",
+            RemovedSamplesWarning,
+            stacklevel=2,
+        )
     data = _read_split(source, registry, rehash=rehash)
     if source.chosen is not None:
         data = _items(data, source.selection.each if source.selection else (), source.card)
@@ -696,6 +728,16 @@ def _sensor_columns(card: DatasetCard, names: Iterable[str]) -> dict[str, str]:
 
 
 def _read_split(source: SplitSource, registry: Registry, *, rehash: bool) -> Any:
+    data = _read_files(source, registry, rehash=rehash)
+    if (
+        source.found is not None or not source.removed
+    ):  # the files of the format 3 are chosen before
+        return data
+    ids = data["sample_id"]
+    return data.select([i for i, sid in enumerate(ids) if str(sid) not in source.removed])
+
+
+def _read_files(source: SplitSource, registry: Registry, *, rehash: bool) -> Any:
     card, copy, split = source.card, source.copy, source.split
     paths = verify_split(copy, card, split, registry, rehash=rehash)
     beside = [f for of in source.beside.values() for f in of.values()]
