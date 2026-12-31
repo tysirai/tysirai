@@ -725,7 +725,7 @@ dataset: org/name@v2
 my-age@v1:
   data:
     split: all                          # or benchmark: age/name-5splits@v1 with fold: each
-    where: {age: [18, 90]}              # optional
+    where: {age: [18, 90]}              # optional; a sample without an age is left out too
     parts: {train: 0.8, test: 0.2}      # optional
     seed: 1
   inputs: {images: image}               # the fields of a sample, and the label

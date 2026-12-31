@@ -1844,6 +1844,12 @@ def _evaluate_into(
             leak_checks[entry.name] |= _overlap(protocol, entry, records, compared, say, cluster)
             continue
         n = len(data) if limit is None else min(limit, len(data))
+        if protocol.family == "number" and None in (labels := data[protocol.target][:n]):
+            raise EvaluationError(
+                f"{entry.name}: {labels.count(None)} samples have no {protocol.target!r}. To leave "
+                f"them out, write data: {{where: {{{protocol.target}: [LOWEST, HIGHEST]}}}} in the "
+                "protocol"
+            )
         cache = None
         ids = data["sample_id"][:n]
         by = None if protocol.binary is None else protocol.binary.by

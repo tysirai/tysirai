@@ -5,11 +5,12 @@ from __future__ import annotations
 import json
 import pickle
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import pytest
+import torch
 import yaml
-from test_listed_cards import catalog, photos, write  # noqa: F401  (fixtures)
+from test_listed_cards import AGE, catalog, photos, write  # noqa: F401  (fixtures)
 from test_own_protocol import GENDER
 from typer.testing import CliRunner
 
@@ -17,8 +18,11 @@ from tysirai import service
 from tysirai.catalog.derived import Derived, UntrustedFunctionError, trusting_code
 from tysirai.cli.main import app
 from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
 from tysirai.data.loaders import load_dataset
-from tysirai.eval.evaluator import evaluate
+from tysirai.eval.evaluator import EvaluationError, evaluate
 from tysirai.eval.protocol import ProtocolError, load_protocol
 
 CODE = """
@@ -33,6 +37,9 @@ def invert(image, times=1):
 
 def light(image):
     return image.getpixel((0, 0))[0]
+
+def known(age):
+    return age if age < 23 else None
 
 def older(age, gender):
     return f"{gender}{age + 100:g}"
@@ -139,6 +146,36 @@ def test_evaluate_on_made_fields(photos: Path, tmp_path: Path) -> None:  # noqa:
     file = own(tmp_path, {"mine@v1": scored("letter", "negative")})
     with pytest.raises(ValueError, match="--trust-code"):
         evaluate(GraphModel(GENDER | {"task": "other"}), file, device="cpu", limit=3)
+
+
+@register_node("derivedtest.Years@1")
+class Years(Node):
+    """The mean grey of an image as an age."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"years": Tensor("B", semantic="age.real")}
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"years": torch.stack([image.float().mean() for image in inputs["images"]])}
+
+
+def test_a_made_number_without_a_value(photos: Path, tmp_path: Path) -> None:  # noqa: F811
+    fields = {"known": {"from": "age", "apply": "mine.py:known"}}
+    graph = GENDER | {
+        "nodes": {"m": {"type": "derivedtest.Years@1", "inputs": {"images": "images"}}},
+        "outputs": {"age:years": "m:years"},
+        "task": "facial-age-estimation",
+    }
+    about = {k: AGE[k] for k in ("title", "task", "prediction", "metrics", "primary")}
+    mine = entry("known") | about
+    file = own(tmp_path, {"mine@v1": mine}, fields)
+    with pytest.raises(EvaluationError, match=r"samples have no 'known'.*where"):
+        evaluate(GraphModel(graph), file, device="cpu", trust_code=True)
+    chosen = entry("known", where={"known": [0, 100]}) | about
+    file = own(tmp_path, {"mine@v1": chosen}, fields)
+    run = evaluate(GraphModel(graph), file, device="cpu", trust_code=True)
+    assert run.metrics["datasets"]["all"]["n"] == 3
 
 
 def test_a_model_on_the_field_of_a_function(
