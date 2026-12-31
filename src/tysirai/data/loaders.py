@@ -885,8 +885,9 @@ def load_dataset(
     With a list of datasets, `split` is read from each and the samples come back as one table;
     when the names of the splits differ, `split` is a list too, one for each dataset. The table has
     the fields of `needs`, or those that all of them have, and `dataset`, the name of the dataset. A
-    label with the same name but another type (real age, age group) is an error, unless `mix` names
-    it. Files that are in several of the datasets are counted in a warning.
+    label with the same name but another type (real age, age group), or with other names for its
+    values, is an error, unless `mix` names it. Files that are in several of the datasets are
+    counted in a warning.
 
     `parts={"train": 0.8, "test": 0.2}` divides the samples at random, with `seed`, and gives a
     `datasets.DatasetDict` with these names. The part of a sample comes from a hash of its id, or
@@ -1053,6 +1054,16 @@ def _join(
             raise ValueError(
                 f"{key!r} is not the same label in these datasets: {types}; to join them all the "
                 f"same: mix=[{key!r}]"
+            )
+        named = {
+            n: sorted({*layer.values.values()})
+            for n, card in zip(names, cards, strict=True)
+            if (layer := card.layers.get(key)) is not None and layer.values
+        }
+        if len({*map(tuple, named.values())}) > 1 and key not in mix:
+            raise ValueError(
+                f"{key!r} has other names for its values in these datasets: {named}; to join them "
+                f"all the same: mix=[{key!r}]"
             )
         kinds = [table.features[key] for table in tables]
         if any(kind != kinds[0] for kind in kinds):

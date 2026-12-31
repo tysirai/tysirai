@@ -78,6 +78,22 @@ def test_several_datasets_as_one_table(named: Path) -> None:
         load_dataset([TOY, "lab/Toy/age@v1"], "all")
 
 
+def test_labels_with_other_names_are_not_joined(named: Path, tmp_path: Path) -> None:
+    card: dict[str, Any] = yaml.safe_load((named / "card.yaml").read_text(encoding="utf-8"))
+    names = list(card["layers"]["gender"]["values"].values())
+    card["layers"]["gender"]["values"] = {"m": names[0], "f": "Woman"}  # the type is the same
+    write(named / "card.yaml", card)
+    service.data_scan([tmp_path / "named"])
+    with pytest.raises(ValueError, match=r"'gender' has other names.*Woman.*mix="):
+        load_dataset([TOY, NAMED], "all", needs=["gender"])
+    assert len(load_dataset([TOY, NAMED], "all", needs=["age"])) == 46  # not asked for
+    mixed = load_dataset([TOY, NAMED], "all", needs=["gender"], mix=["gender"])
+    assert "Woman" in mixed["gender"][:]
+    card["layers"]["gender"]["values"] = {"f": names[1], "m": names[0]}  # another order of the keys
+    write(named / "card.yaml", card)
+    assert len(load_dataset([TOY, NAMED], "all", needs=["gender"])) == 46
+
+
 def test_another_label_with_the_same_name(named: Path, tmp_path: Path) -> None:
     card: dict[str, Any] = yaml.safe_load((named / "card.yaml").read_text(encoding="utf-8"))
     card["layers"]["age"]["type"] = "age.apparent"
