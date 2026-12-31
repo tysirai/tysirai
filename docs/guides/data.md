@@ -135,7 +135,8 @@ tysirai.load_dataset(
    files that are equal byte by byte are found (Section 7 has a search for the others).
 4. A part without a sample is an error.
 5. A label with the same name and another type, such as a real and an apparent age, is an error.
-   `mix=["age"]` joins them all the same.
+   `mix=["age"]` joins them all the same. So is a label whose values have other names in the
+   cards, such as `White` in one and `caucasian` in the other.
    With the same type, read the `scheme` of each card: an estimated age is not a known age.
 6. In a training recipe, list the datasets under `train` with the split as text,
    `all?parts=train:0.8,test:0.2&seed=1&part=train`. These are the same samples.
