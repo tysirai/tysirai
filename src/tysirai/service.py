@@ -1799,7 +1799,8 @@ def runs_score(run_id: str, metrics: list[str]) -> dict[str, Any]:
     again._folder = protocol._folder
     out: dict[str, Any] = {"id": run.id, "protocol": protocol.ref, "datasets": {}}
     with _raised(failed=(OSError, ValueError)):
-        for entry in again.datasets:
+        # a run of `evaluate --datasets` has some of the datasets only
+        for entry in again.subset(list(run.metrics["datasets"])).datasets:
             scores, _ = score_records(again, entry, run.predictions(entry.name))
             out["datasets"][entry.name] = scores.as_dict()
     return out
