@@ -22,7 +22,7 @@ difference.
 
 A copy with several media also needs the step `same_moment`, and a card with a calibration may have
 its step. They are not written yet and come with the first such dataset (#1021): `same_moment` is
-`not_run` until then.
+`not_run` until then, or `not_needed` when the reader says why.
 
 `--page` writes 20 random samples with their labels, as the loader gives them, to an HTML file for
 the last step, which a person does. The page holds samples of the dataset: it is not published.
@@ -34,22 +34,26 @@ from __future__ import annotations
 
 import argparse
 import base64
+import csv
 import datetime as dt
 import hashlib
 import html
 import io
+import json
+import re
 import subprocess
 import sys
 import tarfile
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import IO, Any
+from zipfile import ZipFile
 
 import numpy as np
 import yaml
-from PIL import Image
+from PIL import Image, ImageOps
 
 import tysirai
 from tysirai.catalog.cards import DatasetCard, card_folder
@@ -59,15 +63,17 @@ from tysirai.data.loaders import load_dataset
 
 ROOT = Path(__file__).resolve().parents[1]
 SHOWN = 20
+_NUMBERED = re.compile(r"\b(\d+) ([^\W\d][\w -]*?)(?=[,)]|$)")
 
 
 @dataclass(frozen=True)
 class File:
-    """An original file; `md5` when the official page gives it."""
+    """An original file. `checksum` (`md5:...`) and `size` when the official page gives them."""
 
     name: str
     url: str | None = None
-    md5: str | None = None
+    checksum: str | None = None
+    size: int | None = None
 
 
 @dataclass
@@ -78,7 +84,8 @@ class Split:
     labels: Mapping[str, Sequence[Any]]
     """Layer to one label per sample, None where the original has none."""
     content: Callable[[int], Mapping[str, np.ndarray | None]]
-    """Row to its media, each as an array, None where the original has no file."""
+    """Row to its media, each as an array, None where the original has no file. It is called with
+    rising rows, so a reader can go through an archive once."""
     ids: Sequence[str] | None = None
     """The sample id of each row, for a card without an order of the rows, such as a folder tree."""
 
@@ -95,15 +102,55 @@ class Reader:
     files: tuple[File, ...]
     read: Callable[[Path], Original]
     note: str | None = None
+    one_moment: str | None = None
+    """Of a copy with several media: why they need no `same_moment`, such as a crop of a photo."""
+
+
+def _image(data: bytes) -> np.ndarray:
+    """The pixels as stored, turned upright when the file says that the camera was turned."""
+    return np.asarray(ImageOps.exif_transpose(Image.open(io.BytesIO(data))))
+
+
+def _files(archive: Path) -> Iterator[tuple[str, IO[bytes]]]:
+    """The files of a tar archive in its order."""
+    with tarfile.open(archive) as tar:
+        for member in tar:
+            if member.isfile() and (file := tar.extractfile(member)) is not None:
+                yield member.name, file
+
+
+def _members(archive: Path) -> dict[str, bytes]:
+    """A small archive, by the names without their folders."""
+    return {Path(name).name: file.read() for name, file in _files(archive)}
+
+
+class _Stream:
+    """The files of large tar archives, asked for in the order of the archives."""
+
+    def __init__(self, archives: Sequence[Path]) -> None:
+        self.archives = archives
+        self.rest: Iterator[tuple[str, IO[bytes]]] = iter(())
+
+    def names(self) -> list[str]:
+        return [name for archive in self.archives for name, _ in _files(archive)]
+
+    def read(self, name: str) -> bytes:
+        for _ in range(2):  # once from here, and once from the start
+            for found, file in self.rest:
+                if found == name:
+                    return file.read()
+            self.rest = (pair for archive in self.archives for pair in _files(archive))
+        raise KeyError(name)
+
+
+def _rows(archive: ZipFile, name: str) -> list[dict[str, str]]:
+    with archive.open(name) as file:
+        return list(csv.DictReader(io.TextIOWrapper(file, "utf-8-sig", newline="")))
 
 
 def _cifar10(folder: Path) -> Original:
     """Records of 3,073 bytes: the label, then the red, green and blue plane of 32 x 32."""
-    parts = {}
-    with tarfile.open(folder / "cifar-10-binary.tar.gz") as tar:
-        for member in tar:
-            if member.isfile() and (file := tar.extractfile(member)) is not None:
-                parts[Path(member.name).name] = file.read()
+    parts = _members(folder / "cifar-10-binary.tar.gz")
 
     def split(names: list[str]) -> Split:
         rows = np.frombuffer(b"".join(parts[n] for n in names), np.uint8).reshape(-1, 3073)
@@ -121,6 +168,151 @@ def _cifar10(folder: Path) -> Original:
     )
 
 
+APPA = ("train", "valid", "test")
+NIH = tuple(f"images_{i:03}.tar.gz" for i in range(1, 13))
+FINDINGS = (
+    "Atelectasis", "Cardiomegaly", "Effusion", "Infiltration", "Mass", "Nodule", "Pneumonia",
+    "Pneumothorax", "Consolidation", "Edema", "Emphysema", "Fibrosis", "Pleural_Thickening",
+    "Hernia",
+)  # fmt: skip
+TISSUES = ("ADI", "BACK", "DEB", "LYM", "MUC", "MUS", "NORM", "STR", "TUM")
+UTK = {
+    "part1.tar.gz": ("1mb5Z24TsnKI3ygNIlX6ZFiwUj0_PmpAW", 873860912),
+    "part2.tar.gz": ("19vdaXVRtkP-nyxz1MYwXiFsh_m_OL72b", 458577713),
+    "part3.tar.gz": ("1oj9ZWsLV2-k2idoW_nRSrLQLUP3hus3b", 56967299),
+}
+SLAKE_AT = (
+    "https://huggingface.co/datasets/BoKelvin/SLAKE/resolve/"
+    "a9083ce6c34ac3ffb17671a605962924d8a8f9e9/"
+)
+
+
+def _cifar100(folder: Path) -> Original:
+    """Records of 3,074 bytes: the coarse label, the fine label, then the planes as in CIFAR-10."""
+    parts = _members(folder / "cifar-100-binary.tar.gz")
+
+    def split(name: str) -> Split:
+        rows = np.frombuffer(parts[name], np.uint8).reshape(-1, 3074)
+        return Split(
+            {"superclass": rows[:, 0].tolist(), "label": rows[:, 1].tolist()},
+            lambda i: {"image": rows[i, 2:].reshape(3, 32, 32).transpose(1, 2, 0)},
+        )
+
+    return Original(
+        {"train": split("train.bin"), "test": split("test.bin")},
+        {
+            "label": parts["fine_label_names.txt"].decode().split(),
+            "superclass": parts["coarse_label_names.txt"].decode().split(),
+        },
+    )
+
+
+def _slake(folder: Path) -> Original:
+    """The questions with `q_lang` en of each JSON file, in its order."""
+    images = ZipFile(folder / "imgs.zip")
+
+    def split(name: str) -> Split:
+        rows = json.loads((folder / f"{name}.json").read_text(encoding="utf-8"))
+        rows = [row for row in rows if row["q_lang"] == "en"]
+        return Split(
+            {n: [row[n] for row in rows] for n in ("answer", "answer_type", "content_type", "qid")},
+            lambda i: {
+                "image": _image(images.read(f"imgs/{rows[i]['img_name']}")),
+                "question": np.asarray(rows[i]["question"]),
+            },
+        )
+
+    return Original({name: split(name) for name in ("train", "validation", "test")})
+
+
+def _nct_crc(folder: Path) -> Original:
+    """A folder per class in two archives."""
+
+    def split(name: str) -> Split:
+        archive = ZipFile(folder / f"{name}.zip")
+        ids = [n for n in archive.namelist() if n.endswith(".tif")]
+        labels = [TISSUES.index(n.split("/")[1]) for n in ids]
+        return Split({"tissue": labels}, lambda i: {"image": _image(archive.read(ids[i]))}, ids)
+
+    return Original({"train": split("NCT-CRC-HE-100K"), "test": split("CRC-VAL-HE-7K")})
+
+
+def _nih(folder: Path) -> Original:
+    """The findings of an image are names between `|`; the two lists give the splits."""
+    with (folder / "Data_Entry_2017_v2020.csv").open(newline="", encoding="utf-8") as file:
+        found = {
+            row["Image Index"]: row["Finding Labels"].split("|") for row in csv.DictReader(file)
+        }
+    archives = [folder / name for name in NIH]
+    names = _Stream(archives).names()
+
+    def split(listed: str) -> Split:
+        wanted = set((folder / listed).read_text(encoding="utf-8").split())
+        ids = [n for n in names if Path(n).name in wanted]
+        labels = [[int(f in found[Path(n).name]) for f in FINDINGS] for n in ids]
+        stream = _Stream(archives)
+        return Split({"findings": labels}, lambda i: {"image": _image(stream.read(ids[i]))}, ids)
+
+    return Original({"train_val": split("train_val_list.txt"), "test": split("test_list.txt")})
+
+
+def _utkface(folder: Path) -> Original:
+    """The labels are in the name: `[age]_[gender]_[race]_[date&time].jpg`. A name with fewer
+    fields has the age only."""
+    stream = _Stream([folder / name for name in UTK])
+    ids = [name for name in stream.names() if Path(name).name[0].isdigit()]  # not .DS_Store
+    fields = [Path(name).name.split("_") for name in ids]
+    whole = [f if len(f) > 3 else None for f in fields]
+    genders, races = ("male", "female"), ("White", "Black", "Asian", "Indian", "Others")
+    labels = {
+        "age": [int(f[0]) for f in fields],
+        "gender": [f and genders[int(f[1])] for f in whole],
+        "race": [f and races[int(f[2])] for f in whole],
+    }
+    return Original(
+        {"all": Split(labels, lambda i: {"image": _image(stream.read(ids[i]))}, ids)},
+        {"gender": list(genders), "race": list(races)},
+    )
+
+
+def _appa_real(folder: Path) -> Original:
+    """`gt_avg` has a row per photo, `gt` one per vote, `allcategories` the extended annotations."""
+    release, more = (ZipFile(folder / f.name) for f in READERS["tysirai/APPA-REAL@v2"].files)
+
+    def split(name: str) -> Split:
+        photos = _rows(release, f"appa-real-release/gt_avg_{name}.csv")
+        votes: dict[str, list[dict[str, str]]] = {row["file_name"]: [] for row in photos}
+        for row in _rows(release, f"appa-real-release/gt_{name}.csv"):
+            votes[row["file_name"]].append(row)
+        extended = {row["file"]: row for row in _rows(more, f"allcategories_{name}.csv")}
+        files = [row["file_name"] for row in photos]
+
+        def of_voters(column: str, read: Callable[[str], Any]) -> list[list[Any]]:
+            return [
+                [None if v[column] == "-1" else read(v[column]) for v in votes[f]] for f in files
+            ]
+
+        def content(i: int) -> dict[str, np.ndarray | None]:
+            path = f"appa-real-release/{name}/{files[i]}"
+            face = _image(release.read(f"{path}_face.jpg"))
+            return {"image": _image(release.read(path)), "image_face": face}
+
+        labels: dict[str, list[Any]] = {
+            "age": [int(row["real_age"]) for row in photos],
+            "apparent": [float(row["apparent_age_avg"]) for row in photos],
+            "apparent_std": [float(row["apparent_age_std"]) for row in photos],
+            "votes_count": [int(row["num_ratings"]) for row in photos],
+            "votes": of_voters("apparent_age", int),
+            "voter_age": of_voters("worker_age", int),
+            "voter_gender": of_voters("worker_gender", str),
+        }
+        for column in ("gender", "race", "makeup", "time", "happiness"):
+            labels[column] = [extended[f][column] if f in extended else None for f in files]
+        return Split(labels, content, [f"{name}/{f}" for f in files])
+
+    return Original({name: split(name) for name in APPA})
+
+
 # by the version, since another one can have other splits; with `#name` that of an alternative
 READERS = {
     "tysirai/CIFAR-10@v1": Reader(
@@ -128,11 +320,82 @@ READERS = {
             File(
                 "cifar-10-binary.tar.gz",
                 "https://www.cs.toronto.edu/~kriz/cifar-10-binary.tar.gz",
-                "c32a1d4ab5d03f1284b67883e8d87530",
+                "md5:c32a1d4ab5d03f1284b67883e8d87530",
             ),
         ),
         _cifar10,
         "The training rows are compared in the order data_batch_4, 3, 2, 5, 1 of the card.",
+    ),
+    "tysirai/CIFAR-100@v1": Reader(
+        (
+            File(
+                "cifar-100-binary.tar.gz",
+                "https://www.cs.toronto.edu/~kriz/cifar-100-binary.tar.gz",
+                "md5:03b5dce01913d631647c71ecec9e9cb8",
+            ),
+        ),
+        _cifar100,
+    ),
+    "tysirai/SLAKE@v1": Reader(
+        (
+            File("train.json", f"{SLAKE_AT}train.json", size=2964571),
+            File("validation.json", f"{SLAKE_AT}validation.json", size=639139),
+            File("test.json", f"{SLAKE_AT}test.json", size=635829),
+            File(
+                "imgs.zip",
+                f"{SLAKE_AT}imgs.zip",
+                "sha256:44eb7d9214e1ac5b7946e237b669401866df9114fd9a3618c5a84fbffcded0b0",
+            ),
+        ),
+        _slake,
+    ),
+    "tysirai/NCT-CRC-HE@v1": Reader(
+        (
+            File(
+                "NCT-CRC-HE-100K.zip",
+                "https://zenodo.org/records/1214456/files/NCT-CRC-HE-100K.zip",
+                "md5:6fd702d11df6292bc054397ae038a464",
+            ),
+            File(
+                "CRC-VAL-HE-7K.zip",
+                "https://zenodo.org/records/1214456/files/CRC-VAL-HE-7K.zip",
+                "md5:2fd1651b4f94ebd818ebf90ad2b6ce06",
+            ),
+        ),
+        _nct_crc,
+    ),
+    "tysirai/NIH-ChestXray14@v1": Reader(
+        (
+            *(File(name) for name in NIH),
+            File("Data_Entry_2017_v2020.csv"),
+            File("train_val_list.txt"),
+            File("test_list.txt"),
+        ),
+        _nih,
+    ),
+    "tysirai/UTKFace@v2": Reader(
+        tuple(
+            File(name, f"https://drive.google.com/uc?id={key}", size=size)
+            for name, (key, size) in UTK.items()
+        ),
+        _utkface,
+    ),
+    "tysirai/APPA-REAL@v2": Reader(
+        (
+            File(
+                "appa-real-release.zip",
+                "https://data.chalearnlap.cvc.uab.cat/AppaRealAge/appa-real-release.zip",
+                size=885442010,
+            ),
+            File(
+                "allcategories_trainvalidtest_split.zip",
+                "http://sergioescalera.com/wp-content/uploads/2018/06/"
+                "allcategories_trainvalidtest_split.zip",
+                size=32872,
+            ),
+        ),
+        _appa_real,
+        one_moment="image_face is cut from the same photo by the authors.",
     ),
 }
 
@@ -156,6 +419,8 @@ def difference(ours: np.ndarray, theirs: np.ndarray) -> float | None:
         return None
     if np.array_equal(ours, theirs):
         return 0.0
+    if ours.dtype.kind == "U":  # two texts
+        return None
     return float(np.abs(ours.astype(np.float64) - theirs.astype(np.float64)).max())
 
 
@@ -185,6 +450,7 @@ def _pairs(ours: Any, theirs: Split, n: int) -> tuple[list[tuple[int, int]], str
     if len(place) != n:
         return [], "the reader does not give one id for each sample"
     pairs = [(i, place[name]) for i, name in enumerate(ours["sample_id"]) if name in place]
+    pairs.sort(key=lambda pair: pair[1])  # an archive is read once, in its order
     lost = [len(ours) - len(pairs), n - len({j for _, j in pairs})]
     text = f"{lost[0]} samples of the loader are not in the original, and {lost[1]} the other way"
     return pairs, text if any(lost) else None
@@ -205,8 +471,11 @@ def compare(
     media, layers, splits = contents(card, variant)
     problems: dict[str, list[str]] = {name: [] for name in ("files", "count", *media, *layers)}
     for file in reader.files:
-        if file.md5 and _digest(originals / file.name, "md5") != file.md5:
-            problems["files"].append(f"{file.name}: not the MD5 of the official page")
+        kind, _, value = (file.checksum or "").partition(":")
+        if kind and _digest(originals / file.name, kind) != value:
+            problems["files"].append(f"{file.name}: not the {kind} of the official page")
+        if file.size not in (None, (originals / file.name).stat().st_size):
+            problems["files"].append(f"{file.name}: not the size of the official page")
     original = reader.read(originals)
     found = {
         name: len(next(iter(s.labels.values())) if s.ids is None else s.ids)
@@ -222,7 +491,11 @@ def compare(
         names = original.names.get(name)
         layer_card = card.layers[name]
         said = ", ".join((layer_card.values or {}).values()) or " ".join(layer_card.scheme.split())
-        if names and ", ".join(names) not in said:
+        plain = [n.replace("_", " ") for n in names or ()]
+        some = [(int(i), n) for i, n in _NUMBERED.findall(said) if n in plain]
+        # all of them in their order, or some with their numbers: 0 apple, 99 worm
+        right = bool(some) and all(plain.index(n) == i for i, n in some)
+        if names and ", ".join(names) not in said and not right:
             problems[name].append(f"the card does not name the classes {names}")
 
     lines: dict[str, dict[str, Any]] = {
@@ -246,8 +519,13 @@ def compare(
                 unread.add(layer)
                 continue
             given = getattr(ours.features[layer], "names", None)
-            if given and given != original.names.get(layer):
-                problems[layer].append(f"{split}: the loader has the classes {given}")
+            if given and given != (known := original.names.get(layer)):
+                other = [
+                    (i, a, b)
+                    for i, (a, b) in enumerate(zip(given, known or [], strict=False))
+                    if a != b
+                ]
+                problems[layer].append(f"{split}: the loader has the classes {other or given}")
             mine, truth = ours[layer][:], theirs.labels[layer]
             both = [(i, j) for i, j in pairs if not (_absent(mine[i]) and _absent(truth[j]))]
             wrong = [i for i, j in both
@@ -307,14 +585,20 @@ def compare(
             return {"result": "not_run", "note": "The number of samples is wrong.", **line}
         return {"result": "passed", **line}
 
+    bare = [f.name for f in reader.files if f.checksum is None and f.size is None]
+    unsure = {"note": f"No official checksum or size: {', '.join(bare)}."} if bare else {}
     steps: dict[str, dict[str, Any]] = {
-        "files": step("files"),
+        "files": {**step("files"), **unsure},
         "count": {**step("count"), "found": found},
         "loader": {name: step(name) for name in media},
         "labels": {name: step(name) for name in layers},
     }
     if sum(card.samples.media.get(name) != "text" for name in media) > 1:
-        steps["same_moment"] = {"result": "not_run", "note": "Not written yet."}
+        steps["same_moment"] = (
+            {"result": "not_needed", "note": reader.one_moment}
+            if reader.one_moment
+            else {"result": "not_run", "note": "Not written yet."}
+        )
     return steps, [f"{name}: {text}" for name, given in problems.items() for text in given]
 
 

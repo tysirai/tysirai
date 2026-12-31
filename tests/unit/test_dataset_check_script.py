@@ -5,7 +5,9 @@ from __future__ import annotations
 import importlib.util
 import io
 import sys
+import tarfile
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -307,3 +309,100 @@ def test_an_earlier_version_is_read_from_its_folder(
     monkeypatch.setattr("sys.argv", ["x", "Toy@v3", *sys.argv[2:]])
     with pytest.raises(SystemExit, match="Toy@v3: the catalog has lab/Toy@v2"):
         script.main()
+
+
+def _tar(path: Path, files: dict[str, bytes]) -> None:
+    with tarfile.open(path, "w:gz") as tar:
+        for name, data in files.items():
+            member = tarfile.TarInfo(name)
+            member.size = len(data)
+            tar.addfile(member, io.BytesIO(data))
+
+
+def test_the_labels_of_utkface_are_in_the_names(tmp_path: Path) -> None:
+    for i, (name, junk) in enumerate({"30_1_2_7.jpg": ".DS_Store", "41_0_9.jpg": "x"}.items()):
+        files = {f"part{i + 1}/{name}": _png(PIXELS[i])} | ({} if i else {f"part1/{junk}": b""})
+        _tar(tmp_path / f"part{i + 1}.tar.gz", files)
+    _tar(tmp_path / "part3.tar.gz", {"part3/5_0_0_8.jpg": _png(PIXELS[2])})
+    split = script._utkface(tmp_path).splits["all"]
+    assert split.ids == ["part1/30_1_2_7.jpg", "part2/41_0_9.jpg", "part3/5_0_0_8.jpg"]
+    assert split.labels["gender"] == ["female", None, "male"]  # 41_0_9 has two fields only
+    assert split.labels == split.labels | {"age": [30, 41, 5], "race": ["Asian", None, "White"]}
+    for i in (0, 2, 1):  # an earlier file is found again
+        assert np.array_equal(split.content(i)["image"], PIXELS[i])
+
+
+def test_the_two_lists_of_the_x_rays_give_the_splits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(script, "NIH", ("a.tar.gz", "b.tar.gz"))
+    _tar(tmp_path / "a.tar.gz", {"images/2.png": _png(PIXELS[2]), "images/1.png": _png(PIXELS[1])})
+    _tar(tmp_path / "b.tar.gz", {"images/3.png": _png(PIXELS[3])})
+    rows = "Image Index,Finding Labels\n1.png,Hernia|Mass\n2.png,No Finding\n3.png,Edema\n"
+    (tmp_path / "Data_Entry_2017_v2020.csv").write_text(rows, encoding="utf-8")
+    (tmp_path / "train_val_list.txt").write_text("1.png\n3.png\n", encoding="utf-8")
+    (tmp_path / "test_list.txt").write_text("2.png\n", encoding="utf-8")
+    splits = script._nih(tmp_path).splits
+    assert splits["train_val"].ids == ["images/1.png", "images/3.png"]
+    found = [[f for f, on in zip(script.FINDINGS, row, strict=True) if on]
+             for split in splits.values() for row in split.labels["findings"]]  # fmt: skip
+    assert found == [["Mass", "Hernia"], ["Edema"], []]
+    assert np.array_equal(splits["train_val"].content(1)["image"], PIXELS[3])
+    assert np.array_equal(splits["test"].content(0)["image"], PIXELS[2])
+
+
+@pytest.mark.parametrize(
+    ("file", "passed"),
+    [
+        (script.File("toy.bin", checksum=f"sha256:{sha(b'toy')}", size=3), True),
+        (script.File("toy.bin", checksum=f"sha256:{sha(b'other')}"), False),
+        (script.File("toy.bin", size=4), False),
+    ],
+)
+def test_the_checksum_or_the_size_of_the_official_page(
+    file: Any, passed: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, PIXELS, LABELS)
+    monkeypatch.setitem(globals(), "READER", script.Reader((file,), _read))
+    out = _run(tmp_path, monkeypatch, "--issue", "7")
+    step = yaml.safe_load(out.read_text(encoding="utf-8"))["checks"][0]["steps"]["files"]
+    assert step["result"] == ("passed" if passed else "failed") and "note" not in step
+
+
+@pytest.mark.parametrize(("scheme", "right"), [
+    ("one of 2 classes, 0 to 1 (0 red, 1 blue)", True),
+    ("one of 2 classes (1 blue)", True),
+    ("one of 2 classes (0 blue, 1 red)", False),
+    ("one of 2 classes", False),
+])  # fmt: skip
+def test_a_scheme_can_name_some_classes_with_their_numbers(
+    scheme: str, right: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, PIXELS, LABELS)
+    path = tmp_path / "catalog/datasets/Toy/card.yaml"
+    card = yaml.safe_load(path.read_text(encoding="utf-8"))
+    card["layers"]["label"]["scheme"] = scheme
+    write(path, card)
+    out = _run(tmp_path, monkeypatch, "--issue", "7")
+    step = yaml.safe_load(out.read_text(encoding="utf-8"))["checks"][0]["steps"]["labels"]["label"]
+    assert (step["result"] == "passed") == right
+
+
+def test_a_photo_and_its_crop_need_no_common_moment(tmp_path: Path) -> None:
+    text = "the crop is made from the photo"
+    data = datasets.Dataset.from_dict(
+        {"sample_id": ["a"], "image": ["one"], "crop": ["other"], "label": [0]}
+    )
+    layers = {"label": SimpleNamespace(scheme="red, blue", values=None, coverage=1.0)}
+    spec = SimpleNamespace(without=[], splits=["test"])
+    card = SimpleNamespace(
+        samples=SimpleNamespace(media={"image": "image", "crop": "image"}), layers=layers,
+        splits={"test": SimpleNamespace(size=1)}, variants={"hub": spec}, alternatives={},
+    )  # fmt: skip
+    content = {"image": np.asarray("one"), "crop": np.asarray("another")}
+    split = script.Split({"label": [0]}, lambda i: content)
+    for note, wanted in ((text, "not_needed"), (None, "not_run")):
+        reader = script.Reader((), lambda _: script.Original({"test": split}), one_moment=note)
+        steps, _ = script.compare(card, "hub", reader, tmp_path, {"test": data})
+        assert steps["same_moment"]["result"] == wanted
+        assert [steps["loader"][k]["differ"] for k in ("image", "crop")] == [0, 1]  # two texts
