@@ -532,6 +532,14 @@ def _row(
         training = _training(card, parts, list(runs.values()))
     complexity = first.record.get("complexity") or {}
     seeds = [m.seeds for _, m in models.values()]
+    # a VLM scored without generation: what its counted answers hold, None when not recorded (#953)
+    mass = {
+        d.name: (runs[p.ref].metrics.get("answer_mass") or {}).get(d.name)
+        for p in parts
+        if p.protocol.family in ("multilabel", "multiclass")
+        and models[p.ref][1].card.model_type == "vlm"
+        for d in p.protocol.datasets
+    }
     org_name, version = name.rsplit("@", 1)
     return {
         "model": org_name,
@@ -545,6 +553,7 @@ def _row(
         "average": average,
         "groups": groups,
         "datasets": datasets,
+        **({"answer_mass": mass} if mass else {}),
         # 0 is "not counted" (torch cannot see inside an ONNX or OpenCV network): unknown, not 0
         "complexity": {
             k: complexity.get(k) or None

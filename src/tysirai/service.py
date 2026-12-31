@@ -976,7 +976,7 @@ def protocol_check(name: str, *, trust_code: bool = False) -> dict[str, Any]:
     from dataclasses import replace
 
     from tysirai.catalog.derived import bases, closure, trusting_code
-    from tysirai.catalog.protocols import ProtocolFileError, fold_codes, parts_of, test_sets
+    from tysirai.catalog.protocols import ProtocolFileError, kept_codes, parts_of, test_sets
     from tysirai.catalog.scanner import Registry, ScanError
     from tysirai.data.loaders import DataNotFoundError, read_split, resolve_split
     from tysirai.eval.protocol import (
@@ -1052,8 +1052,8 @@ def protocol_check(name: str, *, trust_code: bool = False) -> dict[str, Any]:
                 if sizes[key] is None:
                     sizes[key] = sum(
                         card.splits[split].size
-                        if split in card.splits
-                        else len(fold_codes(source.found, split))
+                        if split in card.splits and card.removed is None
+                        else len(kept_codes(source.found, split))
                         for split in splits
                     )
     return {
@@ -1799,7 +1799,8 @@ def runs_score(run_id: str, metrics: list[str]) -> dict[str, Any]:
     again._folder = protocol._folder
     out: dict[str, Any] = {"id": run.id, "protocol": protocol.ref, "datasets": {}}
     with _raised(failed=(OSError, ValueError)):
-        for entry in again.datasets:
+        # a run of `evaluate --datasets` has some of the datasets only
+        for entry in again.subset(list(run.metrics["datasets"])).datasets:
             scores, _ = score_records(again, entry, run.predictions(entry.name))
             out["datasets"][entry.name] = scores.as_dict()
     return out

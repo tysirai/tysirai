@@ -143,6 +143,12 @@ the model ([training](../guides/training.md), Section 5); it is `null` for a mod
 not train. The board page writes "one seed" in the "Training data" column of a row with a single
 one: the interval of such a row holds the noise of the test samples, not that of the training.
 
+`answer_mass` is only in the row of a VLM scored without generation (`multilabel` and `multiclass`
+protocols): per dataset, how much probability its counted answers hold together at the first token
+([VLMs](../guides/vlm.md), item 9), or `null` when the run did not record it. The board page shows
+the median in the column "Counted answers (%)" and marks a row with a median below 50% with a
+double dagger. The row keeps its place and its rank.
+
 `made_with` lists what changes predictions and is not in the run id: `device` (the type, for
 example `cuda`), `torch`, `precision` (the dtype of the weights, and the `torch.autocast` if there
 was one) and `tysirai`, and the git `commit` of the code. Each is a list, since a run made in

@@ -9,13 +9,14 @@ from typing import Any, ClassVar
 
 import numpy as np
 import pytest
+import torch
 
 from tysirai.catalog.cards import DatasetCard
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
-from tysirai.core.types import Port, Tensor
+from tysirai.core.types import Port, Tensor, Text
 from tysirai.data.loaders import register_labels
 from tysirai.eval.evaluator import evaluate
 from tysirai.eval.metrics.multilabel import class_aurocs, fill_missing, score_multilabel
@@ -164,6 +165,24 @@ class Tones(Node):
         return {"probs": means}
 
 
+@register_node("multilabelprotocoltest.AskedTones@1")
+class AskedTones(Tones):
+    """The same scores, with the mass and the first token of the answers, as
+    `vlm.YesNoScore@2`: a red image answers, the others start with "The"."""
+
+    outputs: ClassVar[dict[str, Port]] = {
+        **Tones.outputs,
+        "mass": Tensor("B", 3, semantic="answer.mass"),
+        "first": Text("B", 3, semantic="answer.first"),
+    }
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        probs = super().forward(**inputs)["probs"]
+        mass = torch.where(probs[:, :1] > 0.5, 0.75, 0.125).expand(-1, 3)
+        first = [["Yes" if m > 0.5 else "The" for m in row] for row in mass.tolist()]
+        return {"probs": probs, "mass": mass, "first": first}
+
+
 def read_findings(root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
     table = json.loads((root / "labels.json").read_text(encoding="utf-8"))
     return {rel: {"findings": table[Path(rel).name]} for rel in files}
@@ -305,6 +324,53 @@ def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     assert row["training"] == ["lab/Findings"] and row["test_overlap"] is True
     # shown without a rank, also when no row of the board is left to rank
     assert (row["ranked"], row["rank"], row["rank_group"]) == (False, None, None)
+    assert "answer_mass" not in run.metrics and "answer_mass" not in row  # not a VLM
+
+    # #953: what the counted answers hold is recorded, in one piece and in shards; no score changes
+    asking = GraphModel(
+        {
+            "schema": "graph/1",
+            "task": "toy/findings",
+            "inputs": {"images": "image"},
+            "nodes": {
+                "m": {"type": "multilabelprotocoltest.AskedTones@1", "inputs": {"images": "images"}}
+            },
+            "outputs": {
+                "multilabel:probs": "m:probs", "answer:mass": "m:mass", "answer:first": "m:first"
+            },
+        }
+    )  # fmt: skip
+    asking.loaded_from, asking.provenance = model.loaded_from, model.provenance
+    seen: list[str] = []
+    masses = RunStore(tmp_path / "mass-runs")
+    told = evaluate(
+        asking, spec, device="cpu", store=masses, catalogs=[catalog], progress=seen.append
+    )
+    held = told.metrics["answer_mass"]["test"]
+    assert held == {"median": 0.125, "below_half": 0.6, "first": {"The": 0.6, "Yes": 0.4}}
+    assert told.metrics["datasets"] == run.metrics["datasets"]
+    records = list(told.predictions("test"))
+    assert records[0]["mass"] == [0.75] * 3 and records[1]["first"] == ["The"] * 3
+    assert sum("hold a median of 0.12 of the probability" in line for line in seen) == 1
+    for shard in ((1, 2), (2, 2)):
+        parts_of = evaluate(
+            asking, spec, device="cpu", store=RunStore(tmp_path / "mass-shards"),
+            catalogs=[catalog], shard=shard,
+        )  # fmt: skip
+    assert parts_of is not None and parts_of.metrics == told.metrics
+    # the board row of a VLM has it, or says that the run did not record it
+    vlm = card_of_model.model_copy(update={"model_type": "vlm"})
+    for runs, want_mass in ((masses, held), (store, None)):
+        (asked,) = build_board(
+            board,
+            [runs],
+            tmp_path / f"board-{want_mass is None}",
+            models=lambda name: PublishedModel(vlm, dict(files), "r1"),
+            protocol=spec,
+            cards=lambda ref: card,
+        ).rows
+        assert asked["answer_mass"] == {"test": want_mass}
+        assert asked["primary"] == row["primary"]
     from types import SimpleNamespace
 
     from tysirai.models.cards import TrainingData

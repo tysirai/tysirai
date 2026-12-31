@@ -238,6 +238,31 @@ test/1	camelyon16_test_029
    that are in two splits, without the data. A card whose file names are hidden cannot answer;
    `tysirai data audit` gives the same numbers on a local copy.
 
+### 8.1 Samples that are removed
+
+When a person takes back the consent, or a file is wrong, an optional `removed.tsv` beside the card
+leaves these samples out, without a new version of the card:
+
+```text
+sample	reason	version
+3f9a0c2be1d47705	withdrawn	1
+81c2e07754ab09d3	error	2
+```
+
+1. `sample` is the code of the file for a card of the format 3, and the `sample_id` for others.
+2. `reason` is `withdrawn`, `duplicate` or `error`. The list is public: write there no name, no date
+   and nothing else that can tell who asked. For a person with several samples, list each sample.
+3. `version` counts the changes of the list from 1. A change adds rows with the next number.
+4. A removed sample is in no split, fold, protocol or part. A warning says how many are left out. The
+   sizes in the card stay those of the release.
+5. A run whose test samples are concerned records `removed`, the version of the list and the number
+   of samples, and gets another id than a run made before. `compare` refuses the two, since their
+   samples differ. The other runs keep their id. `training.json` of a trained model has the version.
+6. For a card of the format 3, a copy without the removed files can still be read, so they can be
+   deleted from the disk. For other cards, the files of the split must be complete.
+7. The code and the size of the file stay in the list of the card. When a readable file name itself
+   must go, the card needs a new version.
+
 ## 9. Makers
 
 Some datasets are released in a form that the loaders do not read, for example an archive of raw
@@ -654,6 +679,11 @@ sha256:                               # the files beside the card that belong to
    The function takes the bytes of the file and returns the rows of each `{name}`, so the other
    options of the file are not used with it. With `rows: many`, an image that the file names without
    a row has an empty list, such as a photo without a face; it is not a missing label.
+
+   The label file of NIH ChestX-ray14 has several names in one cell, such as `Mass|Edema`.
+   `findings.nih14@1` gives each image one row with a column for each of the 14 findings, `1` found
+   and `0` not found, so `columns: {findings: [Atelectasis, Cardiomegaly, ...]}` gives the list in
+   the order that the card names. The layer has `range: [0, 1]`.
 5. `protocols.yaml`, beside the card, has the protocols of the dataset. `tysirai evaluate MODEL
    --protocol org/dataset/age@v2` runs one. `tysirai data scan FOLDER --protocol age@v2` checks
    only the files that it needs, and records nothing; the exit code is 0 when one folder has all.

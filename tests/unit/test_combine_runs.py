@@ -356,3 +356,12 @@ def test_the_command(scored: Any, store: RunStore) -> None:
     assert wrong.exit_code != 0 and "no run" in wrong.output
     wrong = CliRunner().invoke(app, ["runs", "combine", a.id, b.id, "--weights", "1,x"])
     assert wrong.exit_code != 0 and "numbers" in wrong.output
+
+
+def test_what_belongs_to_one_model_is_not_in_the_mean() -> None:
+    from tysirai.runs.combine import _mean_records
+
+    own = {"sample_id": "a", "label": 1, "cut": True, "mass": 0.9, "first": "A"}
+    tables = [[{**own, "prediction": [0.2, 0.8]}], [{**own, "prediction": [0.4, 0.6]}]]
+    (made,), _ = _mean_records(tables, [1, 1], "refuse")
+    assert made == {"sample_id": "a", "label": 1, "prediction": pytest.approx([0.3, 0.7])}

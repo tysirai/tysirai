@@ -263,6 +263,28 @@ def test_a_run_is_scored_again_without_mae(
     assert "mae_by_layer" in service.runs_score(run.id, ["mae"])["datasets"]["both"]
 
 
+def test_a_run_of_some_datasets_is_scored_again(
+    env: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run of `evaluate --datasets` has predictions of these datasets only."""
+    from tysirai import service
+
+    entry = env["protocol"].datasets[0]
+    two = [entry, entry.model_copy(update={"name": "other"})]
+    protocol = env["protocol"].model_copy(update={"datasets": two})
+    core = tmp_path / "core"
+    find_card("lab/Faces-Age@v1", env["catalogs"]).card.save(core / "datasets" / "Faces-Age")
+    text = protocol.model_dump_json(exclude_unset=True)
+    (core / "protocols" / "toy" / "age-v1.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_RUNS", str(tmp_path / "runs"))
+    args = {"device": "cpu", "catalogs": env["catalogs"], "store": env["store"]}
+    for names in (["other"], ["both", "other"]):
+        run = evaluate(GraphModel(MODEL), protocol, datasets=names, **args)
+        again = service.runs_score(run.id, ["mae"])["datasets"]
+        assert list(again) == names
+        assert again["other"]["mae"] == run.metrics["datasets"]["other"]["mae"]
+
+
 def test_the_prefix_runs_once_per_dataset(
     env: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
