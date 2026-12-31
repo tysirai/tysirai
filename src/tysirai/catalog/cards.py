@@ -49,6 +49,7 @@ from pydantic import (
 )
 
 from tysirai.catalog.listed import TREE_FILE, Alternative, DatasetFiles, EarlierVersion, Listed, read_alternative, read_listed
+from tysirai.catalog.selection import whole_id
 from tysirai.core.schema import load_yaml
 from tysirai.hosts.integrity import IntegrityError, check_relative
 from tysirai.hosts.names import RefError, check_version, parse_ref
@@ -165,7 +166,8 @@ class Cluster(_Strict):
 
     def of(self, sample_id: str) -> str:
         """The cluster id of a sample; `ValueError` when the pattern does not match it."""
-        found = re.search(self.pattern, sample_id)
+        # an item of a list has the id of its sample and a number (`whole_id`)
+        found = re.search(self.pattern, sample_id) or re.search(self.pattern, whole_id(sample_id))
         if found is None:
             raise ValueError(f"no {self.unit} in the sample id {sample_id!r}")
         value = found.group(1) if found.re.groups else found.group(0)
@@ -201,6 +203,7 @@ class ClusterList:
 
     def of(self, sample_id: str) -> str:
         """The cluster id of a sample; `ValueError` when it is not listed."""
+        sample_id = sample_id if sample_id in self.ids else whole_id(sample_id)
         if sample_id not in self.ids:
             raise ValueError(f"no {self.unit} for the sample id {sample_id!r} in {CLUSTER_FILE}")
         return self.ids[sample_id]

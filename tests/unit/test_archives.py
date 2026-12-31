@@ -16,9 +16,10 @@ import yaml
 from typer.testing import CliRunner
 
 from tysirai import service
+from tysirai.catalog import listed
 from tysirai.cli.main import app
 from tysirai.data import archives
-from tysirai.data.archives import Entry
+from tysirai.data.archives import Entry, plan_extract, read
 
 RULE = {"name": "part{n}.zip", "use": "extract", "into": "p{n}"}
 
@@ -300,16 +301,28 @@ def test_a_path_outside_the_folder_is_refused(tmp_path: Path, inside: str) -> No
 
 
 @pytest.mark.parametrize("system", ["nt", "posix"])
-def test_a_colon_in_a_name_is_refused_only_on_windows(
-    monkeypatch: pytest.MonkeyPatch, system: str
-) -> None:
-    monkeypatch.setattr(archives, "os", types.SimpleNamespace(name=system))
-    name, entry = "wiki/1_08:04.jpg", Entry(name="a.zip", use="extract")
-    if system == "nt":
-        with pytest.raises(archives.ArchiveError, match="colon"):
-            archives._path(name, entry, {}, "a.zip")
-    else:
-        assert archives._path(name, entry, {}, "a.zip") == name
+def test_a_name_with_a_colon(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, system: str) -> None:
+    source, odd = tmp_path / "in", "wiki/1_08:04.jpg"
+    source.mkdir()
+    (source / "a.zip").write_bytes(zipped({odd: b"x"}))
+    name = card(tmp_path, {}, {"name": "a.zip", "use": "extract"})
+    monkeypatch.setattr(listed, "os", types.SimpleNamespace(name=system))
+    plan = plan_extract(read(name), source, tmp_path / "out")
+    ((_, path, _),) = plan.todo[str(source / "a.zip")]
+    assert path == ("wiki/1_08%3A04.jpg" if system == "nt" else odd)
+    assert listed.card_name(path) == odd  # the scan and the loader read the name of the release
+
+
+def test_only_some_archives(tmp_path: Path, web: dict[str, bytes]) -> None:
+    web |= {"wiki.zip": zipped({"x": b"1"}), "imdb.zip": zipped({"y": b"2"})}
+    name, to = card(tmp_path, dict(web), {"name": "*", "use": "extract"}), tmp_path / "in"
+    done = service.data_download(name, to, yes=True, only=["wi*"])
+    assert written(to).keys() == {"wiki.zip"} and not done["missing"]
+    assert service.data_extract(name, to, tmp_path / "all")["missing"] == ["imdb.zip"]
+    done = service.data_extract(name, to, tmp_path / "out", yes=True, only=["wi*"])
+    assert not done["missing"] and written(tmp_path / "out") == {"x": b"1"}
+    with pytest.raises(service.ServiceError, match=r"no archive \['other'\]"):
+        service.data_download(name, to, only=["other"])
 
 
 def test_bad_archives_are_refused(tmp_path: Path) -> None:

@@ -6,8 +6,8 @@ A card of the format 3 describes one copy of the official release:
 - the list, for example `manifests/release.tsv.gz`: one line per file, with its size.
 
 The list is readable (`path`, `size`, `sha256`) or hidden (`size`, `code`), for names that hold
-personal data or that the license does not allow to publish. The code of a file is the SHA-256 of
-its path, a line break and the SHA-256 of its content, so a scan recognizes the file on the disk
+personal data or that the license does not allow to publish. The code of a file is the first 16
+characters of the SHA-256 of its path, a line break and the SHA-256 of its content, so a scan recognizes the file on the disk
 of the user and the public list says nothing about it. A readable file has a code too, so the
 scanner knows only codes. A column `split` names the split of a file; a card with one split needs
 none.
@@ -23,6 +23,7 @@ import gzip
 import hashlib
 import io
 import math
+import os
 import re
 from collections.abc import Collection, Iterable, Iterator
 from dataclasses import dataclass, field
@@ -44,6 +45,8 @@ __all__ = [
     "DatasetFiles",
     "EarlierVersion",
     "Listed",
+    "card_name",
+    "disk_name",
     "file_code",
     "name_pattern",
     "read_listed",
@@ -55,6 +58,9 @@ Sha256 = Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]
 NonEmpty = Annotated[str, Field(min_length=1)]
 Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
 _SHA256 = re.compile(r"[0-9a-f]{64}")
+_CODE = re.compile(r"[0-9a-f]{16}")
+_ODD = re.compile(r'[:*?"<>|]')
+_ODD_CODE = re.compile("%(" + "|".join(f"{ord(c):02X}" for c in ':*?"<>|') + ")")
 _PIECE = re.compile(r"(\{\w+(?::[1-9][0-9]*)?\}|\*)")
 _COLUMNS = {frozenset({"path", "size", "sha256"}), frozenset({"size", "code"})}
 
@@ -87,6 +93,18 @@ class AlternativeFiles(_Strict):
     """Of the list, which is not in the `sha256` section of the card."""
     tree: tuple[NonEmpty, ...] = Field(min_length=1)
     """Path patterns, as in `files.yaml`."""
+    samples: tuple[NonEmpty, ...] | None = None
+    """For each pattern of `tree`, the path of the file of the card with the same sample: `imdb/*/*`
+    for `imdb_crop/*/*`. Then the images can be used without the official ones on the disk."""
+
+    @model_validator(mode="after")
+    def _check(self) -> AlternativeFiles:
+        def parts(path: str) -> list[str]:
+            return sorted(p.partition(":")[0].strip("{}") for p in _PIECE.findall(path))
+
+        if self.samples is not None and [*map(parts, self.samples)] != [*map(parts, self.tree)]:
+            raise ValueError("samples: one path for each of tree, with the same parts and stars")
+        return self
 
 
 class Alternative(_Strict):
@@ -119,7 +137,7 @@ class Alternative(_Strict):
         if (self.field is None) != (self.files is None):
             raise ValueError("field and files are given together")
         if self.files is not None:
-            for path in (self.files.list, *self.files.tree):
+            for path in (self.files.list, *self.files.tree, *(self.files.samples or ())):
                 check_relative(path)
         return self
 
@@ -175,7 +193,7 @@ class LabelTable(_Strict):
     """The path of the image of a row, for example `images/{split}/{file_name}`: each `{name}` is a
     part of the path of the table, or a column."""
     columns: dict[NonEmpty, Column] = Field(min_length=1)
-    """Layer to column. A list of columns gives a list, such as a box from `[x1, y1, x2, y2]`, and
+    """Layer to column, or to a `{part}` of the path of the table. A list of columns gives a list, such as a box from `[x1, y1, x2, y2]`, and
     points are a list of pairs. `C:BT` is all columns from one letter to another."""
     rows: Literal["one", "many"] = "one"
     """`many`: an image has several rows, and its labels are lists, such as the votes of people."""
@@ -278,7 +296,19 @@ def name_pattern(text: str, words: Collection[str] = ()) -> re.Pattern[str]:
 
 def file_code(path: str, sha256: str) -> str:
     """The code of a file in a hidden list."""
-    return hashlib.sha256(f"{path}\n{sha256}".encode()).hexdigest()
+    return hashlib.sha256(f"{path}\n{sha256}".encode()).hexdigest()[:16]
+
+
+def disk_name(path: str) -> str:
+    """The path of a file of a release on this system: Windows cannot write some characters, so a
+    colon is `%3A` there."""
+    return _ODD.sub(lambda c: f"%{ord(c[0]):02X}", path) if os.name == "nt" else path
+
+
+def card_name(path: str) -> str:
+    """The path in the release of a file on this system, the opposite of `disk_name`."""
+    # shortcut: a release with `%3A` in a name is not recognized on Windows, until one has it
+    return _ODD_CODE.sub(lambda c: chr(int(c[1], 16)), path) if os.name == "nt" else path
 
 
 @dataclass(frozen=True)
@@ -299,10 +329,27 @@ class Listed:
     """The variant name of a copy: `files`, or the name of the alternative."""
     samples: dict[str, str] = field(default_factory=dict)
     """Of an alternative: code of each file to the code of the file of the card with its sample."""
+    sample_paths: tuple[str, ...] = ()
+    """Of an alternative: for each place of the tree, the path of the file of the card."""
 
     def fits(self, path: str) -> bool:
         """Whether a path, relative to the folder of the copy, is a place of the tree."""
         return any(p.fullmatch(path) for _, p in self.patterns)
+
+    def sample_path(self, path: str) -> str | None:
+        """The path of the file of the card with the same sample as a file of an alternative."""
+        for (_, pattern), rule in zip(self.patterns, self.sample_paths, strict=False):
+            if (found := pattern.fullmatch(path)) is not None:
+                named = found.groupdict()
+                places = set(pattern.groupindex.values())
+                stars = iter(t for i, t in enumerate(found.groups(), start=1) if i not in places)
+                return "".join(
+                    next(stars) if piece == "*"
+                    else named[piece[1:-1].partition(":")[0]] if _PIECE.fullmatch(piece)
+                    else piece
+                    for piece in _PIECE.split(rule)
+                )  # fmt: skip
+        return None
 
     def labels(self, path: str, layers: dict[str, Any]) -> dict[str, Any]:
         """The labels in the name of a file, by the first place of the tree that it fits: the
@@ -341,7 +388,7 @@ class Listed:
             assert table is not None and found is not None
             parts: dict[str, str] = dict(t for t in found[1] if isinstance(t, tuple))
             used = {n for _, n, _, _ in Formatter().parse(table.of) if n} - parts.keys()
-            used |= {name for column in table.columns.values() for name in _names(column)}
+            used |= {n for c in table.columns.values() for n in _names(c)} - parts.keys()
             rows: Iterable[dict[str, Any]]
             excel = path.endswith(EXCEL)
             if table.variable is not None:
@@ -357,8 +404,9 @@ class Listed:
                 fields = [*(rows.fieldnames or [])]
             if lost := sorted(used - set(fields)):
                 raise ValueError(f"{path} has no column {lost}; it has {fields}")
-            for number, row in enumerate(rows, start=1 + table.header):
-                image = table.of.format_map(row | parts)
+            for number, cells in enumerate(rows, start=1 + table.header):
+                row = cells | parts
+                image = table.of.format_map(row)
                 if (labels := out.get(image)) is None:
                     continue  # an image of another split
                 for name, column in table.columns.items():
@@ -597,7 +645,9 @@ def read_alternative(key: str, item: Alternative, hidden: bool, folder: Path) ->
     names, sizes, by_split, samples = _read_list(path, hidden, [whole], linked=True)
     tree = [TreeEntry(path=p, field=item.field) for p in item.files.tree]
     codes = {whole: frozenset(by_split[whole])}
-    return Listed(tree, names, sizes, codes, _patterns(tree), hidden, key, samples)
+    return Listed(
+        tree, names, sizes, codes, _patterns(tree), hidden, key, samples, item.files.samples or ()
+    )
 
 
 def _patterns(
@@ -648,8 +698,10 @@ def _parse_list(
     for number, line in enumerate(lines, start=2):
         row = dict(zip(header, line, strict=True))
         where = f"{file}: line {number}"
-        if not _SHA256.fullmatch(row["code" if hidden else "sha256"]) or not row["size"].isdigit():
-            raise ValueError(f"{where}: not a size and a SHA-256")
+        good = _CODE.fullmatch(row["code"]) if hidden else _SHA256.fullmatch(row["sha256"])
+        if good is None or not row["size"].isdigit():
+            what = "a code of 16 characters" if hidden else "a SHA-256"
+            raise ValueError(f"{where}: not a size and {what}")
         if hidden:
             code = name = row["code"]
         else:

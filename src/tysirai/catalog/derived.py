@@ -89,6 +89,9 @@ class Derived(BaseModel):
     join: Literal[True] | None = None
     apply: NonEmpty | None = None
     settings: dict[str, Any] = Field(default_factory=dict)
+    type: NonEmpty | None = None
+    """What a label is, as in the layers of a card, for example `age.real`: datasets are joined only
+    when it is the same."""
     sha256: str | None = None
     """The SHA-256 of the Python file of `apply`."""
     when: Literal["once", "each"] = "each"
@@ -144,8 +147,8 @@ class Derived(BaseModel):
         return None if self.map is None else list(dict.fromkeys(self.map.values()))
 
     def content(self) -> dict[str, Any]:
-        """What decides the values, for a hash: not `when`, which changes no value."""
-        return self.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"when"})
+        """What decides the values, for a hash: not `when` and `type`, which change no value."""
+        return self.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"when", "type"})
 
     def make(self) -> Callable[..., Any]:
         """The function of the values of `source`. Raises `UntrustedFunctionError`."""

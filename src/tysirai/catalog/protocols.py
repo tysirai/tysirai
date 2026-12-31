@@ -34,6 +34,7 @@ __all__ = [
     "PROTOCOLS_FILE",
     "ProtocolFileError",
     "ProtocolSource",
+    "benchmarks_of",
     "dataset_entries",
     "find_protocol",
     "fold_codes",
@@ -70,6 +71,9 @@ class Data(_Strict):
     parts: dict[NonEmpty, float] = Field(default_factory=dict)
     """A division of the samples by shares: `{train: 0.8, test: 0.2}`."""
     seed: int = 0
+    each: list[NonEmpty] = Field(default_factory=list)
+    """Layers with a list per sample, such as the ages of the persons of a photo: each item is a
+    sample."""
     part: NonEmpty | None = None
     """The part that is scored; `test` when it is left out."""
 
@@ -303,7 +307,7 @@ def _data(source: ProtocolSource) -> tuple[Data, Selection | None]:
     name, card = source.name, source.found.card
     try:
         data = Data.model_validate(source.entry.get("data"))
-        rule = Selection.read(data.where, data.parts, data.seed)
+        rule = Selection.read(data.where, data.parts, data.seed, data.each)
     except ValidationError as exc:
         what = "; ".join(f"{'.'.join(map(str, e['loc']))}: {e['msg']}" for e in exc.errors())
         raise ProtocolFileError(f"{name}: data: {what}") from None
@@ -317,7 +321,11 @@ def _data(source: ProtocolSource) -> tuple[Data, Selection | None]:
         raise ProtocolFileError(
             f"{name}: data: where: {card.name} has no layer {unknown}; it has {[*card.layers]}"
         )
-    return data, rule if rule.where or rule.parts else None
+    if unknown := [name for name in data.each if name not in card.layers]:
+        raise ProtocolFileError(
+            f"{name}: data: each: {card.name} has no layer {unknown}; it has {[*card.layers]}"
+        )
+    return data, rule if rule.where or rule.parts or rule.each else None
 
 
 def _bases(source: ProtocolSource, data: Data) -> dict[str, list[str]]:
@@ -467,6 +475,18 @@ def read_benchmark(found: Found, ref: str) -> tuple[PartsBenchmark, dict[str, se
         raise ProtocolFileError(f"{path}: the parts have the sizes {sizes}")
     _known(card, set().union(*parts.values()), path)
     return spec, parts, path
+
+
+def benchmarks_of(found: Found) -> dict[str, tuple[PartsBenchmark, dict[str, set[str]]]]:
+    """The benchmarks of this version of a dataset, with the codes of their parts."""
+    ref, out = f"{found.card.name}@{found.card.version}", {}
+    for folder in (found.catalog / "benchmarks", found.catalog.parent / "benchmarks"):
+        for path in sorted(folder.rglob("*.yaml")):
+            data = _yaml(path)
+            if data.get("benchmark") == "benchmark/2" and data.get("dataset") == ref:
+                name = f"{data.get('name')}@{data.get('version')}"
+                out[name] = read_benchmark(found, name)[:2]
+    return out
 
 
 def _known(card: DatasetCard, codes: set[str], path: Path) -> None:

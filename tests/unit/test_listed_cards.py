@@ -6,6 +6,7 @@ import gzip
 import hashlib
 import io
 import json
+import shutil
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -433,6 +434,33 @@ def test_the_images_of_an_alternative(catalog: Path, tmp_path: Path) -> None:
     service.data_scan([tmp_path / "data"])
     with pytest.raises(DataNotFoundError, match=r"\(4 of 5\)\. Run: tysirai data download"):
         resolve_split("lab/Toy@v2", "all", needs=needs, missing="drop")
+
+
+def test_crops_without_the_official_images(catalog: Path, tmp_path: Path) -> None:
+    crops = make_crops(catalog, tmp_path)
+    names = {f"CropsOf/{Path(p).parent.name}_{Path(p).name}": p for p in FILES}
+    listed = ["size\tcode\tsample"]
+    for name, path in names.items():
+        write(tmp_path / "data/crops" / name, b"crop" + FILES[path])
+        size = len(FILES[path]) + 4
+        listed.append(f"{size}\t{file_code(name, sha(b'crop' + FILES[path]))}\t{code(path)}")
+    rule = {"tree": ["CropsOf/part{n}_{age}_{g}_*"], "samples": ["part{n}/{age}_{g}_*"]}
+    crops["files"] |= rule | {
+        "sha256": write(catalog / "Toy/manifests/cropped.tsv", "\n".join(listed))
+    }
+    make_card(catalog, alternatives={"cropped": crops})
+    shutil.rmtree(tmp_path / "data/toy")
+    service.data_scan([tmp_path / "data"])
+    pytest.importorskip("datasets")
+    source = resolve_split("lab/Toy@v2", "all", needs=["image_cropped", "age"])
+    assert sorted(source.sample_of(rel) for rel in source.files) == sorted(FILES)
+    data = load_dataset("lab/Toy@v2", "all", needs=["image_cropped", "age"])
+    assert data["sample_id"][:] == sorted(FILES) and sorted(data["age"]) == [*range(20, 26)]
+    with pytest.raises(DataNotFoundError, match="no local copy"):  # not in place of the official
+        load_dataset("lab/Toy@v2", "all", needs=["image", "age"])
+    crops["files"]["samples"] = ["part{n}/{age}_*"]
+    with pytest.raises(CardError, match="the same parts and stars"):
+        DatasetCard.load(make_card(catalog, alternatives={"cropped": crops}))
 
 
 def test_show_one_dataset(catalog: Path, tmp_path: Path) -> None:

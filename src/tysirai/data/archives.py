@@ -20,14 +20,14 @@ Built on: gdown (Google Drive and plain addresses, continues after a stop), zipf
 
 from __future__ import annotations
 
+import fnmatch
 import lzma
-import os
 import re
 import shutil
 import tarfile
 import zipfile
 import zlib
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
@@ -37,7 +37,14 @@ import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from tysirai.catalog.cards import CARD_FILE
-from tysirai.catalog.listed import Alternative, Archive, name_pattern, read_table, read_tree
+from tysirai.catalog.listed import (
+    Alternative,
+    Archive,
+    disk_name,
+    name_pattern,
+    read_table,
+    read_tree,
+)
 from tysirai.catalog.tiers import CatalogError, catalog_dirs, imported_catalogs
 from tysirai.core.schema import load_yaml
 from tysirai.hosts.integrity import IntegrityError, check_relative, sha256_file
@@ -118,12 +125,23 @@ class Release:
     """The paths of the list of the card, when an entry has `only: listed`."""
     places: tuple[re.Pattern[str], ...] = ()
     """The places of the folder tree."""
+    chosen: bool = False
+    """Only some archives of the release are asked for (`only`)."""
 
     def takes(self, entry: Entry, path: str) -> bool:
         """Whether a file of an archive of `entry` is extracted."""
         if entry.only == "tree":
             return any(place.fullmatch(path) for place in self.places)
         return entry.only is None or path in self.listed
+
+    def only(self, names: Sequence[str]) -> Release:
+        """The release with only the archives of these names, where `*` is anything."""
+        if lost := [n for n in names if not fnmatch.filter(self.archives, n)]:
+            raise ArchiveError(f"{self.name} has no archive {lost}; it has {[*self.archives]}")
+        kept = {
+            k: a for k, a in self.archives.items() if any(fnmatch.fnmatchcase(k, n) for n in names)
+        }
+        return replace(self, archives=kept, chosen=True)
 
     def alternative(self, name: str) -> Release:
         """The release with the archives of an alternative in place of the official ones."""
@@ -358,6 +376,8 @@ def plan_extract(release: Release, source: Path, target: Path) -> Plan:
         )
         if not named and not archive.name.endswith(ENDINGS):
             continue
+        if release.chosen and archive.name not in release.archives:
+            continue
         found = (
             (e, parts) for e in release.entries if (parts := e.match(archive.name)) is not None
         )
@@ -383,6 +403,7 @@ def plan_extract(release: Release, source: Path, target: Path) -> Plan:
             path = _path(name, entry, parts, archive.name)
             if path is None or not release.takes(entry, path):
                 continue
+            path = disk_name(path)
             if (other := owner.setdefault(path.lower(), archive.name)) != archive.name:
                 raise ArchiveError(f"{archive.name} and {other} both have {path}")
             there = target / path
@@ -480,8 +501,6 @@ def _path(name: str, entry: Entry, parts: dict[str, str], archive: str) -> str |
         return None
     try:
         check_relative(name.removeprefix("./"))
-        if ":" in name and os.name == "nt":  # a second stream of a file
-            raise IntegrityError("Windows cannot write a file name with a colon")
         if entry.flat:
             inner = PurePosixPath(inner.name)
         elif entry.strip:

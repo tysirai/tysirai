@@ -509,7 +509,11 @@ archives:
    and can have `revision`, `replaces`, `differs`, `license_note` and `archives`, in the form
    above. Its archives are extracted as they are, or by the entry of `files.yaml` with exactly
    their name. The section is not in the hash of the card.
-7. The cards of `tysirai/catalog` have no `files` section yet. Until then, give a card folder:
+7. `--only 'wiki*'` takes only the archives of this name, for both commands; repeat it for several.
+   A split is ready as soon as all its files are there.
+8. Windows cannot write some characters in a file name. There, a colon is written as `%3A`, and the
+   scan and the loader read it back, so the sample ids are the same on every system.
+9. The cards of `tysirai/catalog` have no `files` section yet. Until then, give a card folder:
    `file://PATH`.
 
 ## 15. Cards of the format 3
@@ -547,8 +551,8 @@ sha256:                               # the files beside the card that belong to
    ```
 
 2. The list has one line per file: `path`, `size` and `sha256`, or only `size` and `code` when the
-   names are hidden. A card with several splits adds the column `split`. The code is the SHA-256 of
-   the path, a line break and the SHA-256 of the file.
+   names are hidden. A card with several splits adds the column `split`. The code is the first
+   16 characters of the SHA-256 of the path, a line break and the SHA-256 of the file.
 3. With hidden names, a scan cannot name a missing file. A file that is not in the list is
    reported as changed when files are missing, and as extra when none is.
 4. With `labels: in the name`, a part of the name that is a layer of the card is its label: the
@@ -596,7 +600,8 @@ sha256:                               # the files beside the card that belong to
    In `of`, a `{name}` is a part of the path of the table or a column. `columns` gives the column
    of each layer; the text is read with the `values` or the `range` of the layer. With `rows: many`
    an image has several rows, and its labels are lists in the order of the file. A
-   layer can also have several columns: `box: [x_min, y_min, x_max, y_max]`, or pairs for points,
+   `{part}` of the path of the table can be a label too: `path: "from_{source}.csv"` with
+   `columns: {source: source}`. A layer can also have several columns: `box: [x_min, y_min, x_max, y_max]`, or pairs for points,
    `points: [[eye_x, eye_y], [nose_x, nose_y]]`. An empty cell, or
    a text in `missing`, is no value. A second row of an image without `rows: many`, a value that the
    card does not have and a missing column are errors. A table has an empty `split` in the list.
@@ -653,7 +658,12 @@ sha256:                               # the files beside the card that belong to
          list: manifests/cropped.tsv.gz
          sha256: 77ab...
          tree: ["Crops/{age}_*.chip.jpg"]
+         samples: ["images/{age}_*.jpg"]   # optional
    ```
+
+   `samples` gives, for each path of `tree`, the path of the official file of the same sample, with
+   the same parts and stars. The crops can then be used without the official images on the disk,
+   when all labels are in the names; else the tables with the labels are needed too.
 
    ```bash
    tysirai data download org/name@v2 --alternative cropped --to downloads --yes
@@ -663,7 +673,7 @@ sha256:                               # the files beside the card that belong to
 
    `load_dataset("org/name@v2", split="all", needs=["image_cropped"], missing="drop")` gives these
    images in place of the official ones, with the ids and the labels of the official files, which
-   must be on the disk too. When the list of the card has readable names, only the tables with the
+   must be on the disk too, unless the alternative has `samples`. When the list of the card has readable names, only the tables with the
    labels must be there, so large official archives are not needed. `missing="drop"` leaves out the samples without such an image; they are
    an error otherwise. A protocol writes `inputs: {images: image_cropped}` and
    `data: {missing: drop}`, and its run says how many samples were left out.
@@ -747,8 +757,13 @@ train.column_names  # ["sample_id", "image", "age"]
    layer, one name or a list of names for the others. A sample without the label is left out.
 2. `parts` divides the samples by a hash of the seed and of the sample id, so everybody gets the
    same parts and the order of the files does not matter. The sizes are close to the shares, not
-   equal to them. When the card has a cluster (patient, subject), a cluster is never divided.
-   Copies of one image in a dataset without clusters can be in two parts.
+   equal to them. When the card has a cluster (patient, subject), a cluster is never divided. A
+   sample whose image file is identical to one of an earlier part is left out, with a warning that
+   counts them, so write `train` first.
+
+   `each: [ages, boxes]` in `data` makes a sample of each item of these lists, such as the persons
+   of a photo; `where` then looks at each person. The id is that of the photo and `#0`, `#1`, and
+   so on. All persons of a photo are in the same part.
 3. Without `parts`, the name of the set is the split (`all`), or `fold0`, `fold1` and so on. With
    parts and all folds it is `fold0-train`.
 4. `inputs` can name a field made from another one, of the dataset or of a section `fields` in your
@@ -819,6 +834,7 @@ fields:
 | `map` | A value to another value. |
 | `join` | Several values to one text, with a space between them. |
 | `apply` | A function of TysirAI (`image.gray@1`, `image.resize@1`, `image.crop_box@1`, `number.round@1`), or your own. It gets the values of `from` in their order, then `settings` as named arguments. |
+| `type` | Optional: what the label is, as in the layers of a card, such as `age.real`. Datasets are joined only when it is the same. |
 | `when` | For `apply` on an image or an array: `each` (default) runs the function each time a sample is read, `once` runs it one time and keeps the images in the cache folder. |
 
 A missing value, or a value that `bins` and `map` do not name, gives no value.

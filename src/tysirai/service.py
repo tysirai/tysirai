@@ -772,6 +772,28 @@ def data_overlap(
     return {**report, "pairs": found, "out": str(out)}
 
 
+def data_audit(name: str, others: Sequence[str] = ()) -> dict[str, Any]:
+    """What can make a result on a dataset wrong, found in the local copy (`tysirai.data.audit`):
+    `findings`, each with its `check`, `level` (`problem` or `note`), `where`, the number of
+    `samples`, a `text` and `examples`. `others` are datasets to search for the same files.
+    Nothing is changed."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.protocols import ProtocolFileError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.audit import audit
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.hosts.names import RefError
+
+    failed = (
+        CardError, CatalogError, CatalogUnavailableError, DataNotFoundError, ProtocolFileError,
+        ScanError, ImportError, OSError, ValueError,
+    )  # fmt: skip
+    with _raised(usage=(RefError,), failed=failed):
+        return audit(name, others)
+
+
 def data_make(name: str, source: Path, out: Path, variant: str | None = None) -> dict[str, Any]:
     """Write a variant of a dataset from its official files in the folder `source` into the new
     folder `out`, and record the copy (`tysirai.data.makers`). `variant` can be left out when one
@@ -793,13 +815,17 @@ def data_make(name: str, source: Path, out: Path, variant: str | None = None) ->
 
 
 def data_download(
-    name: str, to: Path, yes: bool = False, alternative: str | None = None
+    name: str,
+    to: Path,
+    yes: bool = False,
+    alternative: str | None = None,
+    only: Sequence[str] = (),
 ) -> dict[str, Any]:
     """The archives of a dataset (`org/name@v1`, or a card folder as `file://PATH`) that are not
     in the folder `to` yet; with `yes` they are downloaded and checked against the card
     (`tysirai.data.archives`). `alternative` names data of the card from somebody other than the
     authors, which is then downloaded in place of the official files; without it, the result
-    lists the `alternatives`."""
+    lists the `alternatives`. `only` names some of the archives, where `*` is anything."""
     from tysirai.data import archives
 
     _check_bool("yes", yes)
@@ -808,6 +834,7 @@ def data_download(
         known = {k: v.model_dump(mode="json") for k, v in release.alternatives.items()}
         if alternative is not None:
             release = release.alternative(alternative)
+        release = release.only(only) if only else release
         plan = archives.plan_download(release, Path(to))
         if yes:
             archives.download(plan)
@@ -823,10 +850,11 @@ def data_extract(
     to: Path | None = None,
     yes: bool = False,
     alternative: str | None = None,
+    only: Sequence[str] = (),
 ) -> dict[str, Any]:
     """The files that the archives in `source` would give in the folder `to` (default:
     `source`), by the `files.yaml` of the card; with `yes` they are written. `alternative` takes
-    the archives of an alternative of the card."""
+    the archives of an alternative of the card, and `only` some archives by name."""
     from tysirai.data import archives
 
     _check_bool("yes", yes)
@@ -835,6 +863,7 @@ def data_extract(
         release = archives.read(name)
         if alternative is not None:
             release = release.alternative(alternative)
+        release = release.only(only) if only else release
         plan = archives.plan_extract(release, Path(source), target)
         if yes:
             archives.extract(plan)
@@ -939,15 +968,15 @@ def protocol_names(protocol: str) -> list[str]:
 
 def protocol_check(name: str, *, trust_code: bool = False) -> dict[str, Any]:
     """What a protocol of a dataset gives, `org/dataset/age@v2` or the YAML file of an own one:
-    the fields a sample has (`returns`), its `sets` with the number of samples (None without a
-    copy of the data) and the split of each, for a training recipe, the `scored` sets, the
-    protocol of each label (`labels`) when the target has several with metrics, and why the data
-    cannot be read (`data`) or a model cannot be evaluated (`evaluate`), None when it can. With
-    `trust_code`, the functions of Python files that the protocol names can run."""
+    the fields a sample has (`returns`), its `sets` with the number of samples (None when it is
+    known only with a copy of the data) and the split of each, for a training recipe, the `scored`
+    sets, the protocol of each label (`labels`) when the target has several with metrics, and why
+    the data cannot be read (`data`) or a model cannot be evaluated (`evaluate`), None when it can.
+    With `trust_code`, the functions of Python files that the protocol names can run."""
     from dataclasses import replace
 
     from tysirai.catalog.derived import bases, closure, trusting_code
-    from tysirai.catalog.protocols import ProtocolFileError, parts_of, test_sets
+    from tysirai.catalog.protocols import ProtocolFileError, fold_codes, parts_of, test_sets
     from tysirai.catalog.scanner import Registry, ScanError
     from tysirai.data.loaders import DataNotFoundError, read_split, resolve_split
     from tysirai.eval.protocol import (
@@ -1018,6 +1047,15 @@ def protocol_check(name: str, *, trust_code: bool = False) -> dict[str, Any]:
                             reasons.append(f"{key}: {exc}")
         except (DataNotFoundError, ScanError, ValueError) as exc:
             data = str(exc)
+        if not dropped and all("?" not in split for of in sets.values() for split in of):
+            for key, splits in sets.items():  # whole splits: the card knows their sizes
+                if sizes[key] is None:
+                    sizes[key] = sum(
+                        card.splits[split].size
+                        if split in card.splits
+                        else len(fold_codes(source.found, split))
+                        for split in splits
+                    )
     return {
         "protocol": source.name,
         "dataset": f"{card.name}@{card.version}",

@@ -4,7 +4,11 @@ A selection is written after the name of the split, so it is recorded and compar
 `all?parts=train:0.8,test:0.2&seed=1&part=test&where.age=18..90`. The part of a sample comes from a
 hash of the seed and of its id, or of the id of its cluster (patient, subject), so it is the same
 on every computer, does not depend on the other samples, and a cluster is never divided. The sizes
-of the parts are therefore close to the shares, not equal to them.
+of the parts are therefore close to the shares, not equal to them. A sample whose file is identical
+to one of an earlier part is then left out (`Selection.divide`).
+
+`each=ages,boxes` makes a sample of each item of these lists, such as the persons of a photo; its id
+is that of the photo with `#0`, `#1` and so on.
 
 Built on: hashlib, urllib.parse.
 """
@@ -14,12 +18,12 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Mapping
-from dataclasses import dataclass, field
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import parse_qsl, urlencode
 
-__all__ = ["Range", "Selection", "split_name"]
+__all__ = ["Range", "Selection", "split_name", "whole_id"]
 
 Range = tuple[float, float]
 _PART = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
@@ -32,9 +36,13 @@ class Selection:
     parts: dict[str, float] = field(default_factory=dict)
     seed: int = 0
     part: str | None = None
+    each: tuple[str, ...] = ()
+    """Layers with a list per sample: each item becomes a sample."""
 
     @classmethod
-    def read(cls, where: Mapping[str, Any], parts: Mapping[str, Any], seed: int) -> Selection:
+    def read(
+        cls, where: Mapping[str, Any], parts: Mapping[str, Any], seed: int, each: Sequence[str] = ()
+    ) -> Selection:
         """The selection that a protocol writes, without a part. Raises `ValueError`."""
         rules: dict[str, Range | frozenset[str]] = {}
         for layer, value in where.items():
@@ -61,12 +69,14 @@ class Selection:
         total = math.fsum(shares.values())
         if shares and (not all(s > 0 for s in shares.values()) or not total <= 1 + 1e-9):
             raise ValueError(f"parts: each share is above 0 and their sum at most 1, got {shares}")
-        return cls(rules, shares, seed)
+        if wrong := [name for name in each if not name or "," in name]:
+            raise ValueError(f"each: {wrong}: name layers")
+        return cls(rules, shares, seed, each=tuple(dict.fromkeys(each)))
 
     def __str__(self) -> str:
-        items = []
+        items = [("each", ",".join(self.each))] if self.each else []
         if self.part is not None:
-            items = [
+            items += [
                 ("parts", ",".join(f"{name}:{share!r}" for name, share in self.parts.items())),
                 ("seed", str(self.seed)),
                 ("part", self.part),
@@ -80,15 +90,35 @@ class Selection:
 
     def takes(self, group: str) -> bool:
         """Whether a sample, or the cluster that it is in, is in the part."""
-        if self.part is None:
-            return True
+        return self.part is None or self.part_of(group) == self.part
+
+    def part_of(self, group: str) -> str | None:
+        """The part of a sample, or of its cluster; None when the shares do not reach 1."""
         digest = hashlib.sha256(f"{self.seed}\n{group}".encode()).digest()
         at, end = int.from_bytes(digest[:8]) / 2**64, 0.0
         for name, share in self.parts.items():
             end += share
             if at < end:
-                return name == self.part
-        return False
+                return name
+        return None
+
+    def divide(
+        self, groups: Sequence[str], contents: Sequence[str | None]
+    ) -> tuple[list[str | None], dict[str, int]]:
+        """The part of each sample, and by part how many are left out because their file, which
+        `contents` tells, is identical to one of an earlier part."""
+        order = {name: i for i, name in enumerate(self.parts)}
+        parts = [self.part_of(group) for group in groups]
+        first: dict[str, int] = {}
+        for part, content in zip(parts, contents, strict=True):
+            if part is not None and content is not None:
+                first[content] = min(order[part], first.get(content, order[part]))
+        lost: dict[str, int] = {}
+        for i, (part, content) in enumerate(zip(parts, contents, strict=True)):
+            if part is not None and content is not None and first[content] < order[part]:
+                parts[i] = None
+                lost[part] = lost.get(part, 0) + 1
+        return parts, lost
 
     def fits(self, row: Mapping[str, Any]) -> bool:
         """Whether the layers of a sample have the values; a sample without one does not fit."""
@@ -110,6 +140,8 @@ class Selection:
         cut = (self.parts, self.seed) == (other.parts, other.seed)
         if cut and None not in (self.part, other.part) and self.part != other.part:
             return True
+        if self.each or other.each:  # two persons with other values can be in one photo
+            return False
         for layer in self.where.keys() & other.where.keys():
             a, b = self.where[layer], other.where[layer]
             if isinstance(a, tuple) and isinstance(b, tuple):
@@ -139,9 +171,15 @@ def split_name(text: str) -> tuple[str, Selection | None]:
                 where[layer] = [float(low), float(high)]
         shares = dict(p.split(":") for p in given.pop("parts", "").split(",") if p)
         seed, part = int(given.pop("seed", "0")), given.pop("part", None)
-        made = Selection.read(where, shares, seed)
+        each = [name for name in given.pop("each", "").split(",") if name]
+        made = Selection.read(where, shares, seed, each)
         if given or (part is not None and part not in made.parts) or (shares and part is None):
             raise ValueError("unknown or missing part")
     except (AttributeError, TypeError, ValueError) as exc:
         raise ValueError(f"split {text!r}: {exc}") from None
-    return base, Selection(made.where, made.parts, made.seed, part)
+    return base, replace(made, part=part)
+
+
+def whole_id(sample_id: str) -> str:
+    """The id of the sample that has the item `sample_id` in one of its lists (`each`)."""
+    return re.sub(r"#[0-9]+$", "", sample_id)

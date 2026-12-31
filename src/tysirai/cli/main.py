@@ -523,6 +523,47 @@ def data_overlap(
     console.print(f"written to {escape(report['out'])}")
 
 
+@data_app.command("audit")
+def data_audit(
+    name: Annotated[str, typer.Argument(help="Dataset, e.g. tysirai/UTKFace@v2.")],
+    others: Annotated[
+        list[str] | None,
+        typer.Option("--with", help="Another dataset to search for the same files; repeat it."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Report what can make results on a dataset wrong, such as test images that are in train."""
+    try:
+        report = service.data_audit(name, others or ())
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(report, indent=2))
+        return
+    sizes = ", ".join(f"{split} ({n:,})" for split, n in report["splits"].items())
+    console.print(escape(f"{report['dataset']}: {sizes}"), soft_wrap=True)
+    for split in report["absent"]:
+        console.print(escape(f"  not checked, not on this computer: {split}"), soft_wrap=True)
+    if not report["images"]:
+        console.print("  the samples have no image file, so identical ones are not searched")
+    for item in report["findings"]:
+        mark = "[bold red]problem[/]" if item["level"] == "problem" else "note   "
+        share = f" ({item['samples'] / item['of']:.1%})" if item["of"] else ""
+        count = f"{item['samples']:,} of {item['of']:,}{share}: " if item["of"] else ""
+        console.print(
+            f"{mark} {escape(item['where'])}: {escape(count + item['text'])}", soft_wrap=True
+        )
+        for sample in item["examples"]:
+            console.print(f"          {escape(sample)}", soft_wrap=True)
+    if not report["findings"]:
+        console.print("nothing found")
+    console.print(
+        "Only files that are equal byte by byte are found. The same image in another size or "
+        "format: tysirai data overlap",
+        soft_wrap=True,
+    )
+
+
 @data_app.command("make")
 def data_make(
     name: Annotated[str, typer.Argument(help="Dataset, e.g. tysirai/CIFAR-10@v1.")],
@@ -585,6 +626,9 @@ def _show_archives(result: dict[str, Any], verb: str, as_json: bool) -> None:
         )
 
 
+_ONLY = typer.Option(
+    "--only", help="Only the archives of this name, e.g. 'wiki*'; repeat it for several."
+)
 _YES = typer.Option("--yes", help="Do it; without it, only the plan is shown.")
 
 
@@ -600,12 +644,13 @@ def data_download(
             "--alternative", help="Data of the card from somebody other than the authors, by name."
         ),
     ] = None,
+    only: Annotated[list[str] | None, _ONLY] = None,
     yes: Annotated[bool, _YES] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Download the archives of a dataset from the addresses of its card, and check them."""
     try:
-        result = service.data_download(name, to, yes, alternative)
+        result = service.data_download(name, to, yes, alternative, only or ())
     except ServiceError as exc:
         _fail(exc)
     _show_archives(result, "download", as_json)
@@ -624,12 +669,13 @@ def data_extract(
         str | None,
         typer.Option("--alternative", help="The archives of an alternative of the card."),
     ] = None,
+    only: Annotated[list[str] | None, _ONLY] = None,
     yes: Annotated[bool, _YES] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Extract the archives of a dataset into the folder tree of its card; replace nothing."""
     try:
-        result = service.data_extract(name, source, to, yes, alternative)
+        result = service.data_extract(name, source, to, yes, alternative, only or ())
     except ServiceError as exc:
         _fail(exc)
     _show_archives(result, "extract", as_json)

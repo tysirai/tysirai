@@ -59,6 +59,7 @@ KINDS: dict[str, tuple[str, ...]] = {
     "models_check": ("weights",),
     "data_scan": ("paths",),
     "data_overlap": ("out",),
+    "data_audit": (),
     "data_make": ("source", "out"),
     "data_download": ("to",),
     "data_extract": ("source", "to"),

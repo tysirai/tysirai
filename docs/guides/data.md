@@ -128,12 +128,52 @@ tysirai.load_dataset(
 1. The same seed gives the same parts on every computer. The sizes are close to the shares, not
    equal to them.
 2. A person or a patient that the card of a dataset names is never in two parts. The same person
-   in two datasets is not known: compare the datasets with `tysirai data overlap` (Section 7) for
-   photos that are in both.
-3. A label with the same name and another type, such as a real age and an age group, is an error.
+   in two datasets is not known.
+3. A sample whose image file is identical to one of an earlier part, of any of the datasets, is left
+   out, with an `IdenticalFilesWarning` that counts them. So write `train` first. Without `parts`,
+   the warning counts the files that several of the datasets have, and nothing is left out. Only
+   files that are equal byte by byte are found (Section 7 has a search for the others).
+4. A part without a sample is an error.
+5. A label with the same name and another type, such as a real and an apparent age, is an error.
+   `mix=["age"]` joins them all the same.
    With the same type, read the `scheme` of each card: an estimated age is not a known age.
-4. In a training recipe, list the datasets under `train` with the split as text,
+6. In a training recipe, list the datasets under `train` with the split as text,
    `all?parts=train:0.8,test:0.2&seed=1&part=train`. These are the same samples.
+
+### 2.2 Several persons in one image
+
+When the labels are lists, with one item for each person or object, `each` makes a sample of each
+item. The lists of `each` belong together:
+
+```python
+people = tysirai.load_dataset("org/D@v1", split="all", each=["ages", "boxes"])
+people[1]["sample_id"], people[1]["ages"]  # ("photos/1.jpg#1", 34)
+```
+
+The image is that of the whole photo. A field with `apply: image.crop_box@1` cuts the person out
+([A protocol of your own](../reference/dataset-cards.md#161-fields-made-from-others)). With `parts`,
+all persons of a photo are in the same part.
+
+### 2.3 Check a dataset before you use it
+
+`tysirai data audit` looks in your copy for what can make a result wrong:
+
+```bash
+tysirai data audit org/A@v1
+tysirai data audit org/A@v1 --with org/B@v1     # also: is an image of A in B?
+```
+
+| Level | What it finds |
+|---|---|
+| problem | Test images that are also in another split, or in train of a fold of a benchmark. |
+| problem | Identical images under several persons, or with different labels. |
+| problem | Images that are also in the datasets of `--with`. |
+| note | Persons that are in several splits, identical images in one split, missing labels, images with several persons, and how many test images a random division would share with train. |
+
+It only reports: the splits and the labels stay as the authors of the dataset made them. Each line
+has the number of samples and some ids, which can have names of persons. Identical means equal
+byte by byte; for resized or recompressed images, use `tysirai data overlap` (Section 7). In
+Python: `tysirai.data.audit.audit("org/A@v1")["findings"]`.
 
 ## 3. Configuration
 

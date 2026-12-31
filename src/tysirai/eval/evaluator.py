@@ -69,7 +69,7 @@ from tysirai.catalog.cards import ArraySpec
 from tysirai.catalog.derived import closure, trusting_code
 from tysirai.catalog.names import Names, known_names
 from tysirai.catalog.scanner import Registry, ScanError, verify_files
-from tysirai.catalog.selection import split_name
+from tysirai.catalog.selection import split_name, whole_id
 from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.source import in_use as catalog_in_use
 from tysirai.catalog.source import revision as catalog_revision
@@ -865,7 +865,7 @@ def _check_training_data(
 
 
 def _refuse_leak(name: str, ids: list[str], trained: set[str], what: str) -> None:
-    if leaked := [i for i in ids if i in trained]:
+    if leaked := [i for i in ids if i in trained or whole_id(i) in trained]:  # an item of one
         raise EvaluationError(
             f"{name}: {len(leaked)} test samples are in the training data of the "
             f"model ({what}), for example {leaked[0]}"
@@ -946,7 +946,7 @@ def _leak_check(
         if known is None:
             return None
         ids = ((src, rule.format(path=src.sample_of(rel))) for src in srcs for rel in src.files)
-        return any(i in known and (src.chosen is None or i in src.chosen) for src, i in ids)
+        return any(i in known and src.has(i) for src, i in ids)
 
     reasons = []
     local, record = _trained_on(model), _training_record(model) or {}

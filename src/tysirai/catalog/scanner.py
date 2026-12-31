@@ -31,12 +31,13 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from stat import S_ISREG
 from typing import Any
 
 from filelock import FileLock
 
 from tysirai.catalog.cards import DatasetCard, Variant
-from tysirai.catalog.listed import Listed, file_code
+from tysirai.catalog.listed import Listed, card_name, disk_name, file_code
 from tysirai.hosts.config import home
 from tysirai.hosts.integrity import sha256_file
 
@@ -64,7 +65,7 @@ class ScanError(RuntimeError):
     """A copy cannot be used: a file is missing or does not match its card."""
 
 
-@dataclass
+@dataclass(slots=True)
 class FileRecord:
     """What the registry knows about one file of a copy."""
 
@@ -287,10 +288,11 @@ def check_listed(
     copy = Copy(card.name, card.version, listed.key, str(root))
     paths = list(listed.found(root))
     if not hidden:
-        known = set(listed.names.values())
+        names = {code: disk_name(rel) for code, rel in listed.names.items()}
+        known = set(names.values())
         copy.extra = [rel for rel in paths if rel not in known]
         here = set(paths)
-        paths = [rel for code, rel in listed.names.items() if code in want and rel in here]
+        paths = [rel for code, rel in names.items() if code in want and rel in here]
     elif only is not None:  # a hidden name is known after hashing: leave out what cannot be needed
         sizes = {listed.sizes[code] for code in only}
         paths = [rel for rel in paths if (root / rel).stat().st_size in sizes]
@@ -299,7 +301,7 @@ def check_listed(
     with ThreadPoolExecutor(READERS if len(paths) >= MANY_FILES else 1) as pool:
         records = list(pool.map(lambda rel: _record(root / rel, registry), paths))
     copy.files = dict(zip(paths, records, strict=True))
-    codes = {rel: file_code(rel, record.sha256) for rel, record in copy.files.items()}
+    codes = {rel: file_code(card_name(rel), record.sha256) for rel, record in copy.files.items()}
     found = {code for code in codes.values() if code in listed.names}
     strange = [rel for rel, code in codes.items() if code not in listed.names]
     if hidden and want <= found:
@@ -307,7 +309,7 @@ def check_listed(
     else:
         copy.changed = strange
     gone = [listed.names[code] for code in listed.names if code in want and code not in found]
-    copy.missing = [name for name in gone if hidden or name not in copy.files]
+    copy.missing = [name for name in gone if hidden or disk_name(name) not in copy.files]
     copy.splits_ok = [name for name, codes_ in listed.splits.items() if codes_ and codes_ <= found]
     copy.scanned = datetime.now(UTC).isoformat(timespec="seconds")
     return copy, found
@@ -435,10 +437,17 @@ def verify_files(
     for rel in rels:
         if rel not in variant.files:
             raise ScanError(f"{card.name}@{card.version}: {rel} is not a file of the card")
-        path = Path(copy.root) / rel
-        if not path.is_file():
+        path = Path(copy.root, rel)
+        try:
+            stat = path.stat()
+        except OSError:
+            stat = None
+        if stat is None or not S_ISREG(stat.st_mode):
             raise ScanError(f"{card.name}@{card.version}: {path} is missing; scan again")
-        if _record(path, None if rehash else registry).sha256 != variant.files[rel]:
+        record = None if rehash else copy.files.get(rel)  # no search in the registry: 5 x faster
+        if record is None or (record.size, record.mtime_ns) != (stat.st_size, stat.st_mtime_ns):
+            record = _record(path, None if rehash else registry)
+        if record.sha256 != variant.files[rel]:
             raise ScanError(f"{card.name}@{card.version}: {path} does not match its SHA-256")
         paths.append(path)
     return paths

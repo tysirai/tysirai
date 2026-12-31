@@ -371,3 +371,58 @@ def test_wrong_places(where: Any) -> None:
         DatasetCard.load(where[0] / "card.yaml")
     with pytest.raises(ValueError, match="columns name the layers"):
         TreeEntry.model_validate(table | {"field": "age"})
+
+
+def test_a_sample_for_each_item_of_a_list(where: Any, tmp_path: Path) -> None:
+    build(*where)
+    service.data_scan([where[1]])
+    whole = load_dataset(NAME, "test")
+    assert whole["votes"][:] == [[20, 23], [29]]
+    each = ["votes", "voter_age"]
+    data = load_dataset(NAME, "test", each=each)
+    assert data["sample_id"][:] == ["test/1.png#0", "test/1.png#1", "test/2.png#0"]
+    assert (data["votes"][:], data["voter_age"][:]) == ([20, 23, 29], [33, None, None])
+    assert data["age"][:] == [20, 20, 30] and data[1]["image"].getpixel((0, 0)) == (1, 1, 4)
+    for seed in range(5):  # the items of one image are in one part
+        try:
+            parts = load_dataset(NAME, "test", each=each, parts={"a": 0.5, "b": 0.5}, seed=seed)
+        except ValueError:  # both images in one part
+            continue
+        assert sorted(map(len, parts.values())) == [1, 2]
+    with pytest.raises(ValueError, match="one value per sample"):
+        load_dataset(NAME, "test", each=["age"])
+
+    file = tmp_path / "my.yaml"
+    entry = {
+        "data": {"split": "test", "each": each, "where": {"votes": [21, 40]}},
+        "inputs": {"images": "image"},
+        "target": "votes",
+    }
+    write(file, {"protocols": "protocols/1", "dataset": NAME, "voters@v1": entry})
+    mine = load_dataset(str(file), "test")
+    assert mine.column_names == ["sample_id", "image", "votes"]
+    assert (mine["sample_id"][:], mine["votes"][:]) == (["test/1.png#1", "test/2.png#0"], [23, 29])
+    sets = service.protocol_check(str(file))["sets"]
+    assert (sets["test"]["samples"], sets["test"]["split"]) == (
+        2,
+        ["test?each=votes,voter_age&where.votes=21..40"],
+    )
+
+
+def test_a_label_in_the_name_of_a_table(where: Any) -> None:
+    tree = [
+        TREE[0],
+        {
+            "path": "from_{gender}_{split}.csv",
+            "table": {"of": "{split}/{file}", "columns": {"age": "real", "gender": "gender"}},
+        },
+    ]
+    more = {
+        f"from_{g}_{split}.csv": f"file,real\n{n}.png,{30 + n}\n".encode()
+        for n, g in ((1, "m"), (2, "f"))
+        for split in ("train", "test")
+    }
+    build(*where, tree=tree, more=more)
+    service.data_scan([where[1]])
+    data = load_dataset(NAME, "test")
+    assert (data["age"][:], data["gender"][:]) == ([31, 32], ["male", "female"])

@@ -47,6 +47,7 @@ JOBS = {  # long commands: jobs (POST /api/jobs/{kind})
     "models get": "models_get",
     "models rebuild": "models_rebuild", "models check": "models_check", "data scan": "data_scan",
     "data make": "data_make", "data overlap": "data_overlap",
+    "data audit": "data_audit",
     "data download": "data_download", "data extract": "data_extract",
     "data prepare": "data_prepare",
     "protocol check": "protocol_check",
