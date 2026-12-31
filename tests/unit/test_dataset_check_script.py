@@ -16,7 +16,7 @@ import yaml
 from PIL import Image
 from test_listed_cards import make_card, sha, write
 
-from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.cards import DatasetCard, Layer
 from tysirai.catalog.checks import load_checks, mark
 from tysirai.catalog.listed import file_code
 from tysirai.hosts.integrity import sha256_file
@@ -309,6 +309,52 @@ def test_an_earlier_version_is_read_from_its_folder(
     monkeypatch.setattr("sys.argv", ["x", "Toy@v3", *sys.argv[2:]])
     with pytest.raises(SystemExit, match="Toy@v3: the catalog has lab/Toy@v2"):
         script.main()
+    hole, big = np.array([1.0, np.nan]), np.array([2**53])
+    assert script.difference(hole, hole.copy()) == 0
+    assert script.difference(hole, np.array([1.0, 2.0])) is None  # equal rows give 0 only
+    assert script.difference(big, big + 1) is None
+    assert script.difference(np.asarray("one"), np.asarray("two")) is None
+
+
+@pytest.mark.parametrize(
+    ("scheme", "values", "right"),
+    [
+        ("one of red, blue", None, True),
+        ("0 or 1 (red, blue).", None, True),
+        ("one of infrared, blue", None, False),
+        ("one of red, blue, green", None, False),
+        ("one of green, red, blue", None, False),
+        ("one of 2 classes, 0 to 1 (0 red, 1 blue)", None, True),
+        ("one of 2 classes (1 blue)", None, True),
+        ("one of 2 classes (0 blue, 1 red)", None, False),
+        ("one of 2 classes", None, False),
+        ("the color", {"0": "red", "1": "blue"}, True),
+        ("the color", {"1": "red", "0": "blue"}, False),
+        ("the color", {"r": "red", "b": "blue"}, True),
+    ],
+)
+def test_the_card_names_the_classes_in_their_order(
+    scheme: str, values: dict[str, str] | None, right: bool
+) -> None:
+    layer = Layer.model_validate({"type": "cls.label", "scheme": scheme, "values": values})
+    assert script._names(layer, NAMES) == right
+
+
+def test_a_copy_can_have_some_of_the_splits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, PIXELS, LABELS)
+    path = tmp_path / "catalog/datasets/Toy/card.yaml"
+    card = yaml.safe_load(path.read_text(encoding="utf-8"))
+    write(path, card | {"splits": {"test": {"size": 6}, "train": {"size": 6}}})
+    split = _read(tmp_path).splits["test"]
+    whole = script.Original({"test": split, "train": split}, {"label": NAMES})
+    monkeypatch.setitem(
+        globals(), "READER", script.Reader((script.File("toy.bin"),), lambda _: whole)
+    )
+    out = _run(tmp_path, monkeypatch)
+    step = yaml.safe_load(out.read_text(encoding="utf-8"))["checks"][0]["steps"]["count"]
+    assert step == {"result": "passed", "found": {"test": 6}}
 
 
 def _tar(path: Path, files: dict[str, bytes]) -> None:
@@ -320,13 +366,13 @@ def _tar(path: Path, files: dict[str, bytes]) -> None:
 
 
 def test_the_labels_of_utkface_are_in_the_names(tmp_path: Path) -> None:
-    for i, (name, junk) in enumerate({"30_1_2_7.jpg": ".DS_Store", "41_0_9.jpg": "x"}.items()):
+    for i, (name, junk) in enumerate({"30_1_2_7.jpg": ".DS_Store", "41__0_9.jpg": "x"}.items()):
         files = {f"part{i + 1}/{name}": _png(PIXELS[i])} | ({} if i else {f"part1/{junk}": b""})
         _tar(tmp_path / f"part{i + 1}.tar.gz", files)
     _tar(tmp_path / "part3.tar.gz", {"part3/5_0_0_8.jpg": _png(PIXELS[2])})
     split = script._utkface(tmp_path).splits["all"]
-    assert split.ids == ["part1/30_1_2_7.jpg", "part2/41_0_9.jpg", "part3/5_0_0_8.jpg"]
-    assert split.labels["gender"] == ["female", None, "male"]  # 41_0_9 has two fields only
+    assert split.ids == ["part1/30_1_2_7.jpg", "part2/41__0_9.jpg", "part3/5_0_0_8.jpg"]
+    assert split.labels["gender"] == ["female", None, "male"]  # the gender of 41__0_9 is empty
     assert split.labels == split.labels | {"age": [30, 41, 5], "race": ["Asian", None, "White"]}
     for i in (0, 2, 1):  # an earlier file is found again
         assert np.array_equal(split.content(i)["image"], PIXELS[i])
@@ -367,25 +413,6 @@ def test_the_checksum_or_the_size_of_the_official_page(
     out = _run(tmp_path, monkeypatch, "--issue", "7")
     step = yaml.safe_load(out.read_text(encoding="utf-8"))["checks"][0]["steps"]["files"]
     assert step["result"] == ("passed" if passed else "failed") and "note" not in step
-
-
-@pytest.mark.parametrize(("scheme", "right"), [
-    ("one of 2 classes, 0 to 1 (0 red, 1 blue)", True),
-    ("one of 2 classes (1 blue)", True),
-    ("one of 2 classes (0 blue, 1 red)", False),
-    ("one of 2 classes", False),
-])  # fmt: skip
-def test_a_scheme_can_name_some_classes_with_their_numbers(
-    scheme: str, right: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _write(tmp_path, PIXELS, LABELS)
-    path = tmp_path / "catalog/datasets/Toy/card.yaml"
-    card = yaml.safe_load(path.read_text(encoding="utf-8"))
-    card["layers"]["label"]["scheme"] = scheme
-    write(path, card)
-    out = _run(tmp_path, monkeypatch, "--issue", "7")
-    step = yaml.safe_load(out.read_text(encoding="utf-8"))["checks"][0]["steps"]["labels"]["label"]
-    assert (step["result"] == "passed") == right
 
 
 def test_a_photo_and_its_crop_need_no_common_moment(tmp_path: Path) -> None:

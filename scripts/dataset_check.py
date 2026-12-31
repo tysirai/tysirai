@@ -56,7 +56,7 @@ import yaml
 from PIL import Image, ImageOps
 
 import tysirai
-from tysirai.catalog.cards import DatasetCard, card_folder
+from tysirai.catalog.cards import DatasetCard, Layer, card_folder
 from tysirai.catalog.checks import _ROUNDING, ALL_UP_TO, AT_RANDOM, Check, CheckFile, copy_hash
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.data.loaders import load_dataset
@@ -257,12 +257,12 @@ def _nih(folder: Path) -> Original:
 
 
 def _utkface(folder: Path) -> Original:
-    """The labels are in the name: `[age]_[gender]_[race]_[date&time].jpg`. A name with fewer
-    fields has the age only."""
+    """The labels are in the name: `[age]_[gender]_[race]_[date&time].jpg`. A name without
+    one of the fields has the age only."""
     stream = _Stream([folder / name for name in UTK])
     ids = [name for name in stream.names() if Path(name).name[0].isdigit()]  # not .DS_Store
     fields = [Path(name).name.split("_") for name in ids]
-    whole = [f if len(f) > 3 else None for f in fields]
+    whole = [f if len(f) > 3 and f[1] and f[2] else None for f in fields]
     genders, races = ("male", "female"), ("White", "Black", "Asian", "Indian", "Others")
     labels = {
         "age": [int(f[0]) for f in fields],
@@ -414,14 +414,32 @@ def _array(value: Any) -> np.ndarray:
 
 
 def difference(ours: np.ndarray, theirs: np.ndarray) -> float | None:
-    """The largest difference of a value; None for another shape or type, 0 when equal."""
+    """The largest difference of a value, 0 when equal; None when there is no such number: another
+    shape or type, two texts, or a value that is missing on one side."""
     if ours.shape != theirs.shape or ours.dtype != theirs.dtype:
         return None
-    if np.array_equal(ours, theirs):
+    if np.array_equal(ours, theirs, equal_nan=ours.dtype.kind == "f"):
         return 0.0
-    if ours.dtype.kind == "U":  # two texts
+    if ours.dtype.kind not in "biuf":
         return None
-    return float(np.abs(ours.astype(np.float64) - theirs.astype(np.float64)).max())
+    gap = float(np.abs(ours.astype(np.float64) - theirs.astype(np.float64)).max())
+    return gap if gap > 0 else None  # NaN on one side, or integers too large for a float
+
+
+def _names(layer: Layer, names: Sequence[str]) -> bool:
+    """Whether the card gives the classes `names`: all of them and in this order, or in a long
+    list some of them with their numbers, such as `0 apple, 99 worm`."""
+    if layer.values:
+        numbered = all(key.isdigit() for key in layer.values)
+        keys = sorted(layer.values, key=int) if numbered else layer.values
+        return [layer.values[key] for key in keys] == list(names)
+    listed = re.escape(", ".join(names))
+    said = " ".join(layer.scheme.split())
+    if re.search(rf"(?<![\w-])(?<!, ){listed}(?![\w-]|, ?\w)", said):
+        return True
+    place = {name.replace("_", " "): i for i, name in enumerate(names)}
+    some = [(int(i), n) for i, n in _NUMBERED.findall(said) if n in place]
+    return bool(some) and all(place[n] == i for i, n in some)
 
 
 def contents(card: DatasetCard, variant: str) -> tuple[list[str], list[str], list[str]]:
@@ -477,6 +495,9 @@ def compare(
         if file.size not in (None, (originals / file.name).stat().st_size):
             problems["files"].append(f"{file.name}: not the size of the official page")
     original = reader.read(originals)
+    # the reader knows the release: a split of the card that this copy does not have is left out
+    aside = card.splits.keys() - set(splits)
+    original.splits = {k: s for k, s in original.splits.items() if k not in aside}
     found = {
         name: len(next(iter(s.labels.values())) if s.ids is None else s.ids)
         for name, s in original.splits.items()
@@ -489,13 +510,7 @@ def compare(
         problems["count"].append(f"original {found}, card {wanted}")
     for name in layers:
         names = original.names.get(name)
-        layer_card = card.layers[name]
-        said = ", ".join((layer_card.values or {}).values()) or " ".join(layer_card.scheme.split())
-        plain = [n.replace("_", " ") for n in names or ()]
-        some = [(int(i), n) for i, n in _NUMBERED.findall(said) if n in plain]
-        # all of them in their order, or some with their numbers: 0 apple, 99 worm
-        right = bool(some) and all(plain.index(n) == i for i, n in some)
-        if names and ", ".join(names) not in said and not right:
+        if names and not _names(card.layers[name], names):
             problems[name].append(f"the card does not name the classes {names}")
 
     lines: dict[str, dict[str, Any]] = {
