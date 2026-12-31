@@ -63,6 +63,7 @@ from tysirai.catalog.protocols import (
     ProtocolSource,
     find_protocol,
     is_file_name,
+    label_sources,
     needed_samples,
     own_protocol,
     test_sets,
@@ -1375,14 +1376,16 @@ def label_names(name: str, target: Mapping[str, Any]) -> list[str]:
 
 
 def protocol_names(name: str) -> list[str]:
-    """The protocols that `tysirai evaluate` runs for `name`: those of its labels, when it is an
-    entry of a file whose target has several with their metrics, or itself."""
-    if not is_file_name(name):
+    """The protocols that `tysirai evaluate` runs for `name`: those of its labels, when its target
+    has several with their metrics, or itself."""
+    if not is_file_name(name) and name.count("/") != 2:
         return [name]
-    source = own_protocol(name)
-    target = source.entry.get("target")
-    if not isinstance(target, dict):
+    source = find_source(name)
+    target = None if source is None else source.entry.get("target")
+    if source is None or not isinstance(target, dict):
         return [name]
+    if source.file is None:
+        return [s.name for s in label_sources(source)]
     return [f"{source.file}#{n}" for n in label_names(source.name.rpartition("/")[2], target)]
 
 

@@ -45,6 +45,7 @@ __all__ = [
     "joined_entry",
     "needed",
     "needed_samples",
+    "label_sources",
     "own_protocol",
     "parts_of",
     "read_benchmark",
@@ -168,14 +169,15 @@ def _entry(entries: dict[str, Any], name: str, path: Path, seen: tuple[str, ...]
     if isinstance(own.get("data"), dict) and isinstance(inherited.get("data"), dict):
         # one says which samples in place of the other
         gone = {"split": ("benchmark", "fold"), "benchmark": ("split",)}
-        for key in (k for k, others in gone.items() if own["data"].get(k) for k in others):
-            inherited["data"].pop(key, None)
+        lost = {k for key, others in gone.items() if own["data"].get(key) for k in others}
+        inherited["data"] = {k: v for k, v in inherited["data"].items() if k not in lost}
     return _merged(inherited, own)
 
 
 def read_protocols(found: Found) -> tuple[dict[str, Any], dict[str, Any]]:
-    """The entries of the `protocols.yaml` of a dataset as they are written, and its fields made
-    from other fields; both are empty when the card has no such file."""
+    """The entries of the `protocols.yaml` of a dataset as they are written, with one for each
+    label of a target that has several, and its fields made from other fields; both are empty when
+    the card has no such file."""
     card = found.card
     path = found.folder / PROTOCOLS_FILE
     if card.files is None or not path.is_file():
@@ -187,7 +189,8 @@ def read_protocols(found: Found) -> tuple[dict[str, Any], dict[str, Any]]:
         raise ProtocolFileError(
             f"{path} is of {data.get('dataset')}, not of {card.name}@{card.version}"
         )
-    return {key: value for key, value in data.items() if "@" in key}, data.get("fields") or {}
+    entries = {key: value for key, value in data.items() if "@" in key}
+    return entries | _labels(entries, entries, path), data.get("fields") or {}
 
 
 def imported(card: DatasetCard, any_version: bool = False) -> list[Found]:
@@ -280,6 +283,8 @@ def joined_entry(
             f"{found.card.name} has another protocol {short}, and a protocol does not change: "
             "use a new version"
         )
+    if short not in theirs:
+        _labels(theirs, {short: entry}, path)  # a label takes no name that is used
     return ProtocolSource(found, f"{found.card.name}/{short}", entry, made | fields)
 
 
@@ -297,7 +302,10 @@ def _labels(entries: dict[str, Any], own: dict[str, Any], path: Path) -> dict[st
     `people@v1` with `target: {age: {metrics: [mae]}}` gives `people-age@v1`."""
     out: dict[str, Any] = {}
     for name in own:
-        target = _entry(entries, name, path, ()).get("target")
+        try:
+            target = _entry(entries | own, name, path, ()).get("target")
+        except ProtocolFileError:
+            continue  # it is an error when somebody asks for this one
         if not isinstance(target, dict):
             continue
         base, _, version = name.rpartition("@")
@@ -309,6 +317,20 @@ def _labels(entries: dict[str, Any], own: dict[str, Any], path: Path) -> dict[st
                 raise ProtocolFileError(f"{path}: {name}: the name {one} is used twice")
             out[one] = {"extends": name, "target": label, **(how or {})}
     return out
+
+
+def label_sources(source: ProtocolSource) -> list[ProtocolSource]:
+    """What an evaluation runs: one protocol per label when the target has several with their
+    metrics, or the protocol itself."""
+    if not isinstance(source.entry.get("target"), dict):
+        return [source]
+    dataset, _, short = source.name.rpartition("/")
+    own, path = {short: source.entry}, source.file or source.found.folder / PROTOCOLS_FILE
+    labels = _labels(own, own, path)
+    return [
+        replace(source, name=f"{dataset}/{one}", entry=_entry(own | labels, one, path, ()))
+        for one in labels
+    ]
 
 
 def find_protocol(name: str, cards: dict[str, Found]) -> ProtocolSource | None:

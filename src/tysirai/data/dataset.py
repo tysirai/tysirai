@@ -37,6 +37,7 @@ from tysirai.catalog.protocols import (
     file_or_row_codes,
     fold_parts,
     joined_entry,
+    label_sources,
     parts_of,
     test_sets,
 )
@@ -473,6 +474,12 @@ class DatasetProtocol:
         return list(self.source.entry.get("metrics") or [])
 
     @property
+    def labels(self) -> list[DatasetProtocol]:
+        """What an evaluation runs: one protocol per label when `target` has several with their
+        metrics (`both-gender@v1` of `both@v1`), or this one."""
+        return [DatasetProtocol(one, self.dataset) for one in label_sources(self.source)]
+
+    @property
     def sets(self) -> list[str]:
         """The names for `data`: the parts, or the folds."""
         return list(parts_of(self.source))
@@ -514,6 +521,8 @@ class DatasetProtocol:
         from tysirai.eval.evaluator import EvaluationError, resolve_sources
         from tysirai.eval.protocol import ProtocolError
 
+        if isinstance(self.target, dict):
+            return list(dict.fromkeys(p for one in self.labels for p in one.check()))
         try:
             resolve_sources(self.protocol, self.dataset.registry, [self.source.found.catalog])
         except ProtocolError as exc:

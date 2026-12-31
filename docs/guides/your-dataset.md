@@ -73,6 +73,10 @@ p.save()  # now its name is known everywhere
 protocol. The protocol of your own dataset is saved beside its card; that of another dataset goes to
 your folder, and its files never change. A saved protocol does not change either: write `@v2`.
 
+`target` can have several labels, each with its own `prediction` and `metrics`:
+`target={"gender": {...}, "race": {...}}` in `both@v1`. A sample then has all of them, and each is
+scored alone, by the protocols `both-gender@v1` and `both-race@v1` (`p.labels`).
+
 The result of a protocol with folds is their mean, with the standard deviation (`mae_std`);
 `score={"folds": "pooled"}` scores all predictions together. When each fold has its own model,
 evaluate each on its fold and join the runs:

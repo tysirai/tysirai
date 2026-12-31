@@ -28,7 +28,7 @@ from tysirai.core.types import Port, Tensor
 from tysirai.data.dataset import Dataset, Split
 from tysirai.data.share import FolderDatasets, HuggingFaceDatasets
 from tysirai.eval.evaluator import evaluate
-from tysirai.eval.protocol import load_protocol
+from tysirai.eval.protocol import load_protocol, protocol_names
 from tysirai.eval.suite import SuiteError, evaluate_suite
 from tysirai.hosts.base import HostError, VersionExistsError
 from tysirai.runs.combine import CombineError, join_folds
@@ -522,3 +522,43 @@ def test_a_suite_averages_its_protocols(mine: Dataset, tmp_path: Path) -> None:
         evaluate_suite(model(), str(tmp_path / "bad.yaml"), device="cpu")
     with pytest.raises(SuiteError, match="not found"):
         evaluate_suite(model(), "pets/none@v1")
+
+
+def test_a_protocol_with_several_labels(toy: Dataset, mine: Dataset, tmp_path: Path) -> None:
+    age = {"task": "t", "prediction": "age:years", "metrics": ["mae"]}
+    gender = {
+        "task": "t",
+        "prediction": "gender:probs",
+        "classes": ["a", "b"],
+        "metrics": ["accuracy"],
+    }
+    make: dict[str, Any] = {
+        "split": "all", "inputs": {"images": "image"}, "target": {"age": age, "gender": gender},
+    }  # fmt: skip
+    p = toy.new_protocol("people@v1", **make)
+    assert p.check() == [] and p.data().fields == ["image", "age", "gender"]
+    assert [(one.name, one.target) for one in p.labels] == [
+        ("lab/Toy/people-age@v1", "age"), ("lab/Toy/people-gender@v1", "gender"),
+    ]  # fmt: skip
+    assert p.save() == "lab/Toy/people@v1" == toy.new_protocol("people@v1", **make).save()
+    assert toy.protocol("people@v1").data().fields == ["image", "age", "gender"]
+    assert toy.protocol("people-gender@v1").check() == []
+    assert load_protocol("lab/Toy/people-age@v1").metrics == ["mae"]
+    assert protocol_names("lab/Toy/people@v1") == [
+        "lab/Toy/people-age@v1",
+        "lab/Toy/people-gender@v1",
+    ]
+    assert p.export(tmp_path / "people.zip").is_file()
+    with pytest.raises(ProtocolFileError, match="new version"):
+        toy.new_protocol("people@v1", **make | {"target": {"age": age}})
+    bad = make | {"target": {"age": age | {"metrics": ["wer"]}, "gender": gender}}
+    assert "metrics" in " ".join(toy.new_protocol("bad@v1", **bad).check())
+
+    # beside the card of an own dataset, where a label takes no name that is used
+    make["split"] = "train"
+    one = make | {"target": "age"} | age
+    assert mine.new_protocol("x-age@v1", **one).save() == "me/pets/x-age@v1"
+    with pytest.raises(ProtocolFileError, match="used twice"):
+        mine.new_protocol("x@v1", **make | {"target": {"age": age}})
+    assert mine.new_protocol("y@v1", **make | {"target": {"age": age}}).save() == "me/pets/y@v1"
+    assert mine.protocol("y-age@v1").check() == []
