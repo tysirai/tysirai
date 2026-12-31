@@ -36,7 +36,7 @@ from typing import IO, Annotated, Any, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from tysirai.catalog.cards import CARD_FILE
+from tysirai.catalog.cards import CARD_FILE, card_folder
 from tysirai.catalog.listed import (
     Alternative,
     Archive,
@@ -241,6 +241,7 @@ def _card(name: str) -> tuple[Path, dict[str, Any]]:
     known = []
     folders = [Path(ref.path or "")] if ref.kind == "file" else _folders(ref.repo)
     for folder in folders:
+        folder = card_folder(folder, ref.version)
         path = folder / CARD_FILE
         if not path.is_file():
             continue

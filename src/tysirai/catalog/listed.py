@@ -25,13 +25,13 @@ import io
 import math
 import os
 import re
-from collections.abc import Collection, Iterable, Iterator
-from dataclasses import dataclass, field
-from functools import lru_cache
+from collections.abc import Callable, Collection, Iterable, Iterator
+from dataclasses import dataclass
+from functools import cached_property, lru_cache, partial
 from itertools import chain, zip_longest
 from pathlib import Path
 from string import Formatter
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Literal, NamedTuple
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -311,26 +311,62 @@ def card_name(path: str) -> str:
     return _ODD_CODE.sub(lambda c: chr(int(c[1], 16)), path) if os.name == "nt" else path
 
 
+class Files(NamedTuple):
+    """The content of a list."""
+
+    names: dict[str, str]
+    sizes: dict[str, int]
+    splits: dict[str, frozenset[str]]
+    samples: dict[str, str]
+
+
 @dataclass(frozen=True)
 class Listed:
-    """The files of a card of the format 3, read from its tree and its list."""
+    """The files of a card of the format 3, read from its tree and its list. The list can have
+    500,000 lines, so it is read when something asks for it: a search over all cards does not."""
 
     tree: list[TreeEntry]
-    names: dict[str, str]
-    """Code of each file to its name in a report: the path, or the code when it is hidden."""
-    sizes: dict[str, int]
-    """Code of each file to its size."""
-    splits: dict[str, frozenset[str]]
-    """Split to the codes of its files."""
+    read: Callable[[], Files]
+    where: tuple[str, str]
+    """For an error of the list: the section and the file of the card."""
     patterns: list[tuple[int, re.Pattern[str]]]
     """Of each place of the tree: the number of parts of the path, and its pattern."""
     hidden: bool
     key: str = "files"
     """The variant name of a copy: `files`, or the name of the alternative."""
-    samples: dict[str, str] = field(default_factory=dict)
-    """Of an alternative: code of each file to the code of the file of the card with its sample."""
     sample_paths: tuple[str, ...] = ()
     """Of an alternative: for each place of the tree, the path of the file of the card."""
+
+    @cached_property
+    def files(self) -> Files:
+        """The content of the list. Raises `CardError`."""
+        from tysirai.catalog.cards import CardError
+
+        try:
+            return self.read()
+        except (OSError, EOFError, ValueError) as exc:  # EOFError: a cut gzip file
+            raise CardError([f"{self.where[0]}: {exc}"], self.where[1]) from None
+
+    @property
+    def names(self) -> dict[str, str]:
+        """Code of each file to its name in a report: the path, or the code when it is hidden."""
+        return self.files.names
+
+    @property
+    def sizes(self) -> dict[str, int]:
+        """Code of each file to its size."""
+        return self.files.sizes
+
+    @property
+    def splits(self) -> dict[str, frozenset[str]]:
+        """Split to the codes of its files."""
+        return self.files.splits
+
+    @property
+    def samples(self) -> dict[str, str]:
+        """Of an alternative: code of each file to the code of the file of the card with its
+        sample."""
+        return self.files.samples
 
     def fits(self, path: str) -> bool:
         """Whether a path, relative to the folder of the copy, is a place of the tree."""
@@ -604,13 +640,13 @@ def _label(text: str, name: str, layer: Any, where: str) -> str | int | float:
 
 
 def read_listed(
-    files: DatasetFiles, folder: Path, card: str, splits: dict[str, int], words: Collection[str]
+    files: DatasetFiles, path: Path, card: str, splits: dict[str, int], words: Collection[str]
 ) -> Listed:
-    """The tree and the list of a card; `splits` are the splits of the card with their sizes, and
+    """The tree and the list of the card in the file `path`; `splits` are the splits of the card with their sizes, and
     `words` the layers whose values in a file name can have letters.
     Raises `ValueError` or `OSError`."""
     try:
-        data = read_tree(folder, card)
+        data = read_tree(path.parent, card)
     except yaml.YAMLError as exc:
         raise ValueError(f"{TREE_FILE}: {exc}") from None
     tree = [TreeEntry.model_validate(entry) for entry in data.get("tree") or []]
@@ -618,6 +654,12 @@ def read_listed(
         raise ValueError(f"{TREE_FILE}: no tree")
     for entry in tree:
         check_relative(entry.path)
+    hidden = files.names == "hidden"
+    read = partial(_card_files, files, path.parent, splits)
+    return Listed(tree, read, ("files", str(path)), _patterns(tree, words), hidden)
+
+
+def _card_files(files: DatasetFiles, folder: Path, splits: dict[str, int]) -> Files:
     names, sizes, by_split, _ = _read_list(
         folder / files.list, files.names == "hidden", list(splits)
     )
@@ -628,26 +670,27 @@ def read_listed(
                     f"{files.list}: {len(by_split[split])} files of split {split!r}, "
                     f"the card says {size}"
                 )
-    return Listed(
-        tree, names, sizes, {k: frozenset(v) for k, v in by_split.items()}, _patterns(tree, words),
-        files.names == "hidden",
-    )  # fmt: skip
+    return Files(names, sizes, {k: frozenset(v) for k, v in by_split.items()}, {})
 
 
-def read_alternative(key: str, item: Alternative, hidden: bool, folder: Path) -> Listed:
-    """The tree and the list of an alternative with images; `hidden` is for the names of the card.
+def read_alternative(key: str, item: Alternative, hidden: bool, card: Path) -> Listed:
+    """The tree and the list of an alternative with images; `hidden` is for the names of the card,
+    and `card` is its file.
     Raises `ValueError` or `OSError`."""
     assert item.files is not None
-    path = folder / item.files.list
+    path = card.parent / item.files.list
     if hashlib.sha256(path.read_bytes()).hexdigest() != item.files.sha256:
         raise ValueError(f"{item.files.list} does not match its SHA-256")
     whole = f"alternative {key}"
-    names, sizes, by_split, samples = _read_list(path, hidden, [whole], linked=True)
     tree = [TreeEntry(path=p, field=item.field) for p in item.files.tree]
-    codes = {whole: frozenset(by_split[whole])}
-    return Listed(
-        tree, names, sizes, codes, _patterns(tree), hidden, key, samples, item.files.samples or ()
-    )
+    where = f"alternatives.{key}", str(card)
+    read = partial(_alternative_files, path, hidden, whole)
+    return Listed(tree, read, where, _patterns(tree), hidden, key, tuple(item.files.samples or ()))
+
+
+def _alternative_files(path: Path, hidden: bool, whole: str) -> Files:
+    names, sizes, by_split, samples = _read_list(path, hidden, [whole], linked=True)
+    return Files(names, sizes, {whole: frozenset(by_split[whole])}, samples)
 
 
 def _patterns(

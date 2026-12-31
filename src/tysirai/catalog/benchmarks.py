@@ -183,19 +183,30 @@ def benchmark_path(name: str, root: Path | None = None) -> Path:
     return (root or core_root()) / "benchmarks" / domain / f"{rest}-{version}.yaml"
 
 
+def _of_parts(path: Path) -> bool:
+    """Whether the file is a `benchmark/2`, which `tysirai.catalog.protocols` reads."""
+    try:
+        data = load_yaml(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        raise BenchmarkError(f"{path}: {exc}") from None
+    return isinstance(data, dict) and data.get("benchmark") == "benchmark/2"
+
+
 def test_parts(dataset: str, split: str, root: Path | None = None) -> list[str]:
     """The benchmarks of the catalog whose `test` part is the official split `split` of
     `dataset` (`name` or `name@version`), so that a recipe does not choose on it (#472). A broken
     benchmark file raises `BenchmarkError`: the check does not pass by skipping it.
 
-    shortcut: official test parts only; a test part given as a file of ids is not compared with
-    the ids of the split, add it when a benchmark of the catalog has one."""
+    shortcut: official test parts only; a test part given as a file of ids or of codes
+    (`benchmark/2`) is not compared with the split, add it when a recipe chooses on such a split."""
     from tysirai.catalog.names import load_names
 
     names = load_names(root)
     version = dataset.partition("@")[2]
     found = []
     for path in sorted(((root or core_root()) / "benchmarks").glob("*/*.yaml")):
+        if _of_parts(path):
+            continue
         benchmark = Benchmark.load(path)
         if version in ("", LATEST):
             on_it = names.same(dataset, benchmark.dataset)

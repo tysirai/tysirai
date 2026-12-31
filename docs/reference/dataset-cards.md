@@ -6,7 +6,10 @@ exist with their sizes, and which copies of the data are known (variants), with 
 every file. The data scanner recognizes a local copy from its variant.
 
 A catalog is a folder with one sub-folder per dataset, named after the dataset:
-`catalog/datasets/IIIT5K-STR/card.yaml` holds `tysirai/IIIT5K-STR`.
+`catalog/datasets/IIIT5K-STR/card.yaml` holds `tysirai/IIIT5K-STR`. The sub-folder has the
+latest version. An earlier version stays in a folder with its name, together with its lists:
+`catalog/datasets/UTKFace/v1/card.yaml` holds `tysirai/UTKFace@v1`, so old protocols and runs
+still find it. A name without a version gives the latest one.
 
 ## 1. Fields
 

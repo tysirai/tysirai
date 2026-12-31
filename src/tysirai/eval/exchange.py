@@ -119,7 +119,7 @@ def write_export(name: str, out: Path | None = None, catalogs: list[Path] | None
     protocol = load_protocol(name, [source.found.catalog])
     card = source.found.card
     assert card.files is not None
-    folder, short = source.found.catalog / card.short_name, card.short_name
+    folder, short = source.found.folder, card.short_name
     lists = [item.files.list for item in card.alternatives.values() if item.files is not None]
     beside = (CARD_FILE, card.files.tree, card.files.list, *lists)
     paths = {f"{short}/{rel}": folder / rel for rel in beside}

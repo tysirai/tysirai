@@ -155,6 +155,20 @@ def catalog(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return catalog
 
 
+def test_a_search_over_all_cards_does_not_read_their_lists(catalog: Path) -> None:
+    from tysirai.catalog.cards import CardError, DatasetCard, load_catalog
+
+    path = catalog / "Toy/card.yaml"
+    card = yaml.safe_load(path.read_text("utf-8"))
+    write(path, card | {"splits": {"all": {"size": 5}}})  # the list has 6
+    listed = load_catalog(catalog)["lab/Toy"].listed
+    assert listed is not None and listed.tree
+    with pytest.raises(CardError, match="the card says 5"):  # when something asks for it
+        _ = listed.names
+    with pytest.raises(CardError, match="the card says 5"):  # at once for one dataset
+        DatasetCard.load(catalog / "Toy")
+
+
 def test_a_pattern_has_parts_and_stars() -> None:
     pattern = name_pattern("part{n}/{age}_*.jpg")
     assert pattern.fullmatch("part1/20_0_x.jpg")

@@ -31,6 +31,7 @@ import hashlib
 import os
 import re
 import uuid
+from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import pairwise
 from pathlib import Path
@@ -73,6 +74,8 @@ __all__ = [
     "Samples",
     "Split",
     "Variant",
+    "card_folder",
+    "earlier_cards",
     "load_catalog",
 ]
 
@@ -846,9 +849,10 @@ class DatasetCard(_Strict):
         return path
 
     @classmethod
-    def load(cls, path: str | Path) -> DatasetCard:
+    def load(cls, path: str | Path, *, lists: bool = True) -> DatasetCard:
         """Read a card file, or `card.yaml` of a folder, with its manifests and its
-        `clusters.tsv`. Raises `CardError`."""
+        `clusters.tsv`. Raises `CardError`. With `lists=False`, a list of files of the format 3
+        is read and checked only when something asks for it."""
         path = Path(path)
         if path.is_dir():
             path = path / CARD_FILE
@@ -863,9 +867,11 @@ class DatasetCard(_Strict):
             for key, item in card.alternatives.items():
                 if item.files is not None:
                     try:
-                        card._others[key] = read_alternative(key, item, hidden, path.parent)
+                        card._others[key] = read_alternative(key, item, hidden, path)
                     except (OSError, EOFError, ValueError) as exc:
                         raise CardError([f"alternatives.{key}: {exc}"], str(path)) from None
+            for each in (card._listed, *card._others.values()) if lists else ():
+                _ = each.files  # an error now, not later
         card._overlap_reports = sorted((path.parent / OVERLAP_FOLDER).glob("*.json"))
         listed = path.with_name(CLUSTER_FILE)
         if listed.is_file():
@@ -925,7 +931,7 @@ def _read_files(card: DatasetCard, path: Path) -> Listed:
     ]  # fmt: skip
     words.append("split")  # a folder or a table for each split
     try:
-        listed = read_listed(card.files, path.parent, f"{card.name}@{card.version}", sizes, words)
+        listed = read_listed(card.files, path, f"{card.name}@{card.version}", sizes, words)
         columns = {name for entry in listed.tree if entry.table for name in entry.table.columns}
         if unknown := sorted(columns - card.layers.keys()):
             raise ValueError(f"files.yaml: table: the card has no layers {unknown}")
@@ -973,10 +979,42 @@ def _with_manifests(data: dict[str, Any], source: str | None, folder: Path | Non
     return {**data, "variants": filled}
 
 
+def card_folder(folder: Path, version: str | None) -> Path:
+    """The folder of one version of a card: `folder` has the latest version, and an earlier one
+    is in a sub-folder with its name (`UTKFace/v1/card.yaml`)."""
+    earlier = folder / (version or "")
+    # an unreadable card is an error for the caller, not absent
+    return earlier if version and os.path.lexists(earlier / CARD_FILE) else folder
+
+
+def earlier_cards(folder: str | Path, latest: Mapping[str, DatasetCard]) -> list[DatasetCard]:
+    """The earlier versions in a catalog folder, `<folder>/<name>/<version>/card.yaml`, beside its
+    cards `latest` (`load_catalog`). Raises `CardError` listing the problems of every card."""
+    cards: list[DatasetCard] = []
+    problems: list[str] = []
+    for path in sorted(Path(folder).glob(f"*/v[0-9]*/{CARD_FILE}")):
+        try:
+            card = DatasetCard.load(path, lists=False)
+        except CardError as exc:
+            problems += [f"{path}: {e}" for e in exc.errors]
+            continue
+        newer = latest.get(card.name)
+        if (card.short_name, card.version) != (path.parents[1].name, path.parent.name):
+            problems.append(f"{path}: the folder does not match {card.name}@{card.version}")
+        elif newer is None or int(card.version[1:]) >= int(newer.version[1:]):
+            problems.append(f"{path}: no later version of {card.name} is in the folder above")
+        else:
+            cards.append(card)
+    if problems:
+        raise CardError(problems, str(folder))
+    return cards
+
+
 def load_catalog(folder: str | Path) -> dict[str, DatasetCard]:
     """Read every card of a catalog folder: `<folder>/<name>/card.yaml`, keyed by full name.
 
-    Each sub-folder must be named after its dataset, and names must be unique. Raises
+    Each sub-folder must be named after its dataset, and names must be unique. The earlier
+    versions of a card are read by `earlier_cards`. Raises
     `CardError` listing the problems of every card.
     """
     folder = Path(folder)
@@ -984,7 +1022,7 @@ def load_catalog(folder: str | Path) -> dict[str, DatasetCard]:
     problems: list[str] = []
     for path in sorted(folder.glob(f"*/{CARD_FILE}")):
         try:
-            card = DatasetCard.load(path)
+            card = DatasetCard.load(path, lists=False)
         except CardError as exc:
             problems += [f"{path}: {e}" for e in exc.errors]
             continue

@@ -14,7 +14,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from tysirai.catalog.cards import CARD_FILE, DatasetCard, load_catalog
+from tysirai.catalog.cards import CARD_FILE, DatasetCard, card_folder, earlier_cards, load_catalog
 from tysirai.catalog.names import load_names
 from tysirai.catalog.source import core_root
 from tysirai.hosts.config import home, load_config
@@ -45,6 +45,11 @@ class Found:
     catalog: Path
     pinned: bool
     """`False` if the name had no version and the latest one was taken."""
+
+    @property
+    def folder(self) -> Path:
+        """The folder of the card, which also has its lists and its `protocols.yaml`."""
+        return card_folder(self.catalog / self.card.short_name, self.card.version)
 
 
 def core_catalog() -> Path:
@@ -77,7 +82,7 @@ def imported_catalogs(dataset: str = "*/*") -> list[Path]:
 def list_cards(dirs: list[Path] | None = None) -> dict[str, Found]:
     """Every card of the catalogs, by name; a name is taken from the first catalog that has it.
 
-    A catalog folder holds one version of each dataset (`<name>/card.yaml`).
+    Only the latest version of each dataset (`<name>/card.yaml`); see `all_cards`.
     """
     found: dict[str, Found] = {}
     for folder in dirs if dirs is not None else [*catalog_dirs(), *imported_catalogs()]:
@@ -94,7 +99,8 @@ def all_cards(dirs: list[Path] | None = None) -> list[DatasetCard]:
     """
     seen: dict[tuple[str, str], DatasetCard] = {}
     for folder in dirs if dirs is not None else [*catalog_dirs(), *imported_catalogs()]:
-        for card in load_catalog(folder).values():
+        latest = load_catalog(folder)
+        for card in [*latest.values(), *earlier_cards(folder, latest)]:
             seen.setdefault((card.name, card.version), card)
     return list(seen.values())
 
@@ -120,7 +126,7 @@ def find_card(name: str, dirs: list[Path] | None = None) -> Found:
         found = []
         for folder in folders:
             for repo in repos:
-                path = folder / repo.split("/", 1)[1] / CARD_FILE
+                path = card_folder(folder / repo.split("/", 1)[1], ref.version) / CARD_FILE
                 if os.path.lexists(path):  # an unreadable card of the name is an error, not absent
                     card = DatasetCard.load(path)
                     if card.name == repo:
@@ -148,5 +154,6 @@ def find_card(name: str, dirs: list[Path] | None = None) -> Found:
     for item in found:
         if item.card.version == ref.version:
             return item
-    known = sorted({f.card.version for f in found})
+    earlier = [p for f in found for p in f.folder.glob(f"v[0-9]*/{CARD_FILE}")]
+    known = sorted({*(f.card.version for f in found), *(p.parent.name for p in earlier)})
     raise CatalogError(f"{ref.repo}@{ref.version} not found; the catalogs have {known}")

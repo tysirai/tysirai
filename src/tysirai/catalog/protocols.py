@@ -167,7 +167,7 @@ def read_protocols(found: Found) -> tuple[dict[str, Any], dict[str, Any]]:
     """The entries of the `protocols.yaml` of a dataset as they are written, and its fields made
     from other fields; both are empty when the card has no such file."""
     card = found.card
-    path = found.catalog / card.short_name / PROTOCOLS_FILE
+    path = found.folder / PROTOCOLS_FILE
     if card.files is None or not path.is_file():
         return {}, {}
     data = _yaml(path)
@@ -199,7 +199,7 @@ def dataset_entries(found: Found) -> tuple[dict[str, dict[str, Any]], dict[str, 
     out: dict[str, dict[str, Any]] = {}
     made: dict[str, Any] = {}
     for each in (found, *imported(found.card)):
-        path = each.catalog / each.card.short_name / PROTOCOLS_FILE
+        path = each.folder / PROTOCOLS_FILE
         entries, fields = read_protocols(each)
         out = {name: _entry(entries, name, path, ()) for name in entries} | out
         made = fields | made
@@ -279,7 +279,7 @@ def find_protocol(name: str, cards: dict[str, Found]) -> ProtocolSource | None:
     known: list[str] = []
     for found in cards.values():
         card = found.card
-        path = found.catalog / card.short_name / PROTOCOLS_FILE
+        path = found.folder / PROTOCOLS_FILE
         if card.files is None or dataset not in ("", card.name) or not path.is_file():
             continue
         entries, fields = read_protocols(found)
@@ -293,7 +293,7 @@ def find_protocol(name: str, cards: dict[str, Found]) -> ProtocolSource | None:
             for other in imported(card, any_version=True):
                 entries, fields = read_protocols(other)
                 if short in entries:
-                    path = other.catalog / other.card.short_name / PROTOCOLS_FILE
+                    path = other.folder / PROTOCOLS_FILE
                     entry = _entry(entries, short, path, ())
                     hits.append(ProtocolSource(other, f"{other.card.name}/{short}", entry, fields))
     if known and not hits:

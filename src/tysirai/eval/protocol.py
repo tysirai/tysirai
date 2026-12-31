@@ -1312,7 +1312,7 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
         },
         ref,
     )  # fmt: skip
-    protocol._folder = source.found.catalog / card.short_name if field is None else field.folder
+    protocol._folder = source.found.folder if field is None else field.folder
     return protocol
 
 
@@ -1365,7 +1365,7 @@ def read_fields(
     found: Found, fields: Mapping[str, Any], file: Path | None = None
 ) -> tuple[dict[str, MadeField], dict[str, Derived]]:
     models, derived = {}, {}
-    folder = found.catalog / found.card.short_name if file is None else file.parent
+    folder = found.folder if file is None else file.parent
     for name, about in fields.items():
         if not isinstance(about, dict):
             raise ProtocolError([f"fields.{name}: a mapping is needed"], found.card.name)
@@ -1406,7 +1406,7 @@ def made_field(found: Found, name: str, about: Mapping[str, Any]) -> MadeField:
     except ValidationError as exc:
         problems = [f"{where}: {e['msg']} {list(e['loc']) or ''}".rstrip() for e in exc.errors()]
         raise ProtocolError(problems, found.card.name) from None
-    folder = found.catalog / found.card.short_name
+    folder = found.folder
     if prefix.graph is not None and not (folder / prefix.graph).is_file():
         # the graph is shared by the protocols of several datasets, so it is in the core catalog
         shared = sorted((core_root() / "protocols").glob(f"*/{prefix.graph}"))
