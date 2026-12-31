@@ -415,12 +415,23 @@ def data_scan(
             "--verify", help="Hash every file again, also those whose size and time are recorded."
         ),
     ] = False,
+    protocol: Annotated[
+        str | None,
+        typer.Option(
+            "--protocol",
+            help="Check only the files that a protocol of one dataset needs, e.g. "
+            "org/dataset/age@v2; nothing is recorded.",
+        ),
+    ] = None,
 ) -> None:
     """Recognize copies of the catalog datasets, check their files, record them locally."""
     try:
-        result = service.data_scan(paths or (), verify=verify)
+        result = service.data_scan(paths or (), verify=verify, protocol=protocol)
     except ServiceError as exc:
         _fail(exc)
+    if protocol is not None:
+        _show_protocol_scan(result, as_json)
+        return
     copies, broken, lost = result["copies"], result["damaged"], result["lost"]
     bad = bool(broken) or bool(lost)
     if as_json:
@@ -452,6 +463,26 @@ def data_scan(
             f"{escape(c['root'])}; its files were removed or changed"
         )
     if bad:
+        raise typer.Exit(1)
+
+
+def _show_protocol_scan(result: dict[str, Any], as_json: bool) -> None:
+    ready = any(c["ready"] for c in result["copies"])
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        raise typer.Exit(0 if ready else 1)
+    if not result["copies"]:
+        errors.print(f"no files of {escape(result['protocol'])} found")
+    for c in result["copies"]:
+        table = Table("Test set", "Needed", "Found", title=escape(c["root"]))
+        for name, n in c["tests"].items():
+            table.add_row(escape(name), str(n["needed"]), str(n["found"]))
+        console.print(table)
+        state = "ready" if c["ready"] else f"not ready, {len(c['missing'])} files missing"
+        if c["changed"]:
+            state += f"; {len(c['changed'])} files are not of the card"
+        console.print(f"{escape(result['protocol'])}: {c['found']} of {c['needed']} files; {state}")
+    if not ready:
         raise typer.Exit(1)
 
 
@@ -492,6 +523,47 @@ def data_overlap(
     console.print(f"written to {escape(report['out'])}")
 
 
+@data_app.command("audit")
+def data_audit(
+    name: Annotated[str, typer.Argument(help="Dataset, e.g. tysirai/UTKFace@v2.")],
+    others: Annotated[
+        list[str] | None,
+        typer.Option("--with", help="Another dataset to search for the same files; repeat it."),
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Report what can make results on a dataset wrong, such as test images that are in train."""
+    try:
+        report = service.data_audit(name, others or ())
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(report, indent=2))
+        return
+    sizes = ", ".join(f"{split} ({n:,})" for split, n in report["splits"].items())
+    console.print(escape(f"{report['dataset']}: {sizes}"), soft_wrap=True)
+    for split, why in report["absent"].items():
+        console.print(escape(f"  not checked: {split}: {why}"), soft_wrap=True)
+    if not report["images"]:
+        console.print("  the samples have no image file, so identical ones are not searched")
+    for item in report["findings"]:
+        mark = "[bold red]problem[/]" if item["level"] == "problem" else "note   "
+        share = f" ({item['samples'] / item['of']:.1%})" if item["of"] else ""
+        count = f"{item['samples']:,} of {item['of']:,}{share}: " if item["of"] else ""
+        console.print(
+            f"{mark} {escape(item['where'])}: {escape(count + item['text'])}", soft_wrap=True
+        )
+        for sample in item["examples"]:
+            console.print(f"          {escape(sample)}", soft_wrap=True)
+    if not report["findings"]:
+        console.print("nothing found")
+    console.print(
+        "Only files that are equal byte by byte are found. The same image in another size or "
+        "format: tysirai data overlap",
+        soft_wrap=True,
+    )
+
+
 @data_app.command("make")
 def data_make(
     name: Annotated[str, typer.Argument(help="Dataset, e.g. tysirai/CIFAR-10@v1.")],
@@ -519,6 +591,102 @@ def data_make(
     )
 
 
+def _show_archives(result: dict[str, Any], verb: str, as_json: bool) -> None:
+    """The plan or the result of a download or an extraction."""
+    from tysirai.data.archives import NO_RULE
+
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+    console.print(f"{escape(result['dataset'])}, license: {escape(result['license'])}")
+    if about := result.get("alternative"):
+        same = {True: "yes", False: "no"}.get(about["same_as_official"], "unknown")
+        console.print(f"[bold]Not the official files:[/] {escape(about['what'])}")
+        console.print(f"  from: {escape(about['url'])}, by {escape(about['by'])}")
+        console.print(f"  same as the official files: {same}")
+        for key, label in (("differs", "differs"), ("license_note", "license")):
+            if about[key]:
+                console.print(f"  {label}: {escape(about[key])}")
+    for name in result["ready"]:
+        console.print(f"  {escape(name)}: already there")
+    for name, item in result["todo"].items():
+        count = "" if verb == "download" else f"{item['files']} files, "
+        console.print(f"  {escape(name)}: {count}{item['size'] / 1e6:,.0f} MB")
+    for name, why in result["skipped"].items():
+        console.print(f"  {escape(name)}: left alone, {escape(why)}")
+    for name in result["missing"]:
+        why = f", no address; look at {result['source']}" if verb == "download" else ""
+        console.print(f"  [bold red]{escape(name)}: missing[/]{escape(why)}")
+    folder = escape(result["folder"])
+    if not result["done"]:
+        console.print(f"Nothing is written yet. Add --yes to {verb} into {folder}")
+    elif NO_RULE in result["skipped"].values():
+        console.print(f"[bold red]not complete:[/] {folder}")
+    elif not result["missing"]:
+        console.print(f"complete: {folder}")
+    for name, item in result.get("alternatives", {}).items():
+        console.print(
+            f"  also, not official: --alternative {escape(name)} ({escape(item['what'])})"
+        )
+
+
+_ONLY = typer.Option(
+    "--only", help="Only the archives of this name, e.g. 'wiki*'; repeat it for several."
+)
+_YES = typer.Option("--yes", help="Do it; without it, only the plan is shown.")
+
+
+@data_app.command("download")
+def data_download(
+    name: Annotated[
+        str, typer.Argument(help="Dataset, e.g. tysirai/UTKFace@v2, or file://CARD_FOLDER.")
+    ],
+    to: Annotated[Path, typer.Option("--to", help="Folder for the archives.")],
+    alternative: Annotated[
+        str | None,
+        typer.Option(
+            "--alternative", help="Data of the card from somebody other than the authors, by name."
+        ),
+    ] = None,
+    only: Annotated[list[str] | None, _ONLY] = None,
+    yes: Annotated[bool, _YES] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Download the archives of a dataset from the addresses of its card, and check them."""
+    try:
+        result = service.data_download(name, to, yes, alternative, only or ())
+    except ServiceError as exc:
+        _fail(exc)
+    _show_archives(result, "download", as_json)
+
+
+@data_app.command("extract")
+def data_extract(
+    name: Annotated[
+        str, typer.Argument(help="Dataset, e.g. tysirai/UTKFace@v2, or file://CARD_FOLDER.")
+    ],
+    source: Annotated[Path, typer.Option("--from", help="Folder of the archives.")],
+    to: Annotated[
+        Path | None, typer.Option("--to", help="Folder to write into (default: that of --from).")
+    ] = None,
+    alternative: Annotated[
+        str | None,
+        typer.Option("--alternative", help="The archives of an alternative of the card."),
+    ] = None,
+    only: Annotated[list[str] | None, _ONLY] = None,
+    yes: Annotated[bool, _YES] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Extract the archives of a dataset into the folder tree of its card; replace nothing."""
+    try:
+        result = service.data_extract(name, source, to, yes, alternative, only or ())
+    except ServiceError as exc:
+        _fail(exc)
+    _show_archives(result, "extract", as_json)
+    if result["missing"]:
+        raise typer.Exit(1)
+
+
 @data_app.command("list")
 def data_list(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
@@ -541,6 +709,91 @@ def data_list(
             escape(", ".join(row["local"]) or "-"),
         )
     console.print(table)
+
+
+@data_app.command("prepare")
+def data_prepare(
+    name: Annotated[str, typer.Argument(help="Dataset, e.g. tysirai/UTKFace@v2.")],
+    field: Annotated[
+        str, typer.Option("--field", help="A field made from another one, e.g. face.")
+    ],
+    device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, ...")] = None,
+    batch_size: Annotated[int, typer.Option(help="Samples per batch.")] = 64,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Make a field of a dataset once, for every sample, and keep it for later runs."""
+    try:
+        done = service.data_prepare(
+            name, field, device=device, batch_size=batch_size,
+            progress=lambda line: errors.print(escape(line), soft_wrap=True),
+        )  # fmt: skip
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(done, indent=2))
+        return
+    what = f"{done['dataset']} {done['field']}, from {done['from']} by {done['by']}"
+    console.print(escape(what), soft_wrap=True)
+    console.print(f"  {done['samples']:,} samples, {done['made']:,} made now")
+    if done["not_found"]:
+        console.print(f"  {done['not_found']:,} samples where the model found nothing")
+    if done["left_out"]:
+        console.print(f"  {done['left_out']:,} samples have no {escape(done['from'])}")
+    for folder in done["folders"]:
+        console.print(f"  {escape(folder)}", soft_wrap=True)
+
+
+@data_app.command("show")
+def data_show(
+    name: Annotated[str, typer.Argument(help="Dataset, e.g. tysirai/UTKFace@v2.")],
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Show one dataset: its fields, splits and protocols, and what is on this computer."""
+    try:
+        about = service.data_show(name)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(about, indent=2))
+        return
+
+    def section(title: str, rows: list[tuple[str, str]]) -> None:
+        if rows:
+            console.print(f"\n[bold]{title}[/]")
+            width = max(len(left) for left, _ in rows)
+            for left, right in rows:
+                line = f"  {left.ljust(width)}  {right}".rstrip()
+                console.print(escape(line), soft_wrap=True)
+
+    def origin(field: dict[str, Any]) -> str:
+        kind, _, source = field["from"].partition(" ")
+        if kind == "field":
+            return f"made from {source} by {field['by']}"
+        if kind == "alternative":
+            return (
+                f"{field['type']}, not from the authors ({source}), "
+                f"for {field['samples']:,} samples"
+            )
+        return field["type"] + (", sensitive" if field.get("sensitive") else "")
+
+    console.print(f"[bold]{escape(about['name'])}[/]  {escape(about['title'])}", soft_wrap=True)
+    if about["status"] != "active":
+        console.print(f"[bold red]{escape(about['status'])}[/]")
+    console.print(f"license: {escape(about['license'])}", soft_wrap=True)
+    section("Fields", [(f["name"], origin(f)) for f in about["fields"]])
+    section("Splits", [(k, f"{size:,} samples") for k, size in about["splits"].items()])
+    section("Protocols", [(p["name"], "draft" if p["draft"] else "") for p in about["protocols"]])
+    copies = []
+    for copy in about["copies"]:
+        bad = [f"{copy[k]} {k}" for k in ("missing", "changed") if copy[k]]
+        state = ", ".join(bad) or "complete"
+        copies.append((copy["variant"], f"{copy['root']}  {state if copy['there'] else 'gone'}"))
+    section("On this computer, at the last scan", copies or [("nothing", "")])
+    if about["absent"]:
+        console.print(f"  splits without a copy: {escape(', '.join(about['absent']))}")
+        console.print(f"  official page: {escape(about['source'])}", soft_wrap=True)
+    for command in about["get"]:
+        console.print(f"  to get it: {escape(command)}", soft_wrap=True)
 
 
 def _overrides(set_args: list[str] | None) -> dict[str, Any]:
@@ -629,32 +882,46 @@ def evaluate_command(
     part = _shard(shard)
     names = [d.strip() for d in datasets.split(",") if d.strip()] if datasets else None
     try:
+        targets = service.protocol_names(protocol)  # one for each label of a protocol file
         if check:  # the same for every shard
-            checks = service.check_evaluation(
-                name, protocol, device=device, batch_size=batch_size, limit=limit,
-                trust_code=trust_code, datasets=names, overrides=overrides or None,
-                allow_withdrawn=allow_withdrawn,
-            )  # fmt: skip
+            checks = [
+                found
+                for one in targets
+                for found in service.check_evaluation(
+                    name, one, device=device, batch_size=batch_size, limit=limit,
+                    trust_code=trust_code, datasets=names, overrides=overrides or None,
+                    allow_withdrawn=allow_withdrawn,
+                )
+            ]  # fmt: skip
             _print_checks(checks, as_json)
-        result = service.evaluate(
-            name, protocol, device=device, batch_size=batch_size, limit=limit,
-            trust_code=trust_code, progress=say,
-            datasets=names, overrides=overrides or None, shard=part,
-            allow_withdrawn=allow_withdrawn, samples=samples,
-        )  # fmt: skip
+        results = [
+            service.evaluate(
+                name, one, device=device, batch_size=batch_size, limit=limit,
+                trust_code=trust_code, progress=say,
+                datasets=names, overrides=overrides or None, shard=part,
+                allow_withdrawn=allow_withdrawn, samples=samples,
+            )
+            for one in targets
+        ]  # fmt: skip
     except ServiceError as exc:
         _fail(exc)
-    if not result["complete"]:  # a shard, the run not complete yet
-        if as_json:
-            typer.echo(json.dumps({"shard": shard, "complete": False}, indent=2))
-        return
     if as_json:
-        typer.echo(
-            json.dumps(
-                {"id": result["id"], "reused": result["reused"], **result["metrics"]}, indent=2
-            )
-        )
+        shown = [
+            {"id": r["id"], "reused": r["reused"], **r["metrics"]}
+            if r["complete"]
+            else {"shard": shard, "complete": False}  # a shard, the run not complete yet
+            for r in results
+        ]
+        typer.echo(json.dumps(shown[0] if len(shown) == 1 else shown, indent=2))
         return
+    for one, result in zip(targets, results, strict=True):
+        if result["complete"]:
+            if len(targets) > 1:
+                console.print(escape(one), soft_wrap=True)
+            _show_scores(result)
+
+
+def _show_scores(result: dict[str, Any]) -> None:
     titles = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED", "mae": "MAE"}
     titles |= {"epsilon_error": "Epsilon-error", "class_accuracy": "Accuracy", "one_off": "One-off"}
     averages = result["metrics"]["averages"]
@@ -1131,6 +1398,103 @@ def doctor_command(
     _print_checks(checks, as_json)
 
 
+protocol_app = typer.Typer(
+    help="Check a protocol, or give it to somebody else.", no_args_is_help=True
+)
+app.add_typer(protocol_app, name="protocol")
+
+
+def _show_export(about: dict[str, Any], as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(about, indent=2))
+        return
+    sets = ", ".join(f"{name} {n:,}" for name, n in about["test_sets"].items())
+    readable = ", anybody with the file can read them" if about["names"] == "readable" else ""
+    lines = [
+        f"{about['protocol']}  of {about['dataset']}",
+        f"  files it reads {sets}",
+        f"  metrics       {', '.join(about['metrics'])}",
+        *([f"  model         {about['model']}"] if about["model"] else []),
+        *([f"  not in tysirai {', '.join(about['requires'])}"] if about["requires"] else []),
+        f"  license       {about['license']}",
+        f"  file names    {about['names']}{readable}",
+        "  files, no data and no code",
+        *(f"    {name}  {size:,} bytes" for name, size in about["files"].items()),
+    ]
+    for line in lines:
+        console.print(escape(line), soft_wrap=True)
+
+
+@protocol_app.command("check")
+def protocol_check(
+    name: Annotated[
+        str, typer.Argument(help="Your YAML file, my.yaml, or e.g. tysirai/UTKFace/age@v2.")
+    ],
+    trust_code: Annotated[
+        bool, typer.Option("--trust-code", help="Allow the functions of Python files it names.")
+    ] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Show what a protocol gives: its fields, its sets of samples, and what it still needs."""
+    try:
+        about = service.protocol_check(name, trust_code=trust_code)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(about, indent=2))
+        return
+    lines = [
+        f"{about['protocol']}  of {about['dataset']}",
+        f"  a sample has  {', '.join(about['returns'])}",
+    ]
+    for key, item in about["sets"].items():
+        size = "size not known" if item["samples"] is None else f"{item['samples']:,} samples"
+        scored = "  scored by evaluate" if key in about["scored"] else ""
+        lines += [f"  {key:<13} {size}{scored}", *(f"    split {s}" for s in item["split"])]
+    lines += [f"  label         {label}" for label in about["labels"]]
+    lines += [
+        f"  load_dataset  {about['data'] or 'ready'}",
+        f"  evaluate      {'not ready: ' + about['evaluate'] if about['evaluate'] else 'ready'}",
+    ]
+    for line in lines:
+        console.print(escape(line), soft_wrap=True)
+
+
+@protocol_app.command("export")
+def protocol_export(
+    name: Annotated[str, typer.Argument(help="Protocol, e.g. tysirai/UTKFace/age@v2.")],
+    out: Annotated[Path, typer.Option("--out", help="The zip file to write.")],
+    yes: Annotated[bool, _YES] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Write a protocol, its card and its lists into one zip file, without data."""
+    try:
+        about = service.protocol_export(name, out, yes)
+    except ServiceError as exc:
+        _fail(exc)
+    _show_export(about, as_json)
+    if not as_json:
+        done = f"written: {out}" if yes else f"nothing is written; add --yes to write {out}"
+        console.print(escape(done), soft_wrap=True)
+
+
+@protocol_app.command("import")
+def protocol_import(
+    path: Annotated[Path, typer.Argument(help="The zip file of `tysirai protocol export`.")],
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Read the protocol of somebody else; no catalog is changed."""
+    try:
+        about = service.protocol_import(path)
+    except ServiceError as exc:
+        _fail(exc)
+    _show_export(about, as_json)
+    if not as_json:
+        folder = about["folder"]
+        done = "known already, nothing is written" if folder is None else f"imported: {folder}"
+        console.print(escape(done), soft_wrap=True)
+
+
 runs_app = typer.Typer(help="List, merge and show evaluation runs.", no_args_is_help=True)
 app.add_typer(runs_app, name="runs")
 
@@ -1202,6 +1566,73 @@ def runs_score(
         typer.echo(json.dumps(service.runs_score(run_id, metrics), indent=2))
     except ServiceError as exc:
         _fail(exc)
+
+
+@runs_app.command("combine")
+def runs_combine(
+    run_ids: Annotated[list[str], typer.Argument(help="Two or more runs of one protocol.")],
+    weights: Annotated[
+        str | None, typer.Option(help="One number per run, e.g. 1,1,2; default: all the same.")
+    ] = None,
+    name: Annotated[str | None, typer.Option(help="Label of the result in its record.")] = None,
+    missing: Annotated[
+        str,
+        typer.Option(
+            help="A sample that a run did not answer: `none` (no answer) or `others` (the mean "
+            "of the other runs)."
+        ),
+    ] = "none",
+    as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
+) -> None:
+    """Combine runs of one protocol into an ensemble: the mean of their probabilities (or
+    numbers) per sample, scored as a run of its own, and compared with its best member."""
+    try:
+        given = None if weights is None else [float(w) for w in weights.split(",")]
+    except ValueError:
+        _fail(ServiceError(f"--weights: numbers with commas between them, not {weights!r}"))
+    try:
+        result = service.runs_combine(run_ids, weights=given, name=name, missing=missing)
+    except ServiceError as exc:
+        _fail(exc)
+    if as_json:
+        typer.echo(json.dumps(result, indent=2))
+        return
+
+    def shown(row: dict[str, Any]) -> str:
+        value, interval = row["value"], row["interval"]
+        text = "" if value is None else f"{value:.4f}"
+        return text + (f" [{interval[0]:.4f}, {interval[1]:.4f}]" if interval else "")
+
+    table = Table("Run", "Model", "Weight", str(result["metric"]))
+    for m in result["members"]:
+        mark = " (best member)" if m["id"] == result["best"] else ""
+        table.add_row(
+            escape(m["id"]), escape(m["model"] or "local model"), f"{m['weight']:g}",
+            escape(shown(m)) + mark,
+        )  # fmt: skip
+    table.add_row(
+        escape(result["id"]), escape(result["name"] or "combined"), "", escape(shown(result))
+    )
+    console.print(table)
+    if (pair := result["to_best"]) is not None:
+        low, high = pair["interval"]
+        console.print(
+            f"combined minus the best member: {pair['difference']:+.4f} "
+            f"[{low:+.4f}, {high:+.4f}], p {pair['p_value']:.3f}",
+            markup=False,
+        )
+    else:
+        console.print(
+            f"not compared with the best member: {result['to_best_missing']}", markup=False
+        )
+    for dataset, n in result["missing"].items():
+        if n["incomplete"]:
+            console.print(
+                f"{dataset}: {n['incomplete']} of {n['samples']} samples without an answer of "
+                f"every run, {n['missing']} left without an answer",
+                markup=False,
+            )
+    console.print(f"run {result['id']}{' (reused)' if result['reused'] else ''}")
 
 
 @runs_app.command("merge")

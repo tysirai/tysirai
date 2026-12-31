@@ -1,13 +1,16 @@
-"""Graphs, model folders, fidelity sets and cards of the four face detectors (issue 156).
+"""Graphs, model folders, fidelity sets and cards of the four face detectors (issue 156) and of
+the face crop made with one of them.
 
     python scripts/face_detectors.py configs          # catalog/configs/face/<name>/config.json
     python scripts/face_detectors.py stage --staging DIR   # folders, fidelity sets, cards
 
 1. `configs` writes the graph of every detector: one node, the setting of the WIDER FACE
-   comparison (a low score threshold, the image at its own size), outputs `DETECTIONS`.
+   comparison (a low score threshold, the image at its own size), outputs `DETECTIONS`. The graph
+   of a crop (`CROPS`) is a stack: the detector with its own settings, the largest face, the
+   alignment by its 5 landmarks.
 2. `stage` saves each graph as a model folder `DIR/<name>`, runs it on 4 drawn scenes (1 to 4
    drawn faces each, no photograph of a person) and writes the fidelity set and the card,
-   checked with `check_card`.
+   checked with `check_card`. A crop needs the folder of its detector in the same `DIR`.
 
 The ONNX files are not copied into the model folders: each node downloads its file at a pinned
 commit and checks its SHA-256.
@@ -32,6 +35,8 @@ WIDER = "CC-BY-NC-ND-4.0"
 TRAINED_ON = [{"dataset": "CUHK-CSE/wider_face", "role": "train"}]  # a Hub id: README metadata
 MODELS: dict[str, dict[str, Any]] = {
     "YuNet-FaceDet": {
+        "version": "v2",
+        "params": ["score_threshold", "nms_threshold", "max_size"],
         "node": "face.YuNetDetector@2",
         "args": {
             "score_threshold": 0.3,
@@ -52,6 +57,8 @@ MODELS: dict[str, dict[str, Any]] = {
             "checked against its SHA-256; it is not copied here.",
             "The setting of the opencv_zoo evaluation: the image at its own size, score "
             "threshold 0.3, NMS threshold 0.45.",
+            "v2: the graph, the weights and the outputs of v1; the score threshold, the NMS "
+            "threshold and the largest size are parameters, so a stack can set them.",
         ],
     },
     "RetinaFace-MobileNet0.25-FaceDet": {
@@ -120,10 +127,32 @@ MODELS: dict[str, dict[str, Any]] = {
         ],
     },
 }
+PADDED = (
+    "The outputs are padded to the largest number of faces in the batch, sorted by score, with a "
+    "`valid` mask; boxes are x, y, w, h in pixels of the input image."
+)
+CROPS: dict[str, dict[str, Any]] = {
+    "YuNet-FaceCrop": {
+        "detector": "YuNet-FaceDet",
+        "args": {"score_threshold": 0.6, "nms_threshold": 0.3, "max_size": 640},
+        "align": {"crop_size": 224, "margin": 0.4},
+        "notes": [
+            "Three steps: tysirai/YuNet-FaceDet@v2 with score threshold 0.6, NMS threshold 0.3 "
+            "and the longer side at most 640 pixels; the largest face; its alignment by 5 "
+            "landmarks to a crop of 224 x 224 pixels with a margin of 0.4.",
+            "The settings of the prefix graph of the age protocols (yunet-align5-v1.json).",
+            "The largest face is not always the person that a label is about.",
+            "An image without a face gives a black crop, zeros as landmarks, and `found` False.",
+        ],
+    }
+}
+"""One aligned face per image, made with a detector of `MODELS`."""
 
 
 def graph(spec: dict[str, Any]) -> dict[str, Any]:
-    """The `graph/1` document of one detector."""
+    """The `graph/1` document of one detector or crop."""
+    if "detector" in spec:
+        return _crop_graph(spec)
     outputs = ("boxes", "landmarks", "scores", "valid")
     return {
         "schema": "graph/1",
@@ -133,6 +162,37 @@ def graph(spec: dict[str, Any]) -> dict[str, Any]:
             "detect": {"type": spec["node"], "args": spec["args"], "inputs": {"images": "images"}}
         },
         "outputs": {name: f"detect:{name}" for name in outputs},
+        **({"params": {p: f"detect.{p}" for p in spec["params"]}} if "params" in spec else {}),
+    }
+
+
+def _crop_graph(spec: dict[str, Any]) -> dict[str, Any]:
+    detector = spec["detector"]
+    kept = {name: f"det:{name}" for name in ("boxes", "landmarks", "valid")}
+    return {
+        "schema": "graph/1",
+        "task": "face/alignment",
+        "inputs": {"images": "image"},
+        "slots": {"detector": f"tysirai/{detector}@{MODELS[detector].get('version', 'v1')}"},
+        "nodes": {
+            "det": {
+                "type": "graph",
+                "source": "${detector}",
+                "args": spec["args"],
+                "inputs": {"images": "images"},
+            },
+            "keep": {"type": "face.KeepOne@1", "inputs": kept},
+            "align": {
+                "type": "face.Align5@1",
+                "args": spec["align"],
+                "inputs": {
+                    "images": "images",
+                    "landmarks": "keep:landmarks",
+                    "found": "keep:found",
+                },
+            },
+        },
+        "outputs": {"faces": "align:faces", "found": "keep:found", "landmarks": "keep:landmarks"},
     }
 
 
@@ -174,42 +234,44 @@ def drawn_scenes() -> torch.Tensor:
 
 
 def select(names: list[str] | None) -> list[str]:
-    unknown = sorted(set(names or []) - set(MODELS))
+    unknown = sorted(set(names or []) - set(MODELS | CROPS))
     if unknown:
         raise SystemExit(f"unknown models: {unknown}")
-    return names or list(MODELS)
+    return names or [*MODELS, *CROPS]
 
 
 def cmd_configs(options: argparse.Namespace) -> None:
     for name in select(options.model):
         folder = CONFIGS / name
         folder.mkdir(parents=True, exist_ok=True)
-        text = json.dumps(graph(MODELS[name]), indent=2) + "\n"
+        text = json.dumps(graph((MODELS | CROPS)[name]), indent=2) + "\n"
         (folder / "config.json").write_text(text, encoding="utf-8", newline="\n")
         print(f"{name}: config.json")
 
 
 def cmd_stage(options: argparse.Namespace) -> None:
-    import tysirai.packs.face  # noqa: F401  (the face nodes)
-    from tysirai.core.model import GraphModel
+    import tysirai
+    import tysirai.packs.face  # (the face nodes)
     from tysirai.models.cards import check_card, make_card
     from tysirai.models.fidelity import make_fidelity_set
 
     staging = Path(options.staging)
     scenes = drawn_scenes()
     for name in select(options.model):
-        spec = MODELS[name]
+        crop = CROPS.get(name)
+        spec = MODELS[name if crop is None else crop["detector"]]
         config = json.loads((CONFIGS / name / "config.json").read_text(encoding="utf-8"))
-        if config != graph(spec):
+        if config != graph(crop or spec):
             raise SystemExit(f"{name}: config.json is not up to date; run the configs stage")
         folder = staging / name
-        model = GraphModel(config)
+        slots = {} if crop is None else {"detector": f"file://{staging / crop['detector']}"}
+        model = tysirai.build(config, slots=slots)
         model.save_pretrained(folder)
         make_fidelity_set(model.eval(), {"images": scenes}, folder / FIDELITY)
         card = make_card(
             folder,
             name=f"tysirai/{name}",
-            version="v1",
+            version="v1" if crop is not None else spec.get("version", "v1"),
             licenses={"code": "Apache-2.0", "weights": spec["license"], "training_data": WIDER},
             lineage={
                 "paper": spec["paper"],
@@ -219,15 +281,20 @@ def cmd_stage(options: argparse.Namespace) -> None:
             },
             fidelity={
                 "set": FIDELITY,
-                "tolerances": {k: {"atol": 0.05} for k in ("boxes", "landmarks")}
+                "tolerances": {
+                    "faces": {"atol": 8},  # of 255; 4 measured between Windows and Linux
+                    "found": {},
+                    "landmarks": {"atol": 0.05},
+                }
+                if crop is not None
+                else {k: {"atol": 0.05} for k in ("boxes", "landmarks")}
                 | {"scores": {"atol": 1e-3}}
                 | {"valid": {}},
             },
             notes=[
-                *spec["notes"],
+                *(spec["notes"] if crop is None else [spec["notes"][0], *crop["notes"]]),
                 "Trained on WIDER FACE train (CC BY-NC-ND 4.0, per its Hugging Face card).",
-                "The outputs are padded to the largest number of faces in the batch, sorted by "
-                "score, with a `valid` mask; boxes are x, y, w, h in pixels of the input image.",
+                *([PADDED] if crop is None else []),
                 f"The fidelity outputs were produced on {options.device_name} from drawn scenes.",
             ],
             external=[
@@ -248,7 +315,9 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     for command in ("configs", "stage"):
         p = sub.add_parser(command)
-        p.add_argument("--model", action="append", choices=sorted(MODELS), help="only this model")
+        p.add_argument(
+            "--model", action="append", choices=sorted(MODELS | CROPS), help="only this model"
+        )
         if command == "stage":
             p.add_argument("--staging", required=True, help="folder of the model folders")
             p.add_argument("--device-name", default="a CPU", help="device for the card note")

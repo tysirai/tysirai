@@ -207,11 +207,15 @@ name in the tags and in `model-index`."""
 EXAMPLE_TAG = "samples-v1"
 """Tag of `tysirai/examples` at which the usage example reads its files: a fixed tag, so that a
 changed set of samples never changes or breaks a page."""
+LATER_TAGS = {"cifar/leopard.jpg": "samples-v2"}
+"""The tag of a file added after `EXAMPLE_TAG`, so that the pages of the other files stay as they
+are."""
 EXAMPLES: tuple[tuple[str, dict[str, str | list[str]]], ...] = (
     (r"str/recognition .*", {"images": "str/word.png"}),
     (r"face/detection .*", {"images": "face/portrait.jpg"}),
     (r"face/age/\w+ .*", {"images": "face/face.png"}),
-    (r"image-classification .*-CIFAR-100?", {"images": "cifar/cat.jpg"}),
+    (r"image-classification .*-CIFAR-10", {"images": "cifar/cat.jpg"}),
+    (r"image-classification .*-CIFAR-100", {"images": "cifar/leopard.jpg"}),  # it has no cat
     (r"medical/chest_xray/embedding .*", {"images": "cxr/chest-pa.jpg"}),
     (r"medical/histopathology/embedding .*", {"images": "histo/colon.png"}),
     (r"medical/retina/embedding .*", {"images": "retina/normal.jpg"}),
@@ -522,7 +526,8 @@ def _probe_section(record: dict[str, Any], commit: str) -> str:
         return ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in chosen)
 
     unit = ", whole groups" if recipe.holdout_group else ""
-    chosen_on = splits(recipe.data.val) or f"{recipe.holdout:.0%} of the training rows{unit}"
+    held = f"{recipe.folds} folds" if recipe.folds else f"{recipe.holdout:.0%}"
+    chosen_on = splits(recipe.data.val) or f"{held} of the training rows{unit}"
     rows = [
         ("Training data", f"{splits(recipe.data.train)}; {fit['train_rows']:,} rows"),
         ("Encoder", f"{_code(recipe.model)}, frozen; features {_code(recipe.features)}"),
@@ -837,8 +842,11 @@ def _example(card: ModelCard, *, call_only: bool = False) -> list[str]:
     given = None if call_only else _example_inputs(card)
     if given is None:
         return ["```python", "import tysirai", "", load, *_usage(card)]
-    base = f"https://raw.githubusercontent.com/tysirai/examples/{EXAMPLE_TAG}/samples"
-    page = f"https://github.com/tysirai/examples/blob/{EXAMPLE_TAG}/samples"
+    files = [value for value in given.values() if isinstance(value, str)]
+    # one tag per page: every file of an older tag is in the later ones too
+    tag = max((LATER_TAGS.get(file, EXAMPLE_TAG) for file in files), default=EXAMPLE_TAG)
+    base = f"https://raw.githubusercontent.com/tysirai/examples/{tag}/samples"
+    page = f"https://github.com/tysirai/examples/blob/{tag}/samples"
     imports: set[str] = set()
     read = []
     for name, value in given.items():
@@ -848,7 +856,6 @@ def _example(card: ModelCard, *, call_only: bool = False) -> list[str]:
             read += [f'url = "{base}/{value}"', line.format(name=name)]
         else:
             read.append(f"{name} = {json.dumps(value)}")
-    files = [value for value in given.values() if isinstance(value, str)]
     lines = ["```python", *(["from urllib.request import urlopen", ""] if files else [])]
     lines += ["import tysirai", *sorted(imports), "", *read, "", load, *_usage(card)]
     about = [f"Input file: [{file}]({page}/{file})." for file in dict.fromkeys(files)]

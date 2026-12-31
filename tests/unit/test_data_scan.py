@@ -11,7 +11,7 @@ from typer.testing import CliRunner
 
 from tysirai.catalog import scanner
 from tysirai.catalog.cards import DatasetCard
-from tysirai.catalog.scanner import Registry, ScanError, scan
+from tysirai.catalog.scanner import Registry, ScanError, scan, verify_split
 from tysirai.catalog.tiers import CatalogError, catalog_dirs, core_catalog, find_card
 from tysirai.cli.main import app
 from tysirai.data.loaders import DataNotFoundError, UnpinnedDatasetWarning, load_dataset
@@ -142,6 +142,30 @@ def test_registry_avoids_hashing_again(env: dict[str, Path], monkeypatch) -> Non
     os.utime(env["copy"] / TEST, ns=(1, 1))  # a changed time: hashed again
     (copy,) = scan([env["root"]], [toy_card(env)], again)
     assert len(calls) == 1 and copy.changed == [TEST]
+
+
+@pytest.mark.parametrize("rehash", [False, True])
+def test_a_changed_file_of_no_split_is_refused(env: dict[str, Path], rehash: bool) -> None:
+    table, readme = env["copy"] / "labels.csv", env["copy"] / "README.csv"
+    table.write_text("a,1\n", encoding="utf-8")
+    readme.write_text("text\n", encoding="utf-8")
+    data = toy_card(env).model_dump(mode="json", exclude_none=True)
+    data["variants"]["parquet"]["files"] |= {p.name: sha256_file(p) for p in (table, readme)}
+    card = DatasetCard.parse(data)
+    registry = Registry()
+    (copy,) = scan([env["root"]], [card], registry)
+    test = [env["copy"] / TEST]
+    assert verify_split(copy, card, "test", registry, rehash=rehash) == test
+    readme.unlink()  # not there: the copy stays usable, as before
+    assert verify_split(copy, card, "test", registry, rehash=rehash) == test
+    stat = table.stat()
+    table.write_text("a,2\n", encoding="utf-8")
+    if rehash:  # the same size and time: only the hash tells
+        os.utime(table, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    else:
+        os.utime(table, ns=(1, 1))
+    with pytest.raises(ScanError, match=r"labels\.csv does not match"):
+        verify_split(copy, card, "test", registry, rehash=rehash)
 
 
 def test_registry_index_resolves_the_copy_root(env: dict[str, Path], monkeypatch) -> None:

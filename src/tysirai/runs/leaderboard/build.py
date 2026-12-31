@@ -446,6 +446,8 @@ def _choose(
             why.append(f"{r.id} gave {name} the ground truth {r.record['oracles']} (an oracle)")
         elif r.record.get("scored_from_file"):  # #705: shown apart until a model reproduces it
             why.append(f"{r.id} was scored from a prediction file; no model ran")
+        elif r.record.get("combined"):  # #961
+            why.append(f"{r.id} combines the predictions of several runs; no model ran")
         elif identity.get("limit"):
             why.append(f"{r.id} is limited to {identity['limit']} samples")
         elif any(c.get("commit") and c.get("dirty") is not False for c in run_codes(r.record)):

@@ -605,3 +605,65 @@ def test_fetch_url_takes_https_and_checks_the_sha256(
     path = pinned.fetch_url("https://example.org/w.pth", good)
     assert path.read_bytes() == b"w" and path.name == "w.pth"
     assert pinned.fetch_url("https://example.org/w.pth", good) == path  # from the cache
+
+
+@pytest.fixture
+def converted(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """One item for each frame of a clip turned into pixels."""
+    from tysirai.data import video
+
+    seen: list[int] = []
+    real = video._rgb
+
+    def counted(frame: Any) -> Any:
+        seen.append(1)
+        return real(frame)
+
+    monkeypatch.setattr(video, "_rgb", counted)
+    return seen
+
+
+def test_training_reads_the_frames_that_the_graph_keeps(
+    tmp_path: Path, converted: list[int]
+) -> None:
+    from tysirai.core.graph import Graph
+
+    rows, val = _clips(12), _clips(8, 100)  # 3 to 6 frames each; the graph keeps 4
+    recipe = _recipe(tmp_path, epochs=2)
+    few = train(recipe, tmp_path / "few", data=rows, val_data=val, device="cpu")
+    kept = len(converted)
+    converted.clear()
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(Graph, "frames_kept", lambda self, name: None)  # every frame, as before
+        whole = train(recipe, tmp_path / "whole", data=rows, val_data=val, device="cpu")
+    assert 0 < kept < len(converted)
+    for name in ("log.jsonl", "val.jsonl"):
+        assert _lines(tmp_path / "few" / name) == _lines(tmp_path / "whole" / name)
+    wa, wb = _weights(few), _weights(whole)
+    assert all(torch.equal(wa[k], wb[k]) for k in wa)
+
+
+def test_a_transform_that_draws_for_each_frame_still_gets_every_frame(tmp_path: Path) -> None:
+    pytest.importorskip("torchvision", "0.24")  # before it, GaussianNoise refuses uint8
+    data = _recipe(tmp_path).data.model_dump()
+    noise = {"transforms": [{"name": "GaussianNoise", "args": {}}]}
+    recipe = _recipe(tmp_path, data={**data, "augment": noise})
+    model = GraphModel(GRAPH)
+    clips = _clips(4)[:]["video"]  # 3, 4, 5 and 6 frames
+    plain = trainer_module._images(clips, recipe, model, "video")  # validation: no draw
+    assert [len(c) for c in plain] == [3, 4, 4, 4]
+    augmented = trainer_module._images(clips, recipe, model, "video", rows=[0, 1, 2, 3])
+    assert [len(c) for c in augmented] == [3, 4, 5, 6]
+
+
+def test_evaluation_reads_the_frames_that_the_graph_keeps(converted: list[int]) -> None:
+    from tysirai.data.video import decode_video
+    from tysirai.eval.evaluator import _media
+
+    clips = _clips(4)[:]["video"]
+    model = GraphModel(GRAPH)
+    few = _media(model.graph, "video", clips)
+    assert [len(c) for c in few] == [3, 4, 4, 4] and len(converted) == 15
+    sample = model.executor.node("sample")
+    whole = [decode_video(c) for c in clips]
+    assert torch.equal(sample(video=few)["video"], sample(video=whole)["video"])

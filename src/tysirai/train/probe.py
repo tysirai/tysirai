@@ -18,6 +18,7 @@ on the features of a frozen encoder, saved as a plain graph model (the encoder, 
     holdout: 0.1
     holdout_group: null                # or card: the patient or subject that the dataset card
                                        # names; or a regex on the sample id, one group per match
+    folds: null                        # or 5: in place of `holdout`, every row is used to choose C
     max_iter: 1000
     seed: 0
     task: medical/classification/multiclass  # of the saved graph; default: the encoder's
@@ -32,6 +33,10 @@ on the features of a frozen encoder, saved as a plain graph model (the encoder, 
    for example the patient). The
    `C` with the best `select` on the validation rows is kept, the first on ties, and the head
    is fitted again with it on all training rows.
+   With `folds`, the training rows are split into that many parts instead, with the classes
+   spread evenly and the groups whole (scikit-learn `StratifiedKFold`, `StratifiedGroupKFold`);
+   each part is held out once, the score of a `C` is the mean over the parts, and ties are
+   decided by the log loss. A single holdout of a small dataset chooses mostly by chance.
 3. The standardization is folded into the linear layer (`W / s`, `b - W m / s`), so the saved
    graph is the encoder and one `cls.LinearHead@1` reading the raw features; its outputs are
    `cls:logits`, `cls:probs` and `cls:label`. Its task is `task` when the recipe gives one
@@ -57,8 +62,9 @@ on the features of a frozen encoder, saved as a plain graph model (the encoder, 
    folded into the linear layer, so the model holds one weight per feature and no training row.
    A row where the prefix finds nothing is left out and counted.
 
-`OUT/model` is the model folder; `OUT/probe.json` records the recipe, the score of each `C`,
-the `C` kept, the feature cache keys, the environment and the code (git commit and `dirty`).
+`OUT/model` is the model folder; `OUT/probe.json` records the recipe, the score of each `C`
+(with `folds`, also its spread and log loss), the `C` kept, the iterations of the fits and whether
+they converged, the feature cache keys, the environment and the code (git commit and `dirty`).
 
 Built on: scikit-learn, numpy, torch.
 """
@@ -124,6 +130,9 @@ class ProbeRecipe(_Strict):
     """The holdout takes whole groups. `card`: the clusters of the dataset cards (patient,
     subject); a row of a dataset without them is a group of its own. Otherwise a regex on the
     sample id, whose first group names the group of the row."""
+    folds: int | None = Field(default=None, ge=2)
+    """Choose `C` with this many folds of the training rows, in place of `holdout`; a group of
+    `holdout_group` is in one fold."""
     max_iter: int = Field(default=1000, gt=0)
     seed: int = 0
     batch_size: int = Field(default=64, gt=0)
@@ -144,6 +153,10 @@ class ProbeRecipe(_Strict):
             raise ValueError("C: the values are positive")
         if any(s.ids for s in self.data.train + self.data.val):
             raise ValueError("data: ids lists are not read by probe recipes")
+        if self.folds is not None and self.data.val:
+            raise ValueError("folds: not together with data.val, which chooses C")
+        if self.folds is not None and "holdout" in self.model_fields_set:
+            raise ValueError("folds: takes the place of holdout, give one of them")
         if self.holdout_group is not None and self.holdout_group != "card":
             try:
                 groups = re.compile(self.holdout_group).groups
@@ -196,8 +209,6 @@ def fit_probe(
     from tysirai import __version__
     from tysirai.data.arrays import compare_meanings
     from tysirai.eval.evaluator import TRAINING_RECORD
-    from tysirai.eval.metrics.multiclass import multiclass_scores
-    from tysirai.eval.metrics.multilabel import class_aurocs
     from tysirai.runs.provenance import code, environment
     from tysirai.train.features import split_features
 
@@ -207,7 +218,7 @@ def fit_probe(
     if target.exists() and any(target.iterdir()):
         raise FileExistsError(f"{target} is not empty")
     encoder = _encoder(recipe.model, trust_code)
-    number, unread = recipe.labels == "number", 0
+    unread = 0
     meanings: list[tuple[str, dict[str, Any]]] = []  # of the arrays of each split
 
     def read(
@@ -237,7 +248,7 @@ def fit_probe(
                 )
         x = np.concatenate([p.features for p in parts])
         targets = np.concatenate([p.targets for p in parts])
-        if number:
+        if recipe.labels == "number":
             y = _numbers(targets)
         elif recipe.labels == "multilabel":
             y = _multilabels(targets, _classes(recipe))
@@ -256,11 +267,12 @@ def fit_probe(
 
     x, y, keys, train_rows, clusters = read(recipe.data.train)
     drawn: dict[str, Any] = {}
+    parts: list[tuple[Any, Any]]
     if recipe.data.val:
         vx, vy, val_keys, val_rows, _ = read(recipe.data.val)
         if both := set(train_rows) & set(val_rows):
             raise ValueError(f"{len(both)} validation rows are also training rows")
-        fx, fy = x, y
+        parts = [(slice(None), slice(None))]  # a slice copies no feature
     else:
         row_ids = [r[2] for r in train_rows]
         groups: list[str] | None
@@ -274,39 +286,46 @@ def fit_probe(
                 unit = "row"
                 if named:
                     warnings.warn(
-                        f"the holdout draws single rows, but the card names a cluster: "
+                        f"{'the folds draw' if recipe.folds else 'the holdout draws'} single "
+                        "rows, but the card names a cluster: "
                         f"{', '.join(named)}. The scores in probe.json are then too good; "
                         "`holdout_group: card` holds out whole clusters",
                         stacklevel=2,
                     )
-        held, kept = _holdout(row_ids, recipe, groups)
-        count = len(held) if groups is None else len({groups[i] for i in held})
-        drawn = {"unit": unit, "groups": count}
-        fx, fy, vx, vy, val_keys = x[kept], y[kept], x[held], y[held], []
-    scores = []
-    fit = {"multilabel": _fit_multilabel, "number": _fit_number}.get(recipe.labels, _fit)
-    for c in recipe.C:
-        weights, bias = fit(fx, fy, recipe, c)
-        z = vx @ weights.T + bias
-        if number:
-            scores.append(float(np.abs(z[:, 0] - vy).mean()))
-        elif recipe.labels == "multilabel":
-            scores.append(float(np.nanmean(class_aurocs(1 / (1 + np.exp(-z)), vy))))
+        if recipe.folds is None:
+            held, kept = _holdout(row_ids, recipe, groups)
+            parts = [(kept, held)]
         else:
-            scores.append(multiclass_scores(_softmax(z), vy, [recipe.select])[recipe.select])
-    chosen = recipe.C[int(np.argmin(scores) if number else np.nanargmax(scores))]
-    weights, bias = fit(x, y, recipe, chosen)
+            parts = [*_folds(y, recipe, groups)]
+            drawn["folds"] = recipe.folds
+            if few := _fewer_than_folds(y, recipe, groups):
+                drawn["fewer_than_folds"] = few
+        rows_held = np.concatenate([held for _, held in parts])
+        count = len(rows_held) if groups is None else len({groups[i] for i in rows_held})
+        drawn |= {"unit": unit, "groups": count}
+        vx, vy, val_keys = x, y, []
+    chosen, scored = _choose(recipe, x, y, vx, vy, parts)
+    iterations: list[int] = []
+    weights, bias = _fitter(recipe)(x, y, recipe, chosen, iterations)
     target.parent.mkdir(parents=True, exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=f".{target.name}.", dir=target.parent))
     record = {
-        "recipe": {**recipe.model_dump(mode="json"), "model": _named(recipe.model)},
+        # `folds` or `holdout`, the one that was used: the recipe is refused with both
+        "recipe": {
+            **recipe.model_dump(
+                mode="json", exclude={"folds" if recipe.folds is None else "holdout"}
+            ),
+            "model": _named(recipe.model),
+        },
         "select": {
             "metric": recipe.select,
-            "rows": len(vx),
+            "rows": sum(len(vy[held]) for _, held in parts),
             **drawn,
-            "scores": dict(zip(map(str, recipe.C), scores, strict=True)),
+            **scored,
         },
         "C": chosen,
+        "iterations": iterations[0],
+        "converged": iterations[0] < recipe.max_iter,
         "train_rows": len(x),
         **({"rows_without_prefix_output": unread} if recipe.data.prefix is not None else {}),
         "features": {"train": keys, "val": val_keys},
@@ -399,6 +418,161 @@ def _holdout(
     return np.flatnonzero(held), np.flatnonzero(~held)
 
 
+def _folds(
+    y: np.ndarray, recipe: ProbeRecipe, groups: list[str] | None
+) -> list[tuple[np.ndarray, np.ndarray]]:
+    """The training rows and the held-out rows of each fold, drawn with `seed`: every row is held
+    out once, the classes are spread evenly (unless each has fewer rows than there are folds), and
+    a group is in one fold."""
+    from sklearn.model_selection import StratifiedGroupKFold, StratifiedKFold
+
+    assert recipe.folds is not None
+    if recipe.labels == "number":
+        strata = np.zeros(len(y), dtype=np.int64)
+    elif recipe.labels == "multilabel":  # a row counts for the rarest of its classes; 0: none
+        rare = np.where(y == 1, y.sum(axis=0), len(y) + 1)
+        strata = np.where(y.any(axis=1), rare.argmin(axis=1) + 1, 0)
+    else:
+        strata = y
+    if len(y) < recipe.folds:
+        raise ValueError(f"folds: {recipe.folds}, but there are {len(y)} rows")
+    if max(np.bincount(strata).tolist()) < recipe.folds:  # scikit-learn refuses to spread these
+        strata = np.zeros(len(y), dtype=np.int64)
+    options: dict[str, Any] = {"shuffle": True, "random_state": recipe.seed}
+    if groups is None:
+        drawn = StratifiedKFold(recipe.folds, **options).split(strata, strata)
+    else:
+        names, index = np.unique(np.array(groups), return_inverse=True)
+        if len(names) < recipe.folds:
+            raise ValueError(
+                f"folds: {recipe.folds}, but the training rows form {len(names)} groups only"
+            )
+        drawn = StratifiedGroupKFold(recipe.folds, **options).split(strata, strata, index)
+    # with few groups of very different sizes a fold can stay empty: it has nothing to score
+    return [(kept, held) for kept, held in drawn if len(held)]
+
+
+def _fewer_than_folds(
+    y: np.ndarray, recipe: ProbeRecipe, groups: list[str] | None
+) -> dict[str, int]:
+    """The classes that cannot be in every fold, with their rows (or their groups): the folds
+    without them say nothing about them."""
+    if recipe.labels == "number":
+        return {}
+    unit = np.array(groups) if groups is not None else np.arange(len(y))
+    found = {}
+    for k in range(_classes(recipe)):
+        of = y[:, k] == 1 if recipe.labels == "multilabel" else y == k
+        if (count := len(np.unique(unit[of]))) < (recipe.folds or 0):
+            found[str(k)] = count
+    return found
+
+
+def _fitter(recipe: ProbeRecipe) -> Any:
+    return {"multilabel": _fit_multilabel, "number": _fit_number}.get(recipe.labels, _fit)
+
+
+def _choose(
+    recipe: ProbeRecipe,
+    x: np.ndarray,
+    y: np.ndarray,
+    vx: np.ndarray,
+    vy: np.ndarray,
+    parts: list[tuple[Any, Any]],
+) -> tuple[float, dict[str, Any]]:
+    """The `C` with the best `select`, and the record of the choice. For each of `parts`, every
+    `C` is fitted on its first rows (of `x`, `y`) and scored on its second ones (of `vx`, `vy`);
+    the score of a `C` is the mean over the parts."""
+    if not any(_can_score(recipe, vy[held]) for _, held in parts):
+        rows = sum(len(vy[held]) for _, held in parts)
+        where = "val split" if recipe.data.val else "holdout" if recipe.folds is None else "folds"
+        classes = ", ".join(map(str, range(_classes(recipe))))
+        raise ValueError(
+            f"select: {recipe.select}: no class can be scored on the {where} ({rows} "
+            f"row{'s' if rows != 1 else ''}): the classes {classes} have one value only in it. "
+            + ("`folds`, or a larger `holdout`, helps" if where == "holdout" else "Add rows to it")
+        )
+    fit, number = _fitter(recipe), recipe.labels == "number"
+    scores = np.full((len(recipe.C), len(parts)), np.nan)
+    losses = np.full_like(scores, np.nan)
+    iterations: list[list[int]] = [[] for _ in recipe.C]
+    for p, (kept, held) in enumerate(parts):
+        fx, fy, hx, hy = x[kept], y[kept], vx[held], vy[held]
+        if recipe.folds is not None and recipe.labels == "multiclass" and (fy == fy[0]).all():
+            continue  # the fold holds every row of the other classes: nothing to fit
+        for i, c in enumerate(recipe.C):
+            weights, bias = fit(fx, fy, recipe, c, iterations[i])
+            z = hx @ weights.T + bias
+            scores[i, p], losses[i, p] = _score(z, hy, recipe), _log_loss(z, hy, recipe)
+    means = [_mean(row) for row in scores]
+    if np.isnan(means).all():
+        raise ValueError(f"select: {recipe.select} is not defined on the rows that choose C")
+    best = np.nanmin(means) if number else np.nanmax(means)
+    ties = np.flatnonzero(np.isclose(means, best, rtol=1e-12, atol=1e-12))
+    first = int(np.nanargmin(means) if number else np.nanargmax(means))
+    if recipe.folds is not None and len(ties) > 1 and not number:
+        first = int(ties[np.argmin([_mean(losses[i]) for i in ties])])
+    chosen = recipe.C[first]
+    # when every C has the same score, the scores say nothing about a longer list
+    if len(ties) < len(means) and chosen in (min(recipe.C), max(recipe.C)):
+        end = "smallest" if chosen == min(recipe.C) else "largest"
+        warnings.warn(
+            f"the best C, {chosen:g}, is the {end} of the list: a longer list may be better",
+            stacklevel=3,
+        )
+    names = [str(c) for c in recipe.C]
+    record: dict[str, Any] = {"scores": dict(zip(names, means, strict=True))}
+    if recipe.folds is not None:
+        record["spread"] = {n: _spread(row) for n, row in zip(names, scores, strict=True)}
+        if not number:
+            record["log_loss"] = {n: _mean(row) for n, row in zip(names, losses, strict=True)}
+    record["iterations"] = dict(zip(names, iterations, strict=True))
+    record["converged"] = all(n < recipe.max_iter for each in iterations for n in each)
+    return chosen, record
+
+
+def _can_score(recipe: ProbeRecipe, y: np.ndarray) -> bool:
+    """Whether an AUROC of `y` exists: some class has rows with both values."""
+    if recipe.select == "auroc_mean":
+        return bool(((y == 1).any(axis=0) & (y == 0).any(axis=0)).any())
+    return recipe.select != "auroc" or len(np.unique(y)) > 1
+
+
+def _score(z: np.ndarray, y: np.ndarray, recipe: ProbeRecipe) -> float:
+    """`select` of the outputs `z` of a head; NaN when it is not defined on these rows."""
+    from tysirai.eval.metrics.multiclass import multiclass_scores
+    from tysirai.eval.metrics.multilabel import class_aurocs
+
+    if recipe.labels == "number":
+        return float(np.abs(z[:, 0] - y).mean())
+    if recipe.labels == "multilabel":
+        return _mean(class_aurocs(1 / (1 + np.exp(-z)), y))
+    return multiclass_scores(_softmax(z), y, [recipe.select])[recipe.select]
+
+
+def _log_loss(z: np.ndarray, y: np.ndarray, recipe: ProbeRecipe) -> float:
+    """The mean log loss of the outputs `z`, from the logits: a probability of 0 has one too."""
+    if recipe.labels == "number":
+        return float("nan")
+    if recipe.labels == "multilabel":
+        return float((np.logaddexp(0, z) - y * z).mean())
+    top = z.max(axis=1, keepdims=True)
+    total = top[:, 0] + np.log(np.exp(z - top).sum(axis=1))
+    return float((total - z[np.arange(len(y)), y]).mean())
+
+
+def _mean(values: np.ndarray) -> float:
+    """The mean of the values that are defined, NaN without one."""
+    found = values[~np.isnan(values)]
+    return float(found.mean()) if found.size else float("nan")
+
+
+def _spread(values: np.ndarray) -> float | None:
+    """The standard deviation over the folds that are scored; it takes two."""
+    found = values[~np.isnan(values)]
+    return float(found.std(ddof=1)) if found.size > 1 else None
+
+
 def _encoder(name: str, trust_code: bool) -> Any:
     from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
     from tysirai.core.schema.graph import load_document
@@ -477,10 +651,10 @@ def _fisher(x: np.ndarray, y: np.ndarray, interval: float) -> np.ndarray:
 
 
 def _fit_number(
-    x: np.ndarray, y: np.ndarray, recipe: ProbeRecipe, c: float
+    x: np.ndarray, y: np.ndarray, recipe: ProbeRecipe, c: float, done: list[int] | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
     """A linear SVR: weights `(1, D)` and bias `(1,)` on the raw features, 0 for the features
-    that `keep` drops, the scaling to [0, 1] folded in."""
+    that `keep` drops, the scaling to [0, 1] folded in. `done` gets the iterations of the fit."""
     from sklearn.svm import LinearSVR
 
     kept = np.arange(x.shape[1])
@@ -495,6 +669,8 @@ def _fit_number(
         C=c, epsilon=recipe.epsilon, loss="squared_epsilon_insensitive", dual=False,
         max_iter=recipe.max_iter, random_state=recipe.seed,
     ).fit((z - low) / span, y - centre)  # fmt: skip
+    if done is not None:
+        done.append(int(svr.n_iter_))
     weights = np.zeros((1, x.shape[1]))
     weights[0, kept] = svr.coef_.ravel() / span
     bias = centre + np.ravel(svr.intercept_) - weights[:, kept] @ low
@@ -502,34 +678,41 @@ def _fit_number(
 
 
 def _fit_multilabel(
-    x: np.ndarray, y: np.ndarray, recipe: ProbeRecipe, c: float
+    x: np.ndarray, y: np.ndarray, recipe: ProbeRecipe, c: float, done: list[int] | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
     """One binary logistic regression per class: weights `(K, D)` and bias `(K,)` on the raw
     features, the standardization folded in. A class with one value in the training rows gets
-    the constant logit of that value."""
+    the constant logit of that value. `done` gets the most iterations of a class."""
     mean, std = _standardized(x)
     z = (x - mean) / std
     classes = _classes(recipe)
     w, b = np.zeros((classes, x.shape[1])), np.zeros(classes)
+    most = 0
     for k in range(classes):
         if len(np.unique(y[:, k])) < 2:
             b[k] = 1e4 if y[0, k] else -1e4
             continue
         clf = _classifier(recipe, c).fit(z, y[:, k])
         w[k], b[k] = clf.coef_[0], clf.intercept_[0]
+        most = max(most, int(np.max(clf.n_iter_)))
+    if done is not None:
+        done.append(most)
     weights = w / std
     return weights, b - weights @ mean
 
 
 def _fit(
-    x: np.ndarray, y: np.ndarray, recipe: ProbeRecipe, c: float
+    x: np.ndarray, y: np.ndarray, recipe: ProbeRecipe, c: float, done: list[int] | None = None
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Weights `(K, D)` and bias `(K,)` on the raw features, the standardization folded in."""
+    """Weights `(K, D)` and bias `(K,)` on the raw features, the standardization folded in.
+    `done` gets the iterations of the fit."""
     if len(np.unique(y)) < 2:
         raise ValueError("the training rows hold one class only")
     mean, std = _standardized(x)
     clf = _classifier(recipe, c)
     clf.fit((x - mean) / std, y)
+    if done is not None:
+        done.append(int(np.max(clf.n_iter_)))
     w, b = clf.coef_, clf.intercept_
     if len(clf.classes_) != recipe.classes or w.shape[0] == 1:
         w, b = _full(clf, _classes(recipe))

@@ -20,6 +20,7 @@ Built on: pydantic, PyYAML, the catalog source.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from functools import lru_cache
 from pathlib import Path
 from typing import Annotated, Literal
@@ -85,6 +86,15 @@ class Names(BaseModel):
         versions = {a.partition("@")[2], b.partition("@")[2]}
         groups = self.same_samples.get(self.current(a), [])
         return len(versions) == 1 or any(versions <= set(group) for group in groups)
+
+    def with_versions(self, dataset: str, version: str, earlier: Iterable[str]) -> Names:
+        """These names, and the `earlier` versions of a dataset whose sample ids are those of
+        `version`, as its card says (`same_samples` of a card of the format 3)."""
+        if not (versions := list(earlier)):
+            return self
+        name = self.current(dataset)
+        groups = [*self.same_samples.get(name, []), [version, *versions]]
+        return self.model_copy(update={"same_samples": {**self.same_samples, name: groups}})
 
     def related(self, a: str, b: str) -> bool:
         """Two datasets that share a source, or one made from the other: their samples have

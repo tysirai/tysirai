@@ -219,6 +219,10 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
     def datasets() -> Any:
         return service.data_list()
 
+    @app.get("/api/datasets/{name:path}")
+    def dataset(name: str) -> Any:
+        return service.data_show(name)
+
     @app.get("/api/runs")
     def runs(
         dataset: str | None = None,

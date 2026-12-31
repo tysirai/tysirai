@@ -58,6 +58,9 @@ def test_a_validation_split_on_a_test_part_is_refused(
     assert benchmarks.test_parts("lab/Toy-STR@latest", "b") == ["toy/split@v1"]
     assert benchmarks.test_parts("lab/Toy-STR@v2", "b") == []
     assert benchmarks.test_parts("lab/Toy-STR@v1", "a") == []
+    by_codes = tmp_path / "benchmarks" / "toy" / "codes-v1.yaml"
+    by_codes.write_text("benchmark: benchmark/2\n", encoding="utf-8")  # another format
+    assert benchmarks.test_parts("lab/Toy-STR@v1", "b") == ["toy/split@v1"]
     val = [TrainSplit(dataset="lab/Toy-STR@v1", split="b")]
     assert "is the test part of toy/split@v1" in (val_on_test(val, allowed=False) or "")
     assert val_on_test(val, allowed=True) is None

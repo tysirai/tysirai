@@ -2,7 +2,8 @@
 
 `load_checkpoint_model` makes a model of `<out>/checkpoints/step-<N>/`: the graph is `graph.json`
 of the run folder, written when the training starts, and the weights are those of the checkpoint
-(with `ema`, the averaged ones, as in the final model).
+(with `ema`, the averaged ones, as in the final model). With an `objective`, `generation.json` of
+the run folder makes it generative, so `tysirai sample` and a generation protocol read it too.
 `tysirai.load` calls it for a `file://` address of a checkpoint, so every command reads one.
 
 `evaluate_checkpoints` evaluates the checkpoints of a run folder on one protocol, with the
@@ -19,6 +20,7 @@ Built on: tysirai.eval.evaluator, tysirai.train.trainer, safetensors.
 
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Callable
 from pathlib import Path
@@ -28,6 +30,7 @@ import torch
 
 from tysirai.core.model import CONFIG_NAME, GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
+from tysirai.sampling import GENERATION
 from tysirai.train import checkpoint
 from tysirai.train.recipe import Recipe
 
@@ -74,6 +77,10 @@ def load_checkpoint_model(folder: Path, *, trust_code: bool = False) -> GraphMod
         # this step was not chosen by the validation, whatever the final model was
         "training": training_record(recipe, out, model) | {"selected_on": []} if known else None,
     }
+    # that of a finished training, for a run made before it was written when the training starts
+    records = (out / GENERATION, out / "model" / GENERATION)
+    if (made := next((f for f in records if f.is_file()), None)) is not None:
+        model.generation = json.loads(made.read_text(encoding="utf-8"))
     return model.eval()
 
 
@@ -164,6 +171,7 @@ def evaluate_checkpoints(
         say(f"{folder.name}:")
         model = load_checkpoint_model(folder, trust_code=trust_code)
         assert model.checkpoint is not None
+        model.loaded_from = f"file://{folder.resolve()}"  # as `tysirai.load`: samples name it
         model.checkpoint["curve_on_test"] = bool(on_test)
         run = evaluate(model, protocol, trust_code=trust_code, progress=progress, **options)
         assert run is not None  # not a shard

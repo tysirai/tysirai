@@ -280,6 +280,7 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
     ([#756](https://github.com/tysirai/tysirai/issues/756)). Boards built up to v0.1.7 compare each
     row with the first row of its group only, with Holm's correction: their groups split equal models
     too often (29% in the same simulation). A published snapshot keeps its groups.
+
 14. **No common sample.** When two ranked rows score no common sample on a
    dataset (every sample lacks a value in one of them), there is no paired difference and the
    build stops, naming the two rows and the dataset.
