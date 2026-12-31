@@ -35,7 +35,7 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.catalog.scanner import Registry
-from tysirai.data.loaders import resolve_split
+from tysirai.data.loaders import removal, resolve_split
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.protocol import Protocol, _benchmark_problems, load_protocol
 from tysirai.eval.scorers import score_records
@@ -212,6 +212,7 @@ def score_file(
                 "variant": srcs[0].copy.variant,
                 "split": entry.split,
                 "files": [[rel, sha] for src in srcs for rel, sha in src.files.items()],
+                **removal(srcs),
             }
             for entry, srcs in sources
         ],

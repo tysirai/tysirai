@@ -142,6 +142,9 @@ card is undisclosed, a training dataset has another name and may hold the test i
 the model ([training](../guides/training.md), Section 5); it is `null` for a model that TysirAI did
 not train. The board page writes "one seed" in the "Training data" column of a row with a single
 one: the interval of such a row holds the noise of the test samples, not that of the training.
+`input` says what the encoder sees of an image, read from its graph: `{"pixels": 224, "view":
+"center crop"}`. A row has it when its graph has one of the preprocessing nodes that the build
+knows (`_INPUTS`). The page of the retina boards shows it as a column (`showInput` in `config.js`).
 
 `answer_mass` is only in the row of a VLM scored without generation (`multilabel` and `multiclass`
 protocols): per dataset, how much probability its counted answers hold together at the first token

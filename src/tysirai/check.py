@@ -184,6 +184,10 @@ def _one_step(
     few = recipe.batch_size * (4 if recipe.data.filter_targets else 1)
     # the selection needs a defined score, which a few rows may not give: its name is checked below
     one = recipe.model_copy(update={"steps": 1, "epochs": None, "seeds": None, "select": None})
+    # nor have a few rows every class: all of them are counted below
+    one.data = recipe.data.model_copy(update={"sample": None})
+    if recipe.loss is not None:
+        one.loss = recipe.loss.model_copy(update={"class_weight": None})
     with tempfile.TemporaryDirectory(prefix="tysirai-check-", ignore_cleanup_errors=True) as tmp:
         run = Path(tmp) / "run"
         trainer.train(
@@ -228,6 +232,8 @@ def _one_step(
         said = checks.make("targets", lambda: _targets(recipe, rows, val, model))
         if said is not None:
             checks.append(said)
+            if recipe.kind in ("cross_entropy", "bce"):
+                checks.make("classes", lambda: _classes(checks, recipe, rows, model))
     place = out.absolute()
     while not place.exists():
         place = place.parent
@@ -267,6 +273,42 @@ def _restored(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:
     error = trainer.restore_error(model.eval(), recipe, images)
     said = f"prepare, then restore, changes the first row by {error:.2%} of its deviation"
     checks.append(Check("restore", "ok" if error <= 0.1 else "fail", said))
+
+
+def _classes(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:
+    """The share of each class in the training rows, and whether they can be balanced."""
+    from tysirai.train import trainer
+    from tysirai.train.balance import count_classes
+
+    (name,) = trainer._single_input(model)
+    array = trainer._array_spec(recipe)
+    classes = trainer.row_shapes(model, rows, recipe, name, "cpu", array)(0)[-1]
+    if recipe.loss.class_weight is not None or recipe.data.sample is not None:
+        found = trainer.class_balance(recipe, rows, classes)
+        if "weights" in found:
+            shown = ", ".join(f"{k}: {w:.3g}" for k, w in enumerate(found["weights"]))
+            checks.ok("class weights", shown)
+    counted = count_classes(recipe.kind, rows[recipe.data.target], classes, recipe.loss.uncertain)
+    multilabel = recipe.kind == "bce"
+    counts = counted["positive" if multilabel else "rows"]
+    of = counted["negative"] if multilabel else [len(rows) - n for n in counts]
+    order = sorted(range(classes), key=lambda k: -counts[k])
+    # with many classes, the ends are enough
+    shown = ", ".join(f"{k}: {counts[k] / max(1, counts[k] + of[k]):.1%}" for k in (
+        order if classes <= 10 else [*order[:3], *order[-3:]]
+    ))  # fmt: skip
+    what = "the positives of each class" if multilabel else "each class"
+    said = f"share of {what} in the {len(rows)} training rows, the most common first: {shown}"
+    if classes > 10:
+        said += f" (the 3 most common and the 3 rarest of {classes})"
+    metric = None if recipe.select is None else recipe.select.metric
+    if metric == "accuracy" and max(counts) > 10 * min(counts):
+        other = "balanced_accuracy or f1_macro" if classes > 2 else "balanced_accuracy"
+        fix = f"select {other}; see also loss.class_weight and data.sample"
+        said += "; `accuracy` hardly counts the rare ones"
+        checks.append(Check("classes", "warn", said, fix))
+    else:
+        checks.ok("classes", said)
 
 
 def _targets(recipe: Any, rows: Any, val: Any, model: Any) -> Check:

@@ -38,10 +38,20 @@ def make_loss(
     logits: str,
     uncertain: str | None = None,
     label_smoothing: float = 0.0,
+    class_weight: Sequence[float] | None = None,
 ) -> Any:
-    """The loss function `(scores, targets) -> loss` of the recipe."""
+    """The loss function `(scores, targets) -> loss` of the recipe. `class_weight`: one number
+    per class; for `bce`, that of the positives of the class."""
+    weight = None if class_weight is None else torch.tensor(class_weight, dtype=torch.float32)
     if kind == "bce":
-        return functools.partial(_bce, uncertain=uncertain or "ignore")
+        return functools.partial(_bce, uncertain=uncertain or "ignore", weight=weight)
+    if kind == "cross_entropy" and weight is not None:
+        return lambda scores, targets: F.cross_entropy(
+            scores.float(),
+            torch.as_tensor(targets, device=scores.device),
+            weight=weight.to(scores.device),
+            label_smoothing=label_smoothing,
+        )
     if kind == "cross_entropy":
         return lambda scores, targets: F.cross_entropy(
             scores,
@@ -58,10 +68,18 @@ def make_loss(
     raise LossError(f"unknown loss {kind!r}")
 
 
-def counted(kind: str, targets: Any, uncertain: str | None = None) -> int:
+def counted(
+    kind: str,
+    targets: Any,
+    uncertain: str | None = None,
+    class_weight: Sequence[float] | None = None,
+) -> float:
     """What the loss of a batch averages over: the labels that count for `bce`, the samples
-    for the others. The trainer weights each part of a split `bce` step by it, so the step
-    gives the mean over all its counted labels, however it is split."""
+    for the others, or the sum of their weights for `cross_entropy` with `class_weight`. The
+    trainer weights each part of a split step by it, so the step gives the mean over the whole
+    step, however it is split."""
+    if kind == "cross_entropy" and class_weight is not None:
+        return math.fsum(class_weight[int(y)] for y in targets)
     if kind == "bce":
         return int((~torch.isnan(multilabel_targets(targets, uncertain or "ignore"))).sum())
     return len(targets)
@@ -82,14 +100,20 @@ def multilabel_targets(targets: Any, uncertain: str = "ignore") -> torch.Tensor:
     return t
 
 
-def _bce(scores: torch.Tensor, targets: Any, uncertain: str) -> torch.Tensor:
+def _bce(
+    scores: torch.Tensor, targets: Any, uncertain: str, weight: torch.Tensor | None = None
+) -> torch.Tensor:
     t = multilabel_targets(targets, uncertain).to(scores.device)
     if scores.shape != t.shape:
         raise LossError(f"bce: scores {tuple(scores.shape)} for targets {tuple(t.shape)}")
     counted = ~torch.isnan(t)
     if not counted.any():  # no label counts in this batch: no gradient, the step goes on
         return scores.sum() * 0.0
-    return F.binary_cross_entropy_with_logits(scores[counted].float(), t[counted])
+    if weight is not None:
+        weight = weight.to(scores.device).expand_as(t)[counted]
+    return F.binary_cross_entropy_with_logits(
+        scores[counted].float(), t[counted], pos_weight=weight
+    )
 
 
 def target_fault(

@@ -116,13 +116,24 @@ def training_data(
     (`tysirai.eval.evaluator.TRAINING_RECORD`): the splits of `data` gave the weights, those of
     `selected_on` chose the epoch or a value of the recipe. A split has `dataset`, `split` and
     `ids`, the hash of the file that names its samples (None: the whole split). `arrays` has what
-    the values of a medium of numbers mean (`tysirai.data.arrays.array_meaning`)."""
+    the values of a medium of numbers mean (`tysirai.data.arrays.array_meaning`). A dataset with
+    samples that its card leaves out (`removed.tsv`) has the version of this list in `removed`."""
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError, find_card
+
+    def known(split: dict[str, Any]) -> dict[str, Any]:
+        try:
+            listed = find_card(split["dataset"]).card.removed
+        except (CatalogError, CatalogUnavailableError):
+            return split
+        return split if listed is None else {**split, "removed": listed.version}
+
     return {
         "training": "training/2",
         "model": model,
         "init": init,
-        "data": data,
-        "selected_on": selected_on,
+        "data": [known(s) for s in data],
+        "selected_on": [known(s) for s in selected_on],
         **({"arrays": arrays} if arrays else {}),
     }
 
@@ -206,6 +217,7 @@ class Select(_Strict):
         "f1",
         "specificity",
         "f1_macro",
+        "balanced_accuracy",
         "mae",
         "auroc_mean",
         "loss",
@@ -232,8 +244,8 @@ class Data(_Strict):
     recorded with the model, marks the run."""
     val: list[TrainSplit] = Field(default_factory=list)
     """Validation splits, scored after every epoch: the argmax of the loss logits with the
-    binary metrics (two classes) or `accuracy` and `f1_macro` (more), and the MAE of the
-    values of an `l1` or `mse` loss."""
+    binary metrics (two classes) or `accuracy` and `f1_macro` (more), and with
+    `balanced_accuracy`; the MAE of the values of an `l1` or `mse` loss."""
     id: str | None = None
     """The column whose values are the sample ids of the `ids` files."""
     augment: Augment | None = None
@@ -241,6 +253,9 @@ class Data(_Strict):
     """Keep only the samples whose target the CTC decoder can read: every character in its
     alphabet (case folded as the loss does) and at most its `max_length` characters, as the
     training code of the clova STR models does."""
+    sample: Literal["balanced"] | None = None
+    """How an epoch reads the training rows: each row once (the default), or `balanced`: as many
+    rows, drawn with replacement so that each class has the same share. For `cross_entropy`."""
 
 
 class Loss(_Strict):
@@ -253,6 +268,15 @@ class Loss(_Strict):
     label_smoothing: float = Field(default=0.0, ge=0, lt=1)
     """For `cross_entropy`: the part of each target that is spread evenly over the K classes,
     the right one included, as torch does. The validation scores the true labels."""
+    class_weight: (
+        Literal["balanced", "sqrt_balanced"]
+        | Annotated[list[Annotated[float, Field(gt=0)]], Field(min_length=1)]
+        | None
+    ) = None
+    """For `cross_entropy` and `bce`: the weight of each class, from the training rows
+    (`balanced`: `n / (K * n_c)`, `sqrt_balanced`: its square root) or as given, one number per
+    class. For `bce`, the weight of the positives of each class: `balanced` is the number of
+    negatives over that of positives (`tysirai.train.balance`)."""
 
 
 class Objective(_Strict):
@@ -562,6 +586,15 @@ class Recipe(_Strict):
             raise ValueError("loss.uncertain is for the bce loss only")
         if self.loss is not None and self.loss.label_smoothing and self.kind != "cross_entropy":
             raise ValueError("loss.label_smoothing is for the cross_entropy loss only")
+        weighted = self.loss is not None and self.loss.class_weight is not None
+        if weighted and self.kind not in ("cross_entropy", "bce"):
+            raise ValueError("loss.class_weight is for the cross_entropy and bce losses only")
+        if self.data.sample is not None and self.kind != "cross_entropy":
+            raise ValueError("data.sample is for the cross_entropy loss only")
+        if self.data.sample is not None and weighted:
+            raise ValueError(
+                "give data.sample or loss.class_weight: both have the same effect twice"
+            )
         if self.mixes and self.kind != "cross_entropy":
             raise ValueError("augment.mixup and cutmix are for the cross_entropy loss only")
         if self.select is not None and self.loss is not None:

@@ -170,6 +170,8 @@ class PublishedModel:
     revision: str | None = None
     seeds: list[int] | None = None
     """The seeds that TysirAI trained the version with; None when no training record says so."""
+    input: dict[str, Any] | None = None
+    """What the encoder sees of an image (`_input_of`)."""
 
 
 def published_model(name: str) -> PublishedModel:
@@ -182,7 +184,30 @@ def published_model(name: str) -> PublishedModel:
     card = ModelCard.load(folder)
     if card.taxonomy is None:  # a model-card/2 card: the record is derived from its graph
         card = card.model_copy(update={"taxonomy": _derived_record(folder)})
-    return PublishedModel(card, dict(resolved.files), resolved.revision, _seeds(name, card))
+    return PublishedModel(
+        card, dict(resolved.files), resolved.revision, _seeds(name, card), _input_of(folder)
+    )
+
+
+_INPUTS = {
+    "retina.FLAIRPreprocess@1": ("size", "full frame"),
+    "histo.Preprocess@2": ("crop", "center crop"),
+}
+"""Preprocessing node to its argument with the pixels of a side, and the part of the image."""
+
+
+def _input_of(folder: Path) -> dict[str, Any] | None:
+    """The input of the encoder, from the graph (#789): `{"pixels": 512, "view": "full frame"}`.
+    None when the graph does not have exactly one node of `_INPUTS`."""
+    try:
+        nodes = load_document(folder / CONFIG_NAME).nodes.values()
+    except SchemaError:
+        return None
+    found = [n for n in nodes if n.type in _INPUTS]
+    if len(found) != 1:
+        return None
+    argument, view = _INPUTS[found[0].type]
+    return {"pixels": found[0].args[argument], "view": view}
 
 
 def _seeds(name: str, card: ModelCard) -> list[int] | None:
@@ -573,6 +598,7 @@ def _row(
         "regime": next((k for k, names_ in (spec.regimes or {}).items() if name in names_), None),
         # None: not trained by TysirAI, or without a record
         "seeds": None if None in seeds else sorted({s for own in seeds for s in own or []}),
+        **({"input": model.input} if model.input else {}),
     }
 
 

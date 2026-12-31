@@ -81,7 +81,7 @@ from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array, read_rows
 from tysirai.data.images import rgb
-from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
+from tysirai.data.loaders import SplitSource, read_split, removal, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
 from tysirai.eval.complexity import METHOD, complexity
 from tysirai.eval.generated import draw_sets, encoder_of, score_generated
@@ -1580,6 +1580,7 @@ def run_identity(
                 "files": [  # in reading order
                     [rel, sha] for src in srcs for rel, sha in src.files.items()
                 ],
+                **removal(srcs),
             }
             for entry, srcs in sources
         ],

@@ -338,7 +338,8 @@ class Level(Node):
 
 @pytest.mark.parametrize(
     ("classes", "loss", "metric", "keys"),
-    [(3, "cross_entropy", "f1_macro", {"accuracy", "f1_macro"}), (1, "l1", "mae", {"mae"}),
+    [(3, "cross_entropy", "f1_macro", {"accuracy", "balanced_accuracy", "f1_macro"}),
+     (1, "l1", "mae", {"mae"}),
      (1, "mse", "mae", {"mae"})],
 )  # fmt: skip
 def test_validation_of_more_classes_and_of_values(

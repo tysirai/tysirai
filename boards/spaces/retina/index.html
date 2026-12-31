@@ -138,6 +138,12 @@
         retina images (RETFound MAE and DINOv2, FLAIR, UrFound); two are baselines pretrained
         without them (DINOv2 ViT-L, a supervised ViT-L on ImageNet). The cropping, resizing and
         normalization are part of each model, fixed by its card.</li>
+      <li><strong>Input.</strong> The encoders do not see the same image: each has the input of
+        its authors. The Input column gives the pixels of a side, and whether the encoder sees the
+        full frame or a center crop. In a
+        <a href="https://github.com/tysirai/tysirai/blob/main/docs/packs/retina/results.md#input-size" target="_blank" rel="noopener">control</a>,
+        FLAIR scores lower with a smaller or cropped input, and DINOv2 ViT-L shows no clear gain
+        from a larger one.</li>
       <li><strong>Training data.</strong> The last column lists the training datasets of each
         model, as its card states them. A row is marked &dagger; when its training data may
         include test images: FLAIR and UrFound were pretrained on the RFMiD images, test split

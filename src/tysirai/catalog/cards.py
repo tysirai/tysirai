@@ -81,6 +81,7 @@ __all__ = [
 
 CARD_FILE = "card.yaml"
 CLUSTER_FILE = "clusters.tsv"
+REMOVED_FILE = "removed.tsv"
 OVERLAP_FOLDER = "overlaps"
 DATASET_CARD_SCHEMA: Literal["dataset-card/2"] = "dataset-card/2"
 """`dataset-card/2` adds the manifest of a variant; a `dataset-card/1` card is read as `/2`."""
@@ -210,6 +211,42 @@ class ClusterList:
         if sample_id not in self.ids:
             raise ValueError(f"no {self.unit} for the sample id {sample_id!r} in {CLUSTER_FILE}")
         return self.ids[sample_id]
+
+
+@dataclass(frozen=True)
+class RemovedList:
+    """The samples that are left out of every split since the card was published: `removed.tsv`, a
+    TSV with the header `sample, reason, version` and one row per sample. It does not say who
+    asked for it, or when."""
+
+    samples: dict[str, str]
+    """The code of the file (format 3) or the sample id, to the reason."""
+    version: int
+    """The last version of the list; each change of it adds rows with the next number."""
+
+    @classmethod
+    def read(cls, text: str) -> RemovedList:
+        head, *lines = text.splitlines() or [""]
+        if head.split("\t") != ["sample", "reason", "version"]:
+            raise ValueError("the first line must be 'sample', 'reason' and 'version', with tabs")
+        samples: dict[str, str] = {}
+        versions = set()
+        for number, line in enumerate(lines, start=2):
+            parts = line.split("\t")
+            if len(parts) != 3 or not parts[0].strip():
+                raise ValueError(f"line {number}: expected a sample, a reason and a version")
+            sample, reason, version = parts
+            if reason not in ("withdrawn", "duplicate", "error"):
+                raise ValueError(f"line {number}: the reason is withdrawn, duplicate or error")
+            if not re.fullmatch("[1-9][0-9]*", version):
+                raise ValueError(f"line {number}: the version is a number from 1")
+            if sample in samples:
+                raise ValueError(f"line {number}: a sample is listed twice")
+            samples[sample] = reason
+            versions.add(int(version))
+        if not samples:
+            raise ValueError("the list has no sample")
+        return cls(samples, max(versions))
 
 
 Angle = Annotated[float, Field(allow_inf_nan=False, ge=-90, le=90)]
@@ -658,6 +695,7 @@ class DatasetCard(_Strict):
     notes: list[Line] = Field(default_factory=list)
     """Facts a user should know (fixes, quirks of a copy, terms), one line each."""
     _clusters: ClusterList | None = PrivateAttr(default=None)
+    _removed: RemovedList | None = PrivateAttr(default=None)
     _overlap_reports: list[Path] = PrivateAttr(default_factory=list)
     _listed: Listed | None = PrivateAttr(default=None)
     _others: dict[str, Listed] = PrivateAttr(default_factory=dict)
@@ -778,6 +816,11 @@ class DatasetCard(_Strict):
         return self.samples.cluster or self._clusters
 
     @property
+    def removed(self) -> RemovedList | None:
+        """The samples that no split has any more, from `removed.tsv`."""
+        return self._removed
+
+    @property
     def listed(self) -> Listed | None:
         """The tree and the list of a card of the format 3, read by `load`."""
         return self._listed
@@ -850,9 +893,9 @@ class DatasetCard(_Strict):
 
     @classmethod
     def load(cls, path: str | Path, *, lists: bool = True) -> DatasetCard:
-        """Read a card file, or `card.yaml` of a folder, with its manifests and its
-        `clusters.tsv`. Raises `CardError`. With `lists=False`, a list of files of the format 3
-        is read and checked only when something asks for it."""
+        """Read a card file, or `card.yaml` of a folder, with its manifests, its
+        `clusters.tsv` and its `removed.tsv`. Raises `CardError`. With `lists=False`, a list of
+        files of the format 3 is read and checked only when something asks for it."""
         path = Path(path)
         if path.is_dir():
             path = path / CARD_FILE
@@ -881,6 +924,17 @@ class DatasetCard(_Strict):
                 card._clusters = ClusterList.read(listed.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
                 raise CardError([f"{CLUSTER_FILE}: {exc}"], str(path)) from None
+        out = path.with_name(REMOVED_FILE)
+        if out.is_file():
+            try:
+                card._removed = RemovedList.read(out.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                raise CardError([f"{REMOVED_FILE}: {exc}"], str(path)) from None
+            if lists and card._listed is not None:
+                known = card._listed.names.keys()
+                if count := sum(code not in known for code in card._removed.samples):
+                    problem = f"{REMOVED_FILE}: {count} samples are not codes of files of the list"
+                    raise CardError([problem], str(path))
         return card
 
     @classmethod
