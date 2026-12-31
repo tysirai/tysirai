@@ -234,6 +234,9 @@ test/1	camelyon16_test_029
 2. It lists every sample of the splits that a board resamples; a build stops at a sample that is not
    listed. The other splits can be left out.
 3. A card has `samples.cluster` or `clusters.tsv`, not both.
+4. When the lists of a card name the samples of each split, `tysirai.catalog.groups` finds the groups
+   that are in two splits, without the data. A card whose file names are hidden cannot answer;
+   `tysirai data audit` gives the same numbers on a local copy.
 
 ## 9. Makers
 

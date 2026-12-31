@@ -198,15 +198,23 @@ def test_audit(named: Path) -> None:
     assert [f["check"] for f in calm["findings"]] == []
     card = yaml.safe_load((named / "card.yaml").read_text(encoding="utf-8"))
     rows = gzip.decompress((named / "manifests/release.tsv.gz").read_bytes()).decode().split("\n")
-    split = ["split", *("train" if n < 20 else "test" for n in range(40))]
-    text = "\n".join(f"{s}\t{row}" for s, row in zip(split, rows, strict=True))
-    card["splits"] = {"train": {"size": 20}, "test": {"size": 20}}
-    card["sha256"]["manifests/release.tsv.gz"] = write(
-        named / "manifests/release.tsv.gz", gzip.compress(text.encode())
-    )
-    write(named / "card.yaml", card)
-    service.data_scan([named.parent.parent / "named"])
-    (across,) = service.data_audit(NAMED)["findings"]
+
+    def divide(size: int) -> list[dict[str, Any]]:
+        split = ["split", *("train" if n < size else "test" for n in range(40))]
+        text = "\n".join(f"{s}\t{row}" for s, row in zip(split, rows, strict=True))
+        card["splits"] = {"train": {"size": size}, "test": {"size": 40 - size}}
+        card["sha256"]["manifests/release.tsv.gz"] = write(
+            named / "manifests/release.tsv.gz", gzip.compress(text.encode())
+        )
+        write(named / "card.yaml", card)
+        service.data_scan([named.parent.parent / "named"])
+        findings: list[dict[str, Any]] = service.data_audit(NAMED)["findings"]
+        return findings
+
+    persons = next(f for f in divide(18) if f["check"] == "group_across_splits")  # four per person
+    assert (persons["samples"], persons["of"], len(persons["examples"])) == (2, 22, 2)
+    assert "of 1 units (subject)" in persons["text"]
+    (across,) = divide(20)
     assert (across["check"], across["where"]) == ("identical_across_splits", "train, test")
     assert (across["samples"], across["of"], across["examples"]) == (1, 20, [AGAIN])
     assert len(load_dataset(NAMED, "test")) == 20  # an official split stays as it is
