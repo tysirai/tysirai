@@ -874,7 +874,8 @@ face-age@v1:
 
 A label is sensitive when the card marks it with `sensitive: true`, or when it says who a person is:
 the types of `face`, `person` and `speaker` for the gender, sex, race, ethnicity, country, identity,
-name and birth. The run records such labels in `sensitive_inputs` of its protocol. A target, the
+name and birth. The run records such labels in `sensitive_inputs` of its protocol. A `protocol/2` file of a pack
+follows the same rule, and names them in `sensitive_inputs` itself. A target, the
 groups of `by` and the conditions of `where` need no permission, since the model does not read them.
 A recipe has the same key, in `data` ([training](../guides/training.md), Section 1.3).
 

@@ -804,6 +804,12 @@ class Protocol(_Strict):
             missing = sorted(self.media - set(card.samples.media) - others)
             if missing:
                 problems.append(f"{entry.name}: {card.name} has no media {missing}")
+            read = sensitive_inputs(card, self.media, card.layers, entry.fields, {})
+            if refused := [n for n in read if n not in self.sensitive_inputs]:
+                problems.append(
+                    f"{entry.name}: the model would read the sensitive labels {refused} of "
+                    f"{card.name}; to allow it, name them in sensitive_inputs of the protocol"
+                )
         return problems
 
     def score(self, entry: DatasetEntry, predictions: list[str], labels: list[str]) -> TextScores:

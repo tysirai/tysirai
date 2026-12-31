@@ -19,7 +19,7 @@ from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.data.loaders import load_dataset
 from tysirai.eval.evaluator import evaluate
-from tysirai.eval.protocol import ProtocolError, load_protocol
+from tysirai.eval.protocol import Protocol, ProtocolError, load_protocol
 from tysirai.train.probe import ProbeRecipe, fit_probe
 from tysirai.train.recipe import Recipe, TrainSplit, sensitive_media, training_data
 from tysirai.train.trainer import TrainingError, train
@@ -118,6 +118,16 @@ def test_a_protocol_names_the_label(photos: Path, tmp_path: Path) -> None:  # no
     ):
         assert "sensitive_inputs" not in load_protocol(file).identity()
     assert "marked" in load_dataset(own(tmp_path, "marked"), "all").column_names  # own code
+
+
+def test_a_protocol_file_of_a_pack_names_the_label(photos: Path, tmp_path: Path) -> None:  # noqa: F811
+    protocol = load_protocol(own(tmp_path, "marked", allow_sensitive=["gender"]))
+    assert protocol.check_datasets() == []
+    data = protocol.model_dump(mode="json", by_alias=True, exclude_none=True)
+    assert Protocol.parse(data).check_datasets() == []
+    del data["sensitive_inputs"]
+    (problem,) = Protocol.parse(data).check_datasets()
+    assert "sensitive labels ['gender'] of lab/Toy" in problem and "sensitive_inputs" in problem
 
 
 def recipe(folder: Path, **data: Any) -> Recipe:
