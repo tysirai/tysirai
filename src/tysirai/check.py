@@ -90,6 +90,7 @@ def _data(
     splits: Sequence[tuple[str, str]],
     catalogs: Any = None,
     needs: Collection[str] = (),
+    fields: Any = None,
 ) -> bool:
     """Check the local copy of each split; True when all are there, with the fields `needs`."""
     from tysirai.data.loaders import resolve_split
@@ -97,13 +98,14 @@ def _data(
     fine = True
     for dataset, split in dict.fromkeys(splits):
         found = checks.make(
-            "data", partial(resolve_split, dataset, split, catalogs=catalogs, needs=needs)
+            "data",
+            partial(resolve_split, dataset, split, catalogs=catalogs, needs=needs, fields=fields),
         )
         if found is None:
             fine = False
         else:
             card = found.card
-            checks.ok("data", f"{card.name}@{card.version} {split}: {card.splits[split].size} rows")
+            checks.ok("data", f"{card.name}@{card.version} {split}: {found.size} rows")
     return fine
 
 
@@ -172,6 +174,7 @@ def _one_step(
     import copy
     import json
 
+    from tysirai.nodes.arrays import unhandled_missing
     from tysirai.train import trainer
 
     rows = trainer._data(recipe.data.train, recipe, lists)
@@ -201,6 +204,11 @@ def _one_step(
             trainer._adapt(trained_model, recipe.adapter)
         names = trainer.named_without_decay(trained_model)
         checks.ok("no weight decay", f"named by the model: {', '.join(names)}")
+    spec = trainer._array_spec(recipe)
+    if spec is not None:
+        said = unhandled_missing(model.document, spec.missing, recipe.data.media)
+        if said is not None:
+            checks.append(Check("missing values", "warn", said, "add an array.Prepare@1 node"))
     augment = recipe.data.augment
     epochs = recipe.epochs or recipe.steps / max(1, len(rows) // recipe.batch_size)
     if augment is not None and augment.redraw == "per_run" and epochs > 1:
@@ -290,6 +298,7 @@ def check_evaluation(
     overrides: Mapping[str, Any] | None = None,
 ) -> list[Check]:
     """The checks of `tysirai evaluate NAME --protocol PROTOCOL`."""
+    from tysirai.catalog.derived import trusting_code
     from tysirai.catalog.scanner import Registry
     from tysirai.eval import evaluator
     from tysirai.eval.protocol import load_protocol
@@ -302,7 +311,7 @@ def check_evaluation(
         found = load_protocol(protocol)
         return found.subset(list(datasets)) if datasets else found
 
-    with no_downloads():
+    with no_downloads(), trusting_code(trust_code):
         plan = checks.make("protocol", read)
         there = False
         if plan is not None:
@@ -315,6 +324,7 @@ def check_evaluation(
                 checks,
                 [(e.dataset, s) for e in plan.datasets for s in e.splits],
                 needs=plan.media | plan.layers,
+                fields={k: v for e in plan.datasets for k, v in e.fields.items()},
             )
         model = checks.make(
             "model",

@@ -645,19 +645,27 @@ def models_check(
 # --- data ---------------------------------------------------------------------------------
 
 
-def data_scan(paths: Sequence[Path] = (), verify: bool = False) -> dict[str, Any]:
+def data_scan(
+    paths: Sequence[Path] = (), verify: bool = False, protocol: str | None = None
+) -> dict[str, Any]:
     """Recognize copies of the catalog datasets under `paths` (default: `data_roots` of the
     configuration), check their files and record them: `copies`, `damaged` (files changed),
     `lost` (recorded copies no longer found) and `registry`, the file written. `verify` hashes
-    every file again, also those whose size and time did not change."""
+    every file again, also those whose size and time did not change.
+
+    `protocol` (`age@v2`, or `org/dataset/age@v2`) checks only the files that a protocol of the
+    `protocols.yaml` of a dataset needs, and records nothing: `protocol`, and per folder in
+    `copies` the files `needed` and `found` of each test set, `missing` and `ready`."""
     from tysirai.catalog.cards import CardError
+    from tysirai.catalog.protocols import ProtocolFileError
     from tysirai.catalog.scanner import Registry, ScanError, damaged, scan
     from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.catalog.tiers import all_cards
     from tysirai.hosts.config import ConfigError, load_config
 
     with _raised(
-        failed=(CardError, CatalogUnavailableError, ConfigError, ScanError, OSError, ValueError)
+        usage=(ProtocolFileError,),
+        failed=(CardError, CatalogUnavailableError, ConfigError, ScanError, OSError, ValueError),
     ):
         roots = list(paths) or [Path(p) for p in load_config().data_roots]
         if not roots:
@@ -665,6 +673,8 @@ def data_scan(paths: Sequence[Path] = (), verify: bool = False) -> dict[str, Any
         absent = [str(r) for r in roots if not r.is_dir()]
         if absent:
             raise UsageError(f"not a folder: {', '.join(absent)}")
+        if protocol is not None:
+            return _scan_protocol(roots, protocol, verify)
         cards = all_cards()
         with Registry.locked() as registry:
             copies = scan(roots, cards, registry, verify=verify)
@@ -676,6 +686,45 @@ def data_scan(paths: Sequence[Path] = (), verify: bool = False) -> dict[str, Any
         "lost": [c.summary() for c in lost],
         "registry": str(registry.path),
     }
+
+
+def _scan_protocol(roots: Sequence[Path], name: str, verify: bool) -> dict[str, Any]:
+    from tysirai.catalog.protocols import find_protocol, needed
+    from tysirai.catalog.scanner import Registry, check_listed, listed_folders
+    from tysirai.catalog.tiers import list_cards
+
+    source = find_protocol(name, list_cards())
+    if source is None:
+        raise UsageError(f"no protocols.yaml of a dataset has {name!r}, e.g. org/dataset/age@v2")
+    card = source.found.card
+    media = set((source.entry.get("inputs") or {}).values())
+    if used := media & {a.field for a in card.alternatives.values()}:
+        # shortcut: only the official files are checked by protocol
+        raise UsageError(
+            f"{source.name} reads {', '.join(map(str, used))}: scan without --protocol"
+        )
+    assert card.listed is not None
+    sets = needed(source)
+    want = frozenset[str]().union(*sets.values())
+    registry = None if verify else Registry()
+    copies = []
+    for _, listed, folder in listed_folders(list(roots), [(card, card.listed)]):
+        # shortcut: nothing is recorded, so a new copy is hashed again by the next scan
+        copy, found = check_listed(card, listed, folder, registry, want)
+        if found:
+            tests = {k: {"needed": len(v), "found": len(v & found)} for k, v in sets.items()}
+            copies.append(
+                {
+                    "root": copy.root,
+                    "tests": tests,
+                    "needed": len(want),
+                    "found": len(want & found),
+                    "missing": copy.missing,
+                    "changed": copy.changed,
+                    "ready": want <= found,
+                }
+            )
+    return {"protocol": source.name, "copies": copies}
 
 
 def _dataset_split(text: str) -> tuple[str, str]:
@@ -723,6 +772,28 @@ def data_overlap(
     return {**report, "pairs": found, "out": str(out)}
 
 
+def data_audit(name: str, others: Sequence[str] = ()) -> dict[str, Any]:
+    """What can make a result on a dataset wrong, found in the local copy (`tysirai.data.audit`):
+    `findings`, each with its `check`, `level` (`problem` or `note`), `where`, the number of
+    `samples`, a `text` and `examples`. `others` are datasets to search for the same files.
+    Nothing is changed."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.protocols import ProtocolFileError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.audit import audit
+    from tysirai.data.loaders import DataNotFoundError
+    from tysirai.hosts.names import RefError
+
+    failed = (
+        CardError, CatalogError, CatalogUnavailableError, DataNotFoundError, ProtocolFileError,
+        ScanError, ImportError, OSError, ValueError,
+    )  # fmt: skip
+    with _raised(usage=(RefError,), failed=failed):
+        return audit(name, others)
+
+
 def data_make(name: str, source: Path, out: Path, variant: str | None = None) -> dict[str, Any]:
     """Write a variant of a dataset from its official files in the folder `source` into the new
     folder `out`, and record the copy (`tysirai.data.makers`). `variant` can be left out when one
@@ -741,6 +812,92 @@ def data_make(name: str, source: Path, out: Path, variant: str | None = None) ->
     )  # fmt: skip
     with _raised(usage=(RefError,), failed=failed):
         return make_variant(name, variant, source, out).summary()
+
+
+def data_download(
+    name: str,
+    to: Path,
+    yes: bool = False,
+    alternative: str | None = None,
+    only: Sequence[str] = (),
+) -> dict[str, Any]:
+    """The archives of a dataset (`org/name@v1`, or a card folder as `file://PATH`) that are not
+    in the folder `to` yet; with `yes` they are downloaded and checked against the card
+    (`tysirai.data.archives`). `alternative` names data of the card from somebody other than the
+    authors, which is then downloaded in place of the official files; without it, the result
+    lists the `alternatives`. `only` names some of the archives, where `*` is anything."""
+    from tysirai.data import archives
+
+    _check_bool("yes", yes)
+    with _archive_errors():
+        release = archives.read(name)
+        known = {k: v.model_dump(mode="json") for k, v in release.alternatives.items()}
+        if alternative is not None:
+            release = release.alternative(alternative)
+        release = release.only(only) if only else release
+        plan = archives.plan_download(release, Path(to))
+        if yes:
+            archives.download(plan)
+    files = {n: {"files": 1, "size": a.size} for n, a in plan.todo.items()}
+    if alternative is None:
+        return {**_archive_plan(plan, files, yes), "alternatives": known}
+    return {**_archive_plan(plan, files, yes), "alternative": known[alternative]}
+
+
+def data_extract(
+    name: str,
+    source: Path,
+    to: Path | None = None,
+    yes: bool = False,
+    alternative: str | None = None,
+    only: Sequence[str] = (),
+) -> dict[str, Any]:
+    """The files that the archives in `source` would give in the folder `to` (default:
+    `source`), by the `files.yaml` of the card; with `yes` they are written. `alternative` takes
+    the archives of an alternative of the card, and `only` some archives by name."""
+    from tysirai.data import archives
+
+    _check_bool("yes", yes)
+    with _archive_errors():
+        target = Path(source if to is None else to)
+        release = archives.read(name)
+        if alternative is not None:
+            release = release.alternative(alternative)
+        release = release.only(only) if only else release
+        plan = archives.plan_extract(release, Path(source), target)
+        if yes:
+            archives.extract(plan)
+    files = {
+        Path(a).name: {"files": len(f), "size": sum(size for *_, size in f)}
+        for a, f in plan.todo.items()
+    }
+    return _archive_plan(plan, files, yes)
+
+
+@contextmanager
+def _archive_errors() -> Iterator[None]:
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.archives import ArchiveError
+    from tysirai.hosts.config import ConfigError
+    from tysirai.hosts.names import RefError
+
+    with _raised(usage=(RefError,), failed=(ArchiveError, CatalogError, ConfigError, OSError)):
+        yield
+
+
+def _archive_plan(plan: Any, files: dict[str, Any], done: bool) -> dict[str, Any]:
+    return {
+        "dataset": plan.release.name,
+        "license": plan.release.license,
+        "source": plan.release.source,
+        "folder": str(plan.folder),
+        "todo": files,
+        "ready": plan.ready,
+        "skipped": plan.skipped,
+        "missing": plan.missing,
+        "size": plan.size,
+        "done": done or not files,
+    }
 
 
 def data_list() -> list[dict[str, Any]]:
@@ -769,6 +926,276 @@ def data_list() -> list[dict[str, Any]]:
             }
         )
     return rows
+
+
+def data_prepare(
+    name: str,
+    field: str,
+    *,
+    device: str | None = None,
+    batch_size: int = 64,
+    progress: Say = None,
+) -> dict[str, Any]:
+    """Make a field that the `protocols.yaml` of a dataset makes from another one (`face`), for
+    every sample, and keep it in the cache folder: the numbers of `samples`, of those `made` by
+    this call, of those where the model found nothing (`not_found`) and of those without the
+    field it is made from (`left_out`), and the `folders`."""
+    _check_device(device)
+    _check_positive(batch_size=batch_size)
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.scanner import ScanError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.data.fields import prepare
+    from tysirai.hosts import HostError, IntegrityError
+
+    failed = (CardError, HostError, ImportError, IntegrityError, LookupError, OSError,
+              RuntimeError, ScanError, ValueError)  # fmt: skip
+    with _raised(failed=failed):
+        try:
+            return prepare(name, field, device=device, batch_size=batch_size, progress=progress)
+        except CatalogError as exc:
+            raise NotFoundError(str(exc)) from exc
+
+
+def protocol_names(protocol: str) -> list[str]:
+    """The protocols to evaluate for `protocol`: one for each label of an entry of a file whose
+    target has several labels with their metrics, or `protocol` itself."""
+    from tysirai.eval.protocol import protocol_names as names
+
+    with _exchange_errors():
+        return names(protocol)
+
+
+def protocol_check(name: str, *, trust_code: bool = False) -> dict[str, Any]:
+    """What a protocol of a dataset gives, `org/dataset/age@v2` or the YAML file of an own one:
+    the fields a sample has (`returns`), its `sets` with the number of samples (None when it is
+    known only with a copy of the data) and the split of each, for a training recipe, the `scored`
+    sets, the protocol of each label (`labels`) when the target has several with metrics, and why
+    the data cannot be read (`data`) or a model cannot be evaluated (`evaluate`), None when it can.
+    With `trust_code`, the functions of Python files that the protocol names can run."""
+    from dataclasses import replace
+
+    from tysirai.catalog.derived import bases, closure, trusting_code
+    from tysirai.catalog.protocols import ProtocolFileError, fold_codes, parts_of, test_sets
+    from tysirai.catalog.scanner import Registry, ScanError
+    from tysirai.data.loaders import DataNotFoundError, read_split, resolve_split
+    from tysirai.eval.protocol import (
+        ProtocolError,
+        find_source,
+        load_protocol,
+        protocol_names,
+        returned,
+        split_fields,
+    )  # fmt: skip
+
+    with _exchange_errors(), trusting_code(trust_code):
+        source = find_source(name)
+        if source is None:
+            raise NotFoundError(f"no protocols.yaml of a dataset has {name!r}")
+        card, fields, sets = source.found.card, returned(source), parts_of(source)
+        models, derived = split_fields(source)
+        known = {*card.samples.media, *card.layers, *source.fields}
+        known |= {a.field for a in card.alternatives.values() if a.field}
+        used = [*fields, *(s for spec in closure(fields, derived).values() for s in spec.source)]
+        if lost := [field for field in used if field not in known]:
+            raise UsageError(f"{source.name}: {card.name} has no field {lost}; it has {[*known]}")
+        data, reasons = None, []
+        scored: list[str] = []
+        protocols = []
+        names = protocol_names(name)
+        try:
+            scored = [*test_sets(source)]
+        except ProtocolFileError as exc:
+            reasons.append(str(exc))
+        for one in names if scored else []:
+            try:
+                protocol = load_protocol(one)
+                if problems := protocol.check_datasets([source.found.catalog]):
+                    raise ProtocolError(problems, protocol.ref)
+                protocols.append(protocol)
+            except (ProtocolError, ProtocolFileError) as exc:
+                reasons.append(str(exc))
+        needs = {p.target for p in protocols if p.target}
+        for field in fields:  # a model makes its field from another one, which must be there
+            made = bases([field], derived) & models.keys()
+            needs |= {models[m].source for m in made} if made else {field}
+        dropped = source.entry["data"].get("missing") == "drop"
+        sizes: dict[str, int | None] = dict.fromkeys(sets)
+        registry = Registry()
+        try:
+            for spec in closure(fields, derived).values():
+                if spec.apply:
+                    spec.make()  # the function is there, and may run
+            for key, splits in sets.items():
+                found = [
+                    resolve_split(
+                        f"{card.name}@{card.version}", split, catalogs=[source.found.catalog],
+                        needs=needs, missing="drop" if dropped else "error", registry=registry,
+                        fields=derived,
+                    )
+                    for split in splits
+                ]  # fmt: skip
+                sizes[key] = sum(each.size for each in found)
+                classes = [p for p in protocols if p.is_multiclass and key in scored]
+                for each in found if classes else []:
+                    labels = closure([p.target for p in classes if p.target], derived)
+                    rows = read_split(replace(each, fields=labels), registry)  # no media
+                    for protocol in classes:  # every label must be a class
+                        try:
+                            protocol.class_numbers(list(rows[protocol.target]))
+                        except ValueError as exc:
+                            reasons.append(f"{key}: {exc}")
+        except (DataNotFoundError, ScanError, ValueError) as exc:
+            data = str(exc)
+        if not dropped and all("?" not in split for of in sets.values() for split in of):
+            for key, splits in sets.items():  # whole splits: the card knows their sizes
+                if sizes[key] is None:
+                    sizes[key] = sum(
+                        card.splits[split].size
+                        if split in card.splits
+                        else len(fold_codes(source.found, split))
+                        for split in splits
+                    )
+    return {
+        "protocol": source.name,
+        "dataset": f"{card.name}@{card.version}",
+        "returns": ["sample_id", *fields],
+        "sets": {k: {"samples": sizes[k], "split": v} for k, v in sets.items()},
+        "scored": scored,
+        "labels": names if names != [name] else [],
+        "data": data,
+        "evaluate": "; ".join(dict.fromkeys(reasons)) or None,
+    }
+
+
+def protocol_export(name: str, out: Path, yes: bool = False) -> dict[str, Any]:
+    """What an export of the protocol `name` (`org/dataset/age@v2`) would have: the `files` with
+    their sizes, the `names` of the data (`hidden` or `readable`), the `test_sets`, the `metrics`,
+    the `model` of a made field. With `yes` it is written to the zip file `out`."""
+    from tysirai.eval import exchange
+
+    _check_bool("yes", yes)
+    with _exchange_errors():
+        export = exchange.write_export(name, Path(out) if yes else None)
+        return {**export.about(), "written": str(out) if yes else None}
+
+
+def protocol_import(path: Path) -> dict[str, Any]:
+    """Read an export into the folder of imported protocols: what `protocol_export` gives, and
+    the `folder`, None when the same protocol was known already."""
+    from tysirai.eval import exchange
+
+    with _exchange_errors():
+        export, folder = exchange.import_protocol(Path(path))
+        return {**export.about(), "folder": None if folder is None else str(folder)}
+
+
+@contextmanager
+def _exchange_errors() -> Iterator[None]:
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.protocols import ProtocolFileError
+    from tysirai.catalog.tiers import CatalogError
+    from tysirai.eval.exchange import ExchangeError
+    from tysirai.eval.protocol import ProtocolError
+
+    failed = (CardError, CatalogError, ExchangeError, OSError, ProtocolError, ProtocolFileError)
+    with _raised(failed=failed):
+        yield
+
+
+def data_show(name: str) -> dict[str, Any]:
+    """One dataset (`org/name@v2`; without a version, the latest): its `fields`, `splits`,
+    `protocols` and `alternatives`, the `copies` that the last scan recorded, the splits that no
+    copy has (`absent`) and the commands that get them (`get`). Reads no file of the data."""
+    from tysirai.catalog.cards import CardError
+    from tysirai.catalog.names import load_names
+    from tysirai.catalog.protocols import ProtocolFileError, dataset_entries
+    from tysirai.catalog.scanner import Registry, ScanError
+    from tysirai.catalog.tiers import CatalogError, find_card
+    from tysirai.eval.protocol import ProtocolError, dataset_protocols
+
+    failed = (CardError, ProtocolError, ProtocolFileError, ScanError, OSError, ValueError)
+    with _raised(failed=failed):
+        try:
+            found = find_card(name)
+        except CatalogError as exc:
+            raise NotFoundError(str(exc)) from exc
+        card, names, registry = found.card, load_names(), Registry()
+        ref = f"{card.name}@{card.version}"
+        entries, made = dataset_entries(found)
+        of_catalog = dataset_protocols(_catalog_protocols().values(), names)
+        absent = [s for s in card.splits if not registry.find(card.name, card.version, s)]
+    others = card.alternatives
+    fields: list[dict[str, Any]] = [
+        {"name": key, "type": kind, "from": "card"} for key, kind in card.samples.media.items()
+    ]
+    for key, layer in card.layers.items():
+        fields.append(
+            {"name": key, "type": layer.type, "from": "card", "sensitive": layer.sensitive}
+        )
+    for key, listed in card.alternative_lists.items():
+        fields.append(
+            {
+                "name": others[key].field,
+                "type": "image",
+                "from": f"alternative {key}",
+                "samples": len(listed.samples),
+            }
+        )
+    for key, about in made.items():
+        fields.append(
+            {
+                "name": key,
+                "type": "image",
+                "from": f"field {about.get('from')}",
+                "by": about.get("model") or about.get("graph") or about.get("apply"),
+            }
+        )
+    copies = [
+        {
+            "variant": copy.variant,
+            "root": copy.root,
+            "there": Path(copy.root).is_dir(),
+            "splits_ok": copy.splits_ok,
+            "missing": len(copy.missing),
+            "changed": len(copy.changed),
+            "scanned": copy.scanned,
+        }
+        for copy in registry.copies.values()
+        if copy.name in names.all(card.name) and copy.version == card.version
+    ]
+    here = {c["variant"] for c in copies if c["there"] and not c["missing"] and not c["changed"]}
+    get = []
+    if absent and card.files is not None and card.files.archives:
+        get.append(f"tysirai data download {ref} --to FOLDER")
+    for key, item in others.items():
+        if key not in here and item.archives:
+            get.append(f"tysirai data download {ref} --alternative {key} --to FOLDER")
+    return {
+        "name": ref,
+        "title": card.title,
+        "status": card.governance.status,
+        "license": card.license.name,
+        "allowed_uses": card.governance.allowed_uses,
+        "source": card.acquire.source,
+        "splits": {key: split.size for key, split in card.splits.items()},
+        "fields": fields,
+        "protocols": [
+            *({"name": key, "draft": e.get("status") == "draft"} for key, e in entries.items()),
+            *(
+                {"name": p["name"], "draft": False}
+                for p in of_catalog.get(card.name, [])
+                if names.same_version(ref, p["dataset"])
+            ),
+        ],
+        "alternatives": {
+            key: {"what": item.what, "url": item.url, "here": key in here}
+            for key, item in others.items()
+        },
+        "copies": copies,
+        "absent": absent,
+        "get": get,
+    }
 
 
 # --- evaluation and training --------------------------------------------------------------
@@ -1356,6 +1783,8 @@ def runs_score(run_id: str, metrics: list[str]) -> dict[str, Any]:
     with _raised(failed=(OSError, ValueError)):
         protocol = load_protocol(run.record["protocol"])
     data = protocol.model_dump(exclude_unset=True) | {"metrics": metrics, "primary": metrics[0]}
+    if "mae" not in metrics:
+        data.pop("by_layers", None)  # the MAE per value of a layer
     try:
         again = Protocol.model_validate(data)
     except (ProtocolError, ValueError) as exc:
@@ -1367,6 +1796,36 @@ def runs_score(run_id: str, metrics: list[str]) -> dict[str, Any]:
             scores, _ = score_records(again, entry, run.predictions(entry.name))
             out["datasets"][entry.name] = scores.as_dict()
     return out
+
+
+def runs_combine(
+    run_ids: Sequence[str],
+    *,
+    weights: Sequence[float] | None = None,
+    name: str | None = None,
+    missing: str = "none",
+) -> dict[str, Any]:
+    """Combine runs of the run store (#961): the mean of their predictions as a run of its own,
+    with its scores, those of its members, and the paired difference to the best one."""
+    from tysirai.runs import combine as module
+    from tysirai.runs.store import RunError, RunStore
+
+    store = RunStore()
+    found = []
+    with _raised(failed=(RunError, OSError, ValueError)):
+        for rid in run_ids:
+            if (run := store.get(rid)) is None:
+                raise UsageError(f"no run {rid} in the run store")
+            found.append(run)
+    try:
+        made = module.combine_runs(found, weights=weights, name=name, missing=missing, store=store)
+        return {**module.summary(made, found), "reused": made.reused}
+    except module.CombineError as exc:
+        raise UsageError(str(exc), exc.errors) from exc
+    except ImportError as exc:  # scipy, for the intervals and the comparison
+        raise ServiceError(f'{exc}: pip install "tysirai[report]"') from exc
+    except (RunError, OSError, ValueError) as exc:
+        raise ServiceError(str(exc) or type(exc).__name__) from exc
 
 
 def runs_merge(source: Path) -> dict[str, Any]:
@@ -1606,7 +2065,7 @@ def board(spec: str) -> dict[str, Any]:
 
 KINDS = ("model", "dataset", "protocol", "board")
 
-LITERATURE = "tysirai/literature@v2"
+LITERATURE = "tysirai/literature@v3"
 """The version of the literature tables that this release reads: a tag of the dataset repository
 on the Hub, moved by the release pull request (CONTRIBUTING.md). The setting `TYSIRAI_LITERATURE`
 names another version, `tysirai/literature` for the latest, or an address that is read at each
@@ -1617,21 +2076,31 @@ MAX_REPORTED = 200
 """Reported results in one answer of `literature`; the answer gives the total."""
 
 
+def _catalog_protocols() -> dict[str, Any]:
+    """The protocols of the `protocols/` folders of the catalogs, by name: the extra catalogs
+    first, as `load_protocol` searches, so a name is taken from the first."""
+    from tysirai.catalog.source import core_root
+    from tysirai.catalog.tiers import catalog_dirs
+    from tysirai.eval.protocol import Protocol
+
+    protocols: dict[str, Protocol] = {}
+    for each in [*catalog_dirs(core=False), core_root()]:
+        for path in sorted((each / "protocols").glob("*/*.yaml")):
+            protocol = Protocol.load(path)
+            protocols.setdefault(protocol.ref, protocol)
+    return protocols
+
+
 def _items() -> list[dict[str, Any]]:
     """The searchable records of the catalogs: datasets, protocols, boards and board models."""
     from tysirai.catalog.names import load_names
     from tysirai.catalog.source import core_root
-    from tysirai.catalog.tiers import catalog_dirs, list_cards
+    from tysirai.catalog.tiers import list_cards
     from tysirai.eval.protocol import Protocol, dataset_protocols, protocol_path
     from tysirai.runs.leaderboard import load_board
 
     root = core_root()
-    protocols: dict[str, Protocol] = {}
-    # the extra catalogs first, as `load_protocol` searches: a name is taken from the first
-    for each in [*catalog_dirs(core=False), root]:
-        for path in sorted((each / "protocols").glob("*/*.yaml")):
-            protocol = Protocol.load(path)
-            protocols.setdefault(protocol.ref, protocol)
+    protocols = _catalog_protocols()
     specs = [load_board(path) for path in sorted((root / "boards").glob("*.yaml"))]
     boards: dict[str, list[str]] = {}
     for spec in specs:

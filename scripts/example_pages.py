@@ -7,7 +7,7 @@ the usage example (from its code block to `## Interface`), by the one that the e
 today, and the `pipeline_tag` line of the header, when the page has none. Everything else, such
 as the board results, the training section, the licenses and the notes, stays byte for byte, and
 no model version is made. A page is skipped when its example is not one the exporter wrote for
-this card, so that a text written by hand is never lost.
+this card, so that a text written by hand is never lost; another sample file is no difference.
 
 `--outputs` also puts the file `FOLDER/<NAME>.md` of a model on its page: the section `### Output`,
 what a run of exactly this example gave, with the version of tysirai. Without a file the section of
@@ -45,6 +45,8 @@ from tysirai.hosts.exporters.huggingface import (
 from tysirai.models.cards import CARD_NAME, ModelCard
 
 START, END = "```python\n", "## Interface\n"
+SAMPLE = re.compile(r"samples-v\d+/samples/[\w./-]+|(?<=Input file: )\[[\w./-]+\]")
+"""Where an example names its sample file: an earlier page can have another file or tag."""
 
 
 def changed_page(text: str, card: ModelCard, output: str | None = None) -> str:
@@ -55,7 +57,8 @@ def changed_page(text: str, card: ModelCard, output: str | None = None) -> str:
     before, _, rest = body.partition(START)
     example, _, after = (START + rest).partition(END)
     new = "\n".join(_example(card)) + "\n"
-    if example not in (new, "\n".join(_example(card, call_only=True)) + "\n"):
+    call = "\n".join(_example(card, call_only=True)) + "\n"
+    if example != call and SAMPLE.sub("", example) != SAMPLE.sub("", new):
         raise ValueError("its example is not the one of the exporter")
     task = HUB_TASKS.get(card.task)
     if task and not re.search(r"^pipeline_tag:", header, re.MULTILINE):

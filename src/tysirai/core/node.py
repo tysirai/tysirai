@@ -29,6 +29,9 @@ class Node(nn.Module):
       for example `{"D": "in_features"}`;
     - `ragged`: input ports that also accept a list of per-item tensors of different shapes
       (a batch of images of different sizes), because the node handles each item on its own;
+    - `keeps_frames`: input port of clips to the constructor argument N of the frames it keeps
+      of each clip of T: those at `linspace(0, T - 1, N)` rounded down, or all when T < N. The
+      reader of a dataset may then leave the other frames out (`Graph.frames_kept`). Not inherited;
     - `rowwise`: row i of every output depends on row i of the inputs only, with as many rows,
       so a `BATCH` link may run it on the rows of several items at once (stream executor);
     - for a `split` node, `unit` is the unit of its outputs (for example `face`): its inputs
@@ -48,6 +51,7 @@ class Node(nn.Module):
     kind: ClassVar[str] = "module"
     sizes: ClassVar[dict[str, str]] = {}
     ragged: ClassVar[frozenset[str]] = frozenset()
+    keeps_frames: ClassVar[dict[str, str]] = {}
     rowwise: ClassVar[bool] = False
     fetches: ClassVar[bool] = False
     """The node loads files by itself (weights, a tokenizer) from a repository named by its

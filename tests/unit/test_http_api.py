@@ -37,6 +37,7 @@ ENDPOINTS = {
     "search": "GET /api/search",
     "literature": "GET /api/literature",
     "data list": "GET /api/datasets",
+    "data show": "GET /api/datasets/{name:path}",
     "runs list": "GET /api/runs",
     "catalog status": "GET /api/catalog",
 }
@@ -46,7 +47,13 @@ JOBS = {  # long commands: jobs (POST /api/jobs/{kind})
     "models get": "models_get",
     "models rebuild": "models_rebuild", "models check": "models_check", "data scan": "data_scan",
     "data make": "data_make", "data overlap": "data_overlap",
-    "runs merge": "runs_merge", "runs score": "runs_score", "catalog refresh": "catalog_refresh",
+    "data audit": "data_audit",
+    "data download": "data_download", "data extract": "data_extract",
+    "data prepare": "data_prepare",
+    "protocol check": "protocol_check",
+    "protocol export": "protocol_export", "protocol import": "protocol_import",
+    "runs merge": "runs_merge", "runs score": "runs_score",
+    "runs combine": "runs_combine", "catalog refresh": "catalog_refresh",
     "leaderboard build": "leaderboard_build", "report": "report", "compare": "compare",
     "score": "score_file", "sweep": "sweep", "evaluate-checkpoints": "evaluate_checkpoints",
 }  # fmt: skip
@@ -138,6 +145,8 @@ def test_answers_equal_the_service_functions(client: TestClient) -> None:
     filtered = client.get("/api/runs", params={"dataset": "lab/Absent", "outdated": "true"})
     assert filtered.status_code == 200 and all("error" in r for r in filtered.json())
     assert client.get("/api/datasets").json() == service.data_list()
+    dataset = service.data_list()[0]["name"]
+    assert client.get(f"/api/datasets/{dataset}").json() == service.data_show(dataset)
     assert client.get("/api/search", params={"kind": "board"}).json() == service.search(
         kind="board"
     )
@@ -153,6 +162,7 @@ def test_errors_have_their_status(client: TestClient) -> None:
     assert client.get("/api/runs/0123456789abcdef").status_code == 404
     assert client.get("/api/boards/no-such-board").status_code == 404
     assert client.get("/api/items/no/such@v1").status_code == 404
+    assert client.get("/api/datasets/no/such@v1").status_code == 404
     assert client.get("/api/boards/..%2Fsecret.yaml").status_code in (400, 404)
     named = client.get("/api/boards/str.yaml")  # a file name, not a catalog name
     assert named.status_code == 400 and "catalog name" in named.json()["error"]

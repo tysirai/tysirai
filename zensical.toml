@@ -38,6 +38,7 @@ nav = [
     "guides/dtr.md",
     "guides/vlm.md",
     "guides/video.md",
+    "guides/lidar.md",
     "guides/mcp.md",
     "guides/github-action.md",
   ] },

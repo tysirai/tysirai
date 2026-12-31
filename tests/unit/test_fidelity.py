@@ -117,6 +117,15 @@ def test_cli_exit_codes(folder: Path) -> None:
     assert [r["name"] for r in data["results"] if not r["ok"]] == ["cls:logits", "cls:probs"]
 
 
+def test_a_tolerance_of_an_image_output() -> None:
+    want = torch.tensor([0, 100, 255], dtype=torch.uint8)
+    got = torch.tensor([3, 97, 255], dtype=torch.uint8)
+    assert _compare("faces", got, want, Tolerance(atol=3)).ok
+    assert not _compare("faces", got, want, Tolerance(atol=2)).ok
+    assert not _compare("faces", got, want, Tolerance()).ok
+    assert not _compare("faces", got, want, None).ok
+
+
 def test_tolerance_applies_to_floats(model: GraphModel, tmp_path: Path) -> None:
     make_fidelity_set(model, inputs(), tmp_path / "set")
     with torch.no_grad():

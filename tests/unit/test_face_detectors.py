@@ -3,6 +3,7 @@ download): one face in, its box, landmarks and score out, in the pixels of the i
 
 from __future__ import annotations
 
+import json
 import math
 import os
 from pathlib import Path
@@ -13,6 +14,7 @@ import torch
 
 pytest.importorskip("cv2")
 
+import tysirai
 from tysirai.packs.face import detectors, nodes, recognition
 from tysirai.packs.face.detectors import CenterFace, RetinaFace, UltraLight, _anchors, _nms
 
@@ -188,6 +190,23 @@ def test_no_face_and_bad_arguments() -> None:
         UltraLight(revision="main")
     with pytest.raises(ValueError, match="candidates"):
         UltraLight(candidates=0)
+
+
+def test_the_crop_model_has_the_settings_of_the_age_prefix(tmp_path: Path) -> None:
+    """No download: a detector fetches its file at the first image."""
+    root = Path(__file__).parents[2] / "catalog"
+    configs = root / "configs/face"
+    tysirai.build(configs / "YuNet-FaceDet/config.json").save_pretrained(tmp_path)
+    crop = tysirai.build(
+        configs / "YuNet-FaceCrop/config.json", slots={"detector": f"file://{tmp_path}"}
+    )
+    nodes_ = crop.document.nodes
+    prefix = json.loads((root / "protocols/age/prefixes/yunet-align5-v1.json").read_text("utf-8"))
+    assert nodes_["align"].args == prefix["nodes"]["align"]["args"]
+    settings = prefix["nodes"]["detect"]["args"]
+    assert settings.pop("keep") == "largest"  # `face.KeepOne@1`
+    assert settings.items() <= nodes_["det__detect"].args.items()
+    assert set(crop.document.outputs) == {"faces", "found", "landmarks"}
 
 
 @pytest.mark.network

@@ -404,3 +404,85 @@ def test_what_two_descriptions_of_an_array_say(
     base = {"shape": [None, 2], "stored": "uint16"}
     meant = [array_meaning(ArraySpec.model_validate({**base, **d})) for d in (trained, tested)]
     assert compare_meanings(*json.loads(json.dumps(meant))) == (wrong, unknown)
+
+
+def test_a_training_with_missing_cells_needs_no_code_of_the_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`missing: nan` with `array.Prepare@1` (#932), and the warning without it."""
+    pytest.importorskip("accelerate")
+    from tysirai.train.recipe import Recipe
+    from tysirai.train.trainer import TrainingError, train
+
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
+    monkeypatch.setenv("HF_DATASETS_CACHE", str(tmp_path / "hf"))
+    card, root = make(tmp_path, "image-folder")
+    data = card.model_dump(mode="json")
+    names = data["variants"]["v"]["splits"]["test"]
+    for name in names:
+        depth = np.full((2, 3, 4), float(name[:5]), np.float32)
+        depth[0, 0, 0] = np.nan
+        np.save(root / name, depth)
+        data["variants"]["v"]["files"][name] = sha256_file(root / name)
+    data["samples"]["arrays"]["depth"] = {
+        "shape": [2, None, None], "stored": "float32", "unit": "m", "missing": "nan"
+    }  # fmt: skip
+    data["layers"] = {"label": {"type": "cls.label", "scheme": "two depths"}}
+    data["variants"]["v"] |= {
+        "columns": {"depth": "path", "label": "label"}, "labels": "arraytest.label"
+    }  # fmt: skip
+    DatasetCard.parse(data).save(tmp_path / "catalog" / "Depth")
+    (tmp_path / "home").mkdir(exist_ok=True)
+    config = json.dumps({"catalogs": [str(tmp_path / "catalog")]})  # JSON is YAML
+    (tmp_path / "home" / "config.yaml").write_text(config, encoding="utf-8")
+    registry = Registry()
+    registry.update(scan([root], [DatasetCard.parse(data)], registry), [root])
+    registry.save()
+
+    def trained(name: str, nodes: dict[str, Any], first: str) -> tuple[list[str], Path]:
+        graph = {
+            "schema": "graph/1", "task": "toy/depth", "inputs": {"x": "tensor"},
+            "nodes": {
+                **nodes, "flat": {"type": "torch.nn.Flatten", "inputs": {"x": first}},
+                "head": {"type": "cls.LinearHead@1", "args": {"in_features": 24, "num_classes": 2},
+                         "inputs": {"features": "flat:out"}},
+            },
+            "outputs": {"cls:logits": "head:logits", "cls:probs": "head:probs"},
+        }  # fmt: skip
+        (tmp_path / f"{name}.json").write_text(json.dumps(graph), encoding="utf-8")
+        recipe = Recipe.model_validate({
+            "recipe": "recipe/1", "model": str(tmp_path / f"{name}.json"),
+            "data": {"train": [{"dataset": "lab/Depth@v1", "split": "test"}], "media": "depth",
+                     "target": "label"},
+            "loss": {"type": "cross_entropy", "logits": "head:logits"},
+            "optimizer": {"name": "sgd", "lr": 0.1}, "schedule": {"name": "constant"},
+            "steps": 2, "batch_size": 2,
+        })  # fmt: skip
+        train(recipe, tmp_path / name, device="cpu", progress=said.append)
+        return said, tmp_path / name
+
+    said: list[str] = []
+    args = {"missing": "nan", "mean": [1.0, 1.0], "std": [0.5, 0.5]}
+    prepare = {"type": "array.Prepare@1", "args": args, "inputs": {"values": "x"}}
+    _, out = trained("with", {"prepare": prepare}, "prepare:values")
+    log = [json.loads(x) for x in (out / "log.jsonl").read_text(encoding="utf-8").splitlines()]
+    assert len(log) == 2 and all(np.isfinite(r["loss"]) for r in log)
+    assert not any("missing value" in line for line in said)
+    protocol = Protocol.parse({
+        "protocol": "protocol/2", "name": "toy/depth", "version": "v1", "title": "Toy",
+        "task": "toy/depth", "inputs": {"x": "depth"}, "target": "label",
+        "prediction": "cls:probs", "preprocessing": "none", "metrics": ["accuracy"],
+        "primary": "accuracy", "multiclass": {"classes": ["far", "near"]},
+        "groups": {"all": {"title": "All"}},
+        "datasets": [{"name": "D", "dataset": "lab/Depth@v1", "split": "test", "group": "all"}],
+    })  # fmt: skip
+    # the leak check refuses the trained one on its own split
+    model = GraphModel(json.loads((tmp_path / "with.json").read_text(encoding="utf-8")))
+    result = evaluate(
+        model, protocol, device="cpu", store=RunStore(tmp_path / "runs"), registry=registry
+    )
+    assert result.metrics["datasets"]["D"]["n"] == 2
+    with pytest.raises(TrainingError, match="the loss is nan"):
+        trained("without", {}, "x")
+    assert any("has no array.Prepare node" in line for line in said)

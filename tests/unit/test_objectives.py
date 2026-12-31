@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import sys
 from importlib.metadata import EntryPoint
 from pathlib import Path
@@ -22,7 +23,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.runs import plugins
-from tysirai.sampling import Sampler
+from tysirai.sampling import Sampler, SamplingError, load_samples, sample
 from tysirai.train import objectives, trainer
 from tysirai.train.recipe import Recipe
 from tysirai.train.trainer import TrainingError, train
@@ -138,6 +139,141 @@ def test_a_stopped_run_resumes_exactly(tmp_path: Path) -> None:
     assert losses(tmp_path / "part") == losses(tmp_path / "whole")
     a, b = (GraphModel.from_pretrained(f).state_dict() for f in (whole, again))
     assert all(torch.equal(a[k], b[k]) for k in a)
+
+
+DDPM = {**FLOW, "type": "ddpm", "steps": 100}
+
+
+def files(folder: Path) -> dict[str, bytes]:
+    """What a sampling may not change in a run folder."""
+    return {str(p.relative_to(folder)): p.read_bytes() for p in folder.rglob("*") if p.is_file()}
+
+
+@pytest.mark.parametrize("objective", [FLOW, DDPM])
+def test_a_checkpoint_is_sampled(tmp_path: Path, objective: dict[str, Any]) -> None:
+    pytest.importorskip("diffusers")
+    out, given = tmp_path / "run", {"n": 5, "steps": 4, "device": "cpu"}
+    made = recipe(tmp_path, objective, ema={"decay": 0.9})
+    train(made, out, device="cpu", data=points(), stop_after=3)  # the training is not over
+    before = files(out)
+    sample(f"file://{out}/checkpoints/step-000000003", tmp_path / "early", **given)
+    assert files(out) == before
+    record = json.loads((tmp_path / "early" / "sample.json").read_text(encoding="utf-8"))
+    assert record["checkpoint"] == {"step": 3}
+    train(made, out, device="cpu", data=points(), resume=True)
+    assert files(out)["generation.json"] == before["generation.json"]
+    assert (out / "model" / "generation.json").read_bytes() == before["generation.json"]
+    sample(f"file://{out}/checkpoints/step-000000006", tmp_path / "last", **given)
+    sample(f"file://{out}/model", tmp_path / "final", **given)
+    early, last, final = (load_samples(tmp_path / n)[:] for n in ("early", "last", "final"))
+    assert last == final != early  # with `ema`, both have the averaged weights
+    record = json.loads((tmp_path / "final" / "sample.json").read_text(encoding="utf-8"))
+    assert "checkpoint" not in record
+
+
+def test_a_checkpoint_of_an_older_version(tmp_path: Path) -> None:
+    pytest.importorskip("diffusers")
+    out, made = tmp_path / "run", recipe(tmp_path)
+    train(made, out, device="cpu", data=points(), stop_after=3)
+    (out / "generation.json").unlink()  # as a run started before it was written there
+    step = f"file://{out}/checkpoints/step-000000003"
+    with pytest.raises(SamplingError, match="after its training is resumed or done"):
+        sample(step, tmp_path / "x", n=1, device="cpu")
+    train(made, out, device="cpu", data=points(), resume=True, stop_after=1)
+    assert Sampler(tysirai.load(step)).shape == [2]
+    train(made, out, device="cpu", data=points(), resume=True)
+    kept = (out / "generation.json").read_bytes()
+    (out / "generation.json").unlink()  # a finished run has it beside its model
+    assert Sampler(tysirai.load(step)).shape == [2]
+
+    def loses(message: str) -> None:  # the file goes while the training runs
+        (tmp_path / "lost" / "generation.json").unlink(missing_ok=True)
+
+    train(made, tmp_path / "lost", device="cpu", data=points(), progress=loses)
+    assert (tmp_path / "lost" / "model" / "generation.json").read_bytes() == kept
+
+
+@register_node("objectivetest.Jitter@1")
+class Jitter(Scale):
+    """`Scale` that draws random numbers and counts its batches, in training mode only."""
+
+    def __init__(self, **args: Any) -> None:
+        super().__init__(**args)
+        self.register_buffer("batches", torch.zeros((), dtype=torch.int64))
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        x = super().forward(**inputs)["x"]
+        noise = 0.01 * torch.randn_like(x)
+        if self.training:
+            self.batches += 1
+        return {"x": x + noise}
+
+
+def test_the_record_does_not_change_the_training(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def moved(batch: dict[str, Any]) -> dict[str, Any]:  # draws when a row is read
+        by = [torch.randn(2) + random.random() + np.random.random() for _ in batch["x"]]
+        return {"x": [torch.tensor(x) + 0.01 * d for x, d in zip(batch["x"], by, strict=True)]}
+
+    def ran(name: str) -> Path:
+        random.seed(0)
+        np.random.seed(0)
+        return train(made, tmp_path / name, device="cpu", data=data)
+
+    prepare = {**NODES["prepare"], "type": "objectivetest.Jitter@1"}
+    made = recipe(tmp_path, nodes={**NODES, "prepare": prepare})
+    data = points().with_transform(moved)
+    folder = ran("with")
+    monkeypatch.setattr(trainer, "_generation_record", lambda *args: {})
+    ran("without")
+    assert losses(tmp_path / "with") == losses(tmp_path / "without")
+    state = GraphModel.from_pretrained(folder).state_dict()
+    assert [v for k, v in state.items() if "batches" in k] == [6]  # one batch per step
+
+
+@register_node("objectivetest.Pixels@1")
+class Pixels(Node):
+    inputs = {"x": Tensor("B", 3, "H", "W", dtype="uint8")}  # noqa: RUF012
+    outputs: dict[str, Port] = {"x": Tensor("B", 3, "H", "W", semantic="features")}  # noqa: RUF012
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"x": inputs["x"].float() / 127.5 - 1}
+
+
+@register_node("objectivetest.Conv@1")
+class Conv(Node):
+    inputs = {"x": Tensor("B", 3, "H", "W"), "t": Tensor("B")}  # noqa: RUF012
+    outputs: dict[str, Port] = {"out": Tensor("B", 3, "H", "W", semantic="features")}  # noqa: RUF012
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.net = torch.nn.Conv2d(3, 3, 1)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"out": self.net(inputs["x"])}
+
+
+def test_a_sample_has_the_size_of_the_augmented_images(tmp_path: Path) -> None:
+    from datasets import Dataset
+    from PIL import Image
+
+    graph = {
+        "schema": "graph/1", "inputs": {"x": "image", "t": "time"}, "outputs": {"out": "net:out"},
+        "nodes": {
+            "prepare": {"type": "objectivetest.Pixels@1", "inputs": {"x": "x"}},
+            "net": {"type": "objectivetest.Conv@1", "inputs": {"x": "prepare:x", "t": "t"}},
+        },
+    }  # fmt: skip
+    crop = {"name": "RandomCrop", "args": {"size": [4, 6]}}
+    data = {"train": [{"dataset": "toy/Images@v1", "split": "train"}], "media": "x",
+            "augment": {"transforms": [crop]}}  # fmt: skip
+    made = recipe(tmp_path, {k: v for k, v in FLOW.items() if k != "restore"}, data=data)
+    (tmp_path / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+    images = Dataset.from_dict({"x": [Image.new("RGB", (8, 8), (i, 0, 0)) for i in range(16)]})
+    folder = train(made, tmp_path / "run", device="cpu", data=images)
+    record = json.loads((folder / "generation.json").read_text(encoding="utf-8"))
+    assert record["shape"] == [3, 4, 6]
 
 
 def test_the_draws_do_not_depend_on_the_device_batch(tmp_path: Path) -> None:

@@ -11,6 +11,7 @@ from typing import Any, ClassVar
 import numpy as np
 import pytest
 import torch
+from packaging.version import Version
 
 from tysirai.catalog.cards import Cluster, ClusterList, DatasetCard
 from tysirai.catalog.scanner import Registry, scan
@@ -23,7 +24,7 @@ from tysirai.hosts.integrity import sha256_file
 from tysirai.train.features import split_features
 from tysirai.train.probe import ProbeRecipe, fit_probe, is_probe_recipe
 
-pytest.importorskip("sklearn")
+sklearn = pytest.importorskip("sklearn")
 pytest.importorskip("datasets")
 
 
@@ -506,3 +507,287 @@ def test_the_scaling_of_the_features_is_that_of_v0_1_7() -> None:
     mean, std = _standardized(x)
     assert np.array_equal(mean, x.mean(axis=0))  # the same bits as v0.1.7 (#784)
     assert np.array_equal(std[:6], x.std(axis=0)[:6]) and std[6] == 1.0
+
+
+def folded(tmp_path: Path, classes: int = 3, **extra: Any) -> ProbeRecipe:
+    """The recipe of these tests with folds in place of the holdout."""
+    spec = recipe(tmp_path, classes, **extra).model_dump(exclude_unset=True)
+    del spec["holdout"]
+    return ProbeRecipe.model_validate({**spec, "folds": 5})
+
+
+def fitted(spec: ProbeRecipe, out: Path, catalog: Path) -> dict[str, Any]:
+    fit_probe(spec, out, catalogs=[catalog])
+    record: dict[str, Any] = json.loads((out / "probe.json").read_text(encoding="utf-8"))
+    return record
+
+
+def test_folds_use_every_row_once_to_choose_c(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#949: the score of a C is the mean over the folds, and the head is fitted on all rows."""
+    from sklearn.model_selection import StratifiedKFold
+
+    from tysirai.eval.metrics.multiclass import multiclass_scores
+    from tysirai.train.probe import _encoder, _fit, _softmax
+
+    catalog = dataset(tmp_path, monkeypatch)
+    spec = folded(tmp_path)
+    record = fitted(spec, tmp_path / "a", catalog)
+    assert len(list((tmp_path / "cache" / "features").glob("*.npz"))) == 1
+    chosen = record["select"]
+    assert (chosen["folds"], chosen["rows"], chosen["unit"], chosen["groups"]) == (5, 60, "row", 60)
+    train = split_features(_encoder(spec.model, False), spec.features, "lab/Colours@v1", "train",
+                           target="colour", catalogs=[catalog])  # fmt: skip
+    x, y = train.features, train.targets.astype(int)
+    for c in spec.C:
+        found = []
+        for kept, held in StratifiedKFold(5, shuffle=True, random_state=0).split(x, y):
+            weights, bias = _fit(x[kept], y[kept], spec, c)
+            z = _softmax(x[held] @ weights.T + bias)
+            found.append(multiclass_scores(z, y[held], [spec.select])[spec.select])
+        assert chosen["scores"][str(c)] == pytest.approx(np.mean(found))
+        assert chosen["spread"][str(c)] == pytest.approx(np.std(found, ddof=1))
+    weights, _ = _fit(x, y, spec, record["C"])
+    saved = GraphModel.from_pretrained(tmp_path / "a" / "model").executor.node("probe").fc
+    assert np.array_equal(saved.weight.detach().numpy(), weights.astype(np.float32))
+
+    assert fitted(spec, tmp_path / "b", catalog)["select"] == chosen  # the seed fixes the folds
+    again = GraphModel.from_pretrained(tmp_path / "b" / "model").executor.node("probe").fc
+    assert torch.equal(saved.weight, again.weight) and torch.equal(saved.bias, again.bias)
+
+
+def test_the_record_of_a_fit_is_a_valid_recipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = dataset(tmp_path, monkeypatch)
+    today = fitted(recipe(tmp_path), tmp_path / "a", catalog)["recipe"]
+    assert "folds" not in today and today["holdout"] == 0.25  # older versions read it too
+    folds = fitted(folded(tmp_path), tmp_path / "b", catalog)["recipe"]
+    assert "holdout" not in folds and ProbeRecipe.model_validate(written(folds)).folds == 5
+
+
+def written(found: dict[str, Any]) -> dict[str, Any]:
+    """Without the fields of number labels, which are refused for classes."""
+    return {k: v for k, v in found.items() if k not in ("epsilon", "keep", "interval")}
+
+
+def test_no_group_is_in_two_folds(tmp_path: Path) -> None:
+    from tysirai.train.probe import _folds
+
+    rng = np.random.default_rng(0)
+    patients = np.repeat(np.arange(40), rng.integers(1, 9, 40))
+    y = rng.integers(0, 3, 40)[patients]
+    groups = [f"p{p}" for p in patients]
+    folds = _folds(y, folded(tmp_path), groups)
+    assert len(folds) == 5
+    assert sorted(np.concatenate([held for _, held in folds])) == list(range(len(y)))
+    for kept, held in folds:
+        assert not set(patients[held]) & set(patients[kept])
+        assert len(held) + len(kept) == len(y)
+        # before 1.8 scikit-learn does not spread the classes when it shuffles the groups
+        if Version(sklearn.__version__) >= Version("1.8"):
+            assert set(y[held]) == {0, 1, 2}
+    with pytest.raises(ValueError, match="4 groups only"):
+        _folds(y[patients < 4], folded(tmp_path), [g for g in groups if int(g[1:]) < 4])
+
+
+def test_the_labels_of_several_classes_are_spread_over_the_folds(tmp_path: Path) -> None:
+    from tysirai.train.probe import _folds
+
+    rng = np.random.default_rng(0)
+    y = (rng.random((400, 3)) < [0.5, 0.3, 0.04]).astype(int)  # the last class has few rows
+    y[:, 2] = 0
+    y[rng.permutation(400)[:15], 2] = 1
+    spec = folded(tmp_path, labels="multilabel", select="auroc_mean")
+    folds = _folds(y, spec, None)
+    assert [int(y[held, 2].sum()) for _, held in folds] == [3] * 5
+    order = np.argsort(y.sum(axis=0))  # the rarest class of each row, or -1
+    rarest = np.array([next((k for k in order if row[k]), -1) for row in y])
+    for k in (-1, 0, 1, 2):
+        counts = [int((rarest[held] == k).sum()) for _, held in folds]
+        assert max(counts) - min(counts) <= 1 and min(counts) > 0
+
+
+@pytest.mark.parametrize("grouped", [False, True])
+def test_classes_that_all_have_fewer_rows_than_folds(tmp_path: Path, grouped: bool) -> None:
+    from tysirai.train.probe import _folds
+
+    y = np.repeat(np.arange(10), 4)
+    groups = [f"p{i // 2}" for i in range(40)] if grouped else None
+    folds = _folds(y, folded(tmp_path), groups)
+    assert [len(held) for _, held in folds] == [8] * 5
+    assert sorted(np.concatenate([held for _, held in folds])) == list(range(40))
+    with pytest.raises(ValueError, match="4 rows"):
+        _folds(y[:4], folded(tmp_path), None)
+
+
+@pytest.mark.parametrize(
+    ("scores", "end"),
+    [([0.8, 0.9, 0.9], "largest"), ([0.9, 0.9, 0.8], "smallest"), ([0.9, 0.9, 0.9], None),
+     ([0.8, 0.9, 0.8], None)],
+)  # fmt: skip
+def test_a_best_c_at_an_end_of_the_list_warns(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, scores: list[float], end: str | None
+) -> None:
+    from tysirai.train import probe
+
+    spec = folded(tmp_path, C=[0.1, 1.0, 10.0])
+    found = iter(scores * 2)  # for each of the two folds
+    losses = iter(([1.0, 2.0, 3.0] if end == "smallest" else [3.0, 2.0, 1.0]) * 2)
+    monkeypatch.setattr(probe, "_score", lambda *args: next(found))
+    monkeypatch.setattr(probe, "_log_loss", lambda *args: next(losses))
+    x = np.random.default_rng(0).normal(size=(12, 2))
+    y = np.arange(12) % 3
+    halves = [(np.arange(6), np.arange(6, 12)), (np.arange(6, 12), np.arange(6))]
+    with warnings.catch_warnings(record=True) as seen:
+        warnings.simplefilter("always")
+        probe._choose(spec, x, y, x, y, halves)
+    said = [str(w.message) for w in seen if "of the list" in str(w.message)]
+    assert len(said) == (end is not None) and all(f"the {end} of the list" in s for s in said)
+
+
+def test_a_class_with_fewer_rows_than_folds_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train import probe
+
+    catalog = dataset(tmp_path, monkeypatch, classes=2)
+    real = probe._labels
+
+    def rare(values: np.ndarray, classes: int) -> np.ndarray:  # one row of class 1 is left
+        y = real(values, classes)
+        y[np.flatnonzero(y == 1)[1:]] = 0
+        return y
+
+    monkeypatch.setattr(probe, "_labels", rare)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        record = fitted(folded(tmp_path, 2), tmp_path / "out", catalog)
+    # without the fold of that row the training rows are one class: that fold gives no score
+    assert record["select"]["fewer_than_folds"] == {"1": 1}
+    assert record["C"] in (0.01, 1.0, 100.0) and record["train_rows"] == 60
+
+
+@pytest.mark.parametrize("labels", ["multilabel", "number"])
+def test_folds_for_the_other_labels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, labels: str
+) -> None:
+    catalog = dataset(tmp_path, monkeypatch, multilabel=labels == "multilabel")
+    extra: dict[str, Any] = {"labels": labels, "select": "auroc_mean"}
+    if labels == "number":
+        extra = {"labels": labels, "select": "mae", "output": "age:years", "semantic": "age.real",
+                 "epsilon": 0.0, "classes": None}  # fmt: skip
+    spec = recipe(tmp_path, **extra).model_dump(exclude_unset=True)
+    del spec["holdout"]
+    record = fitted(ProbeRecipe.model_validate({**spec, "folds": 4}), tmp_path / "out", catalog)
+    scores = record["select"]["scores"]
+    assert record["select"]["folds"] == 4 and record["select"]["rows"] == 60
+    best = min(scores.values()) if labels == "number" else max(scores.values())
+    assert scores[str(record["C"])] == pytest.approx(best)
+    assert ("log_loss" in record["select"]) == (labels != "number")  # there it is the score
+
+
+def test_equal_scores_of_folds_are_decided_by_the_log_loss(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every C separates these colours; the first one of the list is too weak a fit."""
+    from tysirai.train import probe
+
+    catalog = dataset(tmp_path, monkeypatch)
+    monkeypatch.setattr(
+        probe, "_labels", lambda values, classes: (np.arange(len(values)) % 3).astype(np.int64)
+    )
+    spec = folded(tmp_path, C=[0.1, 1.0, 10.0], select="auroc")
+    record = fitted(spec, tmp_path / "out", catalog)
+    scores, losses = record["select"]["scores"], record["select"]["log_loss"]
+    assert len(set(scores.values())) == 1
+    assert str(record["C"]) == min(losses, key=losses.get) != "0.1"
+    assert record["select"]["scores"].keys() == losses.keys()
+
+
+def test_a_best_c_at_the_end_of_the_list_gives_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train import probe
+
+    rng = np.random.default_rng(0)
+    y = np.arange(300) % 2
+    x = np.stack([y + rng.normal(size=300), rng.normal(size=300)], axis=1)
+    halves = [(np.arange(150), np.arange(150, 300))]
+    best = 1.0
+
+    def fit(x: Any, y: Any, recipe: Any, c: float, done: list[int]) -> Any:
+        done.append(1)  # the further `c` is from `best`, the more noise in the output
+        return np.array([[0, 0], [1, 5 * abs(np.log10(c / best))]]), np.array([0, -0.5])
+
+    monkeypatch.setattr(probe, "_fit", fit)
+    spec = recipe(tmp_path, 2, C=[0.01, 0.1, 1.0, 10.0])
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert probe._choose(spec, x, y, x, y, halves)[0] == 1.0  # in the list: nothing to say
+        one = recipe(tmp_path, 2, C=[10.0])
+        assert probe._choose(one, x, y, x, y, halves)[0] == 10.0  # no choice to doubt
+        same = recipe(tmp_path, 2, C=[1.0, 1.0])
+        assert probe._choose(same, x, y, x, y, halves)[0] == 1.0
+    for best, end in ((0.01, "smallest"), (10.0, "largest")):
+        with pytest.warns(UserWarning, match=f"the best C, {best:g}, is the {end} of the list"):
+            assert probe._choose(spec, x, y, x, y, halves)[0] == best
+
+
+def test_a_fit_that_did_not_converge_is_in_the_record(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = dataset(tmp_path, monkeypatch)
+    record = fitted(recipe(tmp_path), tmp_path / "a", catalog)
+    assert record["converged"] is True and 0 < record["iterations"] < 1000
+    assert record["select"]["converged"] is True
+    assert [len(n) for n in record["select"]["iterations"].values()] == [1, 1, 1]
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        short = fitted(folded(tmp_path, max_iter=1), tmp_path / "b", catalog)
+    assert short["converged"] is False and short["iterations"] == 1
+    assert short["select"]["converged"] is False
+    assert short["select"]["iterations"]["0.01"] == [1] * 5
+
+
+@pytest.mark.parametrize(
+    ("labels", "select"), [("multilabel", "auroc_mean"), ("multiclass", "auroc")]
+)
+def test_a_holdout_that_scores_no_class_is_refused_before_the_fit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, labels: str, select: str
+) -> None:
+    from tysirai.train import probe
+
+    catalog = dataset(tmp_path, monkeypatch, multilabel=labels == "multilabel")
+    spec = recipe(tmp_path, labels=labels, select=select, holdout=0.02)
+
+    def never(*args: Any) -> Any:
+        raise AssertionError("a fit was made")
+
+    monkeypatch.setattr(probe, "_classifier", never)
+    said = r"holdout \(1 row\).*0, 1, 2 have one value only.*`folds`.*larger `holdout`"
+    with pytest.raises(ValueError, match=said):
+        fit_probe(spec, tmp_path / "out", catalogs=[catalog])
+
+
+def test_folds_take_the_place_of_the_holdout(tmp_path: Path) -> None:
+    val = [{"dataset": "lab/Colours@v1", "split": "test"}]
+    data = {**recipe(tmp_path).data.model_dump(), "val": val}
+    with pytest.raises(ValueError, match=r"folds.*data\.val"):
+        folded(tmp_path, data=data)
+    with pytest.raises(ValueError, match=r"folds.*holdout"):
+        recipe(tmp_path, folds=5)
+    with pytest.raises(ValueError, match="folds"):
+        ProbeRecipe.model_validate({**folded(tmp_path).model_dump(exclude_unset=True), "folds": 1})
+
+
+def test_the_warning_about_single_rows_names_the_folds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    cluster = {"unit": "patient", "pattern": r"(\d\d)\d\.png"}
+    catalog = dataset(tmp_path, monkeypatch, cluster=cluster)
+    with pytest.warns(UserWarning, match=r"the folds draw single rows.*\(patient\)"):
+        fit_probe(folded(tmp_path), tmp_path / "a", catalogs=[catalog])
+    record = fitted(folded(tmp_path, holdout_group="card"), tmp_path / "b", catalog)
+    assert (record["select"]["unit"], record["select"]["groups"]) == ("patient", 6)
