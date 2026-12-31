@@ -341,9 +341,7 @@ def test_one_string_for_a_batch_is_refused() -> None:
             "outputs": {"text:answers": "m:answers"},
         }
     )
-    card: Any = type(
-        "Card", (), {"samples": type("S", (), {"media": {"image": "image", "question": "text"}})}
-    )
+    card: Any = type("Card", (), {"media": {"image": "image", "question": "text"}})
     rows = {
         "sample_id": ["a", "b"],
         "image": [image.new("RGB", (4, 4))] * 2,

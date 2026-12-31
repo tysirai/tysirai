@@ -122,12 +122,16 @@ class MulticlassScores:
     values: dict[str, float | None] = field(default_factory=dict)
     interval: tuple[float, float] | None = None
     """95% bootstrap interval of the primary metric."""
+    no_face: int | None = None
+    """Samples that the protocol leaves out, since its prefix found nothing in them."""
 
     def get(self, metric: str) -> float | None:
         return self.values[metric]
 
     def as_dict(self) -> dict[str, object]:
         out: dict[str, object] = {"n": self.n, "total": self.total, "failures": self.failures}
+        if self.no_face is not None:
+            out["no_face"] = self.no_face
         out |= self.values
         if self.interval is not None:
             out[f"{self.primary}_interval"] = list(self.interval)

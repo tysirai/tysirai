@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
+import re
 import shutil
 from pathlib import Path, PurePosixPath
 
@@ -102,9 +103,14 @@ def commit_folder(tmp: Path, target: Path, expected: dict[str, str]) -> None:
             )
 
 
+_PLAIN = re.compile(r"(?:\w[\w. -]*/)*\w[\w. -]*")  # every part starts with a letter, digit or _
+
+
 def check_relative(rel: str) -> None:
     """Raise `IntegrityError` unless `rel` is a safe relative POSIX path: no absolute path,
     drive letter, backslash, NUL character, empty part, `.` or `..`."""
+    if _PLAIN.fullmatch(rel):  # most of the 500,000 names of a list, 10 x faster
+        return
     path = PurePosixPath(rel)
     if (
         not rel

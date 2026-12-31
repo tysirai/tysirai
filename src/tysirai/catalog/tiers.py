@@ -14,10 +14,10 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from tysirai.catalog.cards import CARD_FILE, DatasetCard, load_catalog
+from tysirai.catalog.cards import CARD_FILE, DatasetCard, card_folder, earlier_cards, load_catalog
 from tysirai.catalog.names import load_names
 from tysirai.catalog.source import core_root
-from tysirai.hosts.config import load_config
+from tysirai.hosts.config import home, load_config
 from tysirai.hosts.names import LATEST, RefError, parse_ref
 
 __all__ = [
@@ -27,6 +27,8 @@ __all__ = [
     "catalog_dirs",
     "core_catalog",
     "find_card",
+    "imported_catalogs",
+    "imports_folder",
     "list_cards",
 ]
 
@@ -43,6 +45,11 @@ class Found:
     catalog: Path
     pinned: bool
     """`False` if the name had no version and the latest one was taken."""
+
+    @property
+    def folder(self) -> Path:
+        """The folder of the card, which also has its lists and its `protocols.yaml`."""
+        return card_folder(self.catalog / self.card.short_name, self.card.version)
 
 
 def core_catalog() -> Path:
@@ -61,13 +68,24 @@ def catalog_dirs(extra: list[Path] | None = None, *, core: bool = True) -> list[
     return [d for d in dirs if d.is_dir()]
 
 
+def imports_folder() -> Path:
+    """The folder of the protocols of other people (`tysirai protocol import`)."""
+    return home() / "protocols"
+
+
+def imported_catalogs(dataset: str = "*/*") -> list[Path]:
+    """The folders of the imported protocols of `org/name`, each a small catalog with the card and
+    the benchmark that it needs. They are searched after every catalog."""
+    return sorted(imports_folder().glob(f"{dataset}/[!.]*"))
+
+
 def list_cards(dirs: list[Path] | None = None) -> dict[str, Found]:
     """Every card of the catalogs, by name; a name is taken from the first catalog that has it.
 
-    A catalog folder holds one version of each dataset (`<name>/card.yaml`).
+    Only the latest version of each dataset (`<name>/card.yaml`); see `all_cards`.
     """
     found: dict[str, Found] = {}
-    for folder in dirs if dirs is not None else catalog_dirs():
+    for folder in dirs if dirs is not None else [*catalog_dirs(), *imported_catalogs()]:
         for name, card in load_catalog(folder).items():
             found.setdefault(name, Found(card, folder, True))
     return found
@@ -80,8 +98,9 @@ def all_cards(dirs: list[Path] | None = None) -> list[DatasetCard]:
     recognized.
     """
     seen: dict[tuple[str, str], DatasetCard] = {}
-    for folder in dirs if dirs is not None else catalog_dirs():
-        for card in load_catalog(folder).values():
+    for folder in dirs if dirs is not None else [*catalog_dirs(), *imported_catalogs()]:
+        latest = load_catalog(folder)
+        for card in [*latest.values(), *earlier_cards(folder, latest)]:
             seen.setdefault((card.name, card.version), card)
     return list(seen.values())
 
@@ -107,7 +126,7 @@ def find_card(name: str, dirs: list[Path] | None = None) -> Found:
         found = []
         for folder in folders:
             for repo in repos:
-                path = folder / repo.split("/", 1)[1] / CARD_FILE
+                path = card_folder(folder / repo.split("/", 1)[1], ref.version) / CARD_FILE
                 if os.path.lexists(path):  # an unreadable card of the name is an error, not absent
                     card = DatasetCard.load(path)
                     if card.name == repo:
@@ -126,6 +145,8 @@ def find_card(name: str, dirs: list[Path] | None = None) -> Found:
         names = load_names(folders[-1].parent).all(ref.repo) if folders else [ref.repo]
         # the name asked first, then the others: a private catalog can still have the old one
         found = search(folders, [ref.repo, *(n for n in names if n != ref.repo)])
+        if dirs is None and not enough(found):
+            found += search(imported_catalogs(ref.repo), [ref.repo])
     if not found:
         raise CatalogError(f"{ref.repo} is in no catalog")
     if ref.version is None or ref.version == LATEST:
@@ -133,5 +154,6 @@ def find_card(name: str, dirs: list[Path] | None = None) -> Found:
     for item in found:
         if item.card.version == ref.version:
             return item
-    known = sorted({f.card.version for f in found})
+    earlier = [p for f in found for p in f.folder.glob(f"v[0-9]*/{CARD_FILE}")]
+    known = sorted({*(f.card.version for f in found), *(p.parent.name for p in earlier)})
     raise CatalogError(f"{ref.repo}@{ref.version} not found; the catalogs have {known}")

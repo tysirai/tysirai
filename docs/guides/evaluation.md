@@ -56,7 +56,7 @@ A run is identified by a hash of:
    the variant that was read (a derived copy such as `crops-2021` is named in the run), and the
    SHA-256 of the files of the split;
 4. the limit, and the version of TysirAI. Between two releases `main` has a development version
-   (`0.1.9.dev0`), so its runs never carry the version of a release. The runs of v0.1.7 and the
+   (`0.2.0.dev0`), so its runs never carry the version of a release. The runs of v0.1.7 and the
    ones made from `main` right after it both say `0.1.7`: the commit in `run.json` (`code`) tells
    them apart.
 
@@ -345,7 +345,7 @@ tysirai compare 0f3a9c2b1d4e5f60 7b8c9d0e1f2a3b4c 5d6e7f8091a2b3c4 --latex compa
 3. Its interval is a paired percentile bootstrap (`--resamples`, default 2,000, `--seed` and
    `--confidence`): both runs are scored on the same resamples. A dataset whose card names a
    cluster (the patient of an X-ray) is resampled by whole clusters, as on the boards.
-4. The p-value is the two-sided bootstrap p-value of a difference of 0, `2 (1 + k) / (B + 1)`: `B`
+4. The p-value is the two-sided bootstrap p-value of a difference of 0, `2 (1 + k) / (B + 1)`, at most 1: `B`
    is the number of resamples and `k` the number of them on the rarer side of 0. It is never 0;
    with 2,000 resamples the smallest value is 0.001. `p_holm` corrects the p-values of one call
    with Holm's method. When `B` is too low for any `p_holm` to reach 0.05 (2,000 resamples with
@@ -398,3 +398,35 @@ The file has one JSON object per line, as `predictions/<name>.jsonl` of a run:
    missing answers (samples not named and `null` predictions) in `scored_from_file`;
    `tysirai compare` reads it. No model ran, so `leaderboard build` and `tysirai report` never
    take it. The same file with the same `--name` on the same data reuses the run.
+
+## 7. Combining runs into an ensemble
+
+The mean of the predictions of several models is often better than each of them. When every
+model has a run on the same protocol, no model has to run again:
+
+```bash
+tysirai runs combine 0f3a9c2b1d4e5f60 7b8c9d0e1f2a3b4c 5d6e7f8091a2b3c4 --name my-ensemble
+```
+
+1. The runs must be of the same protocol, have read the same data, and have the same samples and
+   labels. Every problem found is in the message, with the id of the run.
+2. The prediction of a sample is the mean over the runs: of the probabilities for single-label
+   and multi-label classification, of the numbers for regression (then bounded by the `clip` of
+   the protocol). Class numbers, yes or no answers, texts, boxes and pairs have no such mean and
+   are refused, and so are multi-label scores out of 0 to 1.
+3. `--weights 1,1,2` gives one weight per run, in the order of the command; only their ratios
+   count. The order of the runs does not change the result.
+4. A sample that one run did not answer has no answer in the result, and is scored as the
+   protocol says. With `--missing others` it gets the mean of the runs that answered it. The
+   record keeps this choice and the numbers of such samples.
+5. The result is a run of the run store. Its record names its members with their weights in
+   `combined`; `tysirai compare` and `tysirai runs score` read it. No model ran, so
+   `leaderboard build` and `tysirai report` never take it. The same members, weights and name
+   reuse the run.
+6. The command shows the primary metric of the result and of each member, and the paired
+   difference to the best member with its interval and p-value (section 5). The best member is
+   chosen on the same samples, so its own value is a little too good.
+
+Choose the members and the weights on a validation split, never on the test set: with enough
+tries, some mix of runs is better on any test set by chance. The command does not search for
+weights.

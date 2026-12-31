@@ -134,7 +134,7 @@ curl -H "Authorization: Bearer $(cat ~/.tysirai/api-8000.token)" http://localhos
    answer has `error`, the message of the command line, and `problems`.
 4. Paths in a request (`validate`, `describe`, `render`) are paths on the machine of the server.
 5. The long commands (evaluate, benchmark-latency, export, train, sample, run, doctor, the `models`
-   commands, data scan, data overlap, data make, runs merge, runs score, catalog refresh, leaderboard build, report,
+   commands, data scan, data overlap, data audit, data make, data download, data extract, data prepare, protocol check, protocol export, protocol import, runs merge, runs score, runs combine, catalog refresh, leaderboard build, report,
    compare, score, sweep, evaluate-checkpoints) are jobs:
 
    ```bash

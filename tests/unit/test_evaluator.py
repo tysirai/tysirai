@@ -1476,8 +1476,7 @@ def test_a_label_mask_outside_its_copy_is_refused(tmp_path: Path) -> None:
 
     copy = tmp_path / "copy"
     copy.mkdir()
-    card = SimpleNamespace(splits={"test": SimpleNamespace(size=1)})
-    src: Any = SimpleNamespace(copy=SimpleNamespace(root=str(copy)), card=card, split="test")
+    src: Any = SimpleNamespace(copy=SimpleNamespace(root=str(copy)), card=None, size=1)
     entry = SimpleNamespace(name="seg")
     with pytest.raises(EvaluationError, match="is not in its copy"):
         _check_masks(entry, [src], [tmp_path / "elsewhere.png"], None)  # type: ignore[arg-type]

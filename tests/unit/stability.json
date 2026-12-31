@@ -36,6 +36,28 @@
    "run_ids"
   ],
   "data": [],
+  "data audit": [
+   "--json",
+   "--with",
+   "name"
+  ],
+  "data download": [
+   "--alternative",
+   "--json",
+   "--only",
+   "--to",
+   "--yes",
+   "name"
+  ],
+  "data extract": [
+   "--alternative",
+   "--from",
+   "--json",
+   "--only",
+   "--to",
+   "--yes",
+   "name"
+  ],
   "data list": [
    "--json"
   ],
@@ -54,10 +76,22 @@
    "left",
    "right"
   ],
+  "data prepare": [
+   "--batch-size",
+   "--device",
+   "--field",
+   "--json",
+   "name"
+  ],
   "data scan": [
    "--json",
+   "--protocol",
    "--verify",
    "paths"
+  ],
+  "data show": [
+   "--json",
+   "name"
   ],
   "describe": [
    "--json",
@@ -157,6 +191,22 @@
    "--trust-code",
    "name"
   ],
+  "protocol": [],
+  "protocol check": [
+   "--json",
+   "--trust-code",
+   "name"
+  ],
+  "protocol export": [
+   "--json",
+   "--out",
+   "--yes",
+   "name"
+  ],
+  "protocol import": [
+   "--json",
+   "path"
+  ],
   "render": [
    "--format",
    "--out",
@@ -182,6 +232,13 @@
    "pipeline"
   ],
   "runs": [],
+  "runs combine": [
+   "--json",
+   "--missing",
+   "--name",
+   "--weights",
+   "run_ids"
+  ],
   "runs list": [
    "--dataset",
    "--json",
@@ -212,6 +269,7 @@
    "--json",
    "--n",
    "--out",
+   "--precision",
    "--resume",
    "--shard",
    "--solver",
@@ -251,6 +309,7 @@
    "--stop-after",
    "--track",
    "--trust-code",
+   "--workers",
    "recipe"
   ],
   "ui": [
@@ -276,6 +335,9 @@
    "latest"
   ],
   "GET /api/datasets": [],
+  "GET /api/datasets/{name:path}": [
+   "name"
+  ],
   "GET /api/health": [],
   "GET /api/items/{name:path}": [
    "name"
@@ -387,10 +449,16 @@
   "load_dataset": [
    "name",
    "split",
+   "*parts",
+   "*seed",
+   "*each",
+   "*mix",
    "*registry",
    "*catalogs",
    "*needs",
-   "*rehash"
+   "*missing",
+   "*rehash",
+   "*trust_code"
   ],
   "sample": [
    "model",
@@ -404,7 +472,8 @@
    "*resume",
    "*shard",
    "*trust_code",
-   "*progress"
+   "*progress",
+   "*precision"
   ],
   "train": [
    "*args",
@@ -465,6 +534,25 @@
    "*latex",
    "*runs"
   ],
+  "data_audit": [
+   "name",
+   "others"
+  ],
+  "data_download": [
+   "name",
+   "to",
+   "yes",
+   "alternative",
+   "only"
+  ],
+  "data_extract": [
+   "name",
+   "source",
+   "to",
+   "yes",
+   "alternative",
+   "only"
+  ],
   "data_list": [],
   "data_make": [
    "name",
@@ -479,9 +567,20 @@
    "control",
    "max_distance"
   ],
+  "data_prepare": [
+   "name",
+   "field",
+   "*device",
+   "*batch_size",
+   "*progress"
+  ],
   "data_scan": [
    "paths",
-   "verify"
+   "verify",
+   "protocol"
+  ],
+  "data_show": [
+   "name"
   ],
   "describe": [
    "path",
@@ -583,6 +682,21 @@
   ],
   "modules_list": [],
   "nodes_list": [],
+  "protocol_check": [
+   "name",
+   "*trust_code"
+  ],
+  "protocol_export": [
+   "name",
+   "out",
+   "yes"
+  ],
+  "protocol_import": [
+   "path"
+  ],
+  "protocol_names": [
+   "protocol"
+  ],
   "read_image": [
    "path",
    "*upright"
@@ -618,6 +732,12 @@
    "image",
    "*device"
   ],
+  "runs_combine": [
+   "run_ids",
+   "*weights",
+   "*name",
+   "*missing"
+  ],
   "runs_list": [
    "*dataset",
    "*model",
@@ -643,7 +763,8 @@
    "*resume",
    "*shard",
    "*trust_code",
-   "*progress"
+   "*progress",
+   "*precision"
   ],
   "save_design": [
    "document",
@@ -679,6 +800,7 @@
    "*trust_code",
    "*seed",
    "*track",
+   "*workers",
    "*allow_withdrawn",
    "*overrides",
    "*progress"

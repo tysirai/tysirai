@@ -116,7 +116,15 @@ def _multilabel(p: Protocol, e: DatasetEntry, r: Records, clusters: Clusters = N
 
 
 def _multiclass(p: Protocol, e: DatasetEntry, r: Records, clusters: Clusters = None) -> Any:
-    return p.score_multiclass(_column(r, "prediction"), _column(r, "label"), clusters)
+    if not p.prefix_found:
+        return p.score_multiclass(_column(r, "prediction"), _column(r, "label"), clusters)
+    kept = np.array([x.get("found", True) for x in r], dtype=bool)
+    rows = [x for x, keep in zip(r, kept, strict=True) if keep]
+    if clusters is not None:  # numbered again: the interval counts the clusters that are left
+        clusters = np.unique(clusters[kept], return_inverse=True)[1]
+    scores = p.score_multiclass(_column(rows, "prediction"), _column(rows, "label"), clusters)
+    scores.total, scores.no_face = len(kept), int((~kept).sum())
+    return scores
 
 
 def _detection(p: Protocol, e: DatasetEntry, r: Records) -> Any:
