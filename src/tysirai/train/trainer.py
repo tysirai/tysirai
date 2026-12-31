@@ -81,7 +81,7 @@ from tysirai.catalog.cards import ArraySpec
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
-from tysirai.data.arrays import ArrayError, read_array
+from tysirai.data.arrays import ArrayError, read_array, read_rows
 from tysirai.data.images import rgb
 from tysirai.devices import set_rng_states
 from tysirai.files import replace
@@ -948,7 +948,13 @@ def row_shapes(
     seen: dict[tuple[int, ...], Sequence[int]] = {}
 
     def shape(i: int) -> Sequence[int]:
-        images = _images(rows[[i]][recipe.data.media], recipe, model, input_name, array=array)
+        images = _images(
+            _batch(rows, [i], recipe, array)[recipe.data.media],
+            recipe,
+            model,
+            input_name,
+            array=array,
+        )
         size = tuple(images[0].shape)
         if size not in seen:
             training = model.training
@@ -1229,7 +1235,7 @@ def _prefix_features(
             raise _NotCachedError(f"the run reads {used} of the {len(rows)} rows")
         shapes: list[tuple[int, ...]] | None = None
         for start in range(0, len(rows), batch):
-            few = rows[start : start + batch]
+            few = _batch(rows, slice(start, start + batch), recipe, array)
             images = _to(
                 _images(
                     few[recipe.data.media],
@@ -1768,7 +1774,7 @@ def _validate(
         with torch.no_grad():
             size = batch_size or recipe.batch_size
             for start in range(0, len(rows), size):
-                batch = rows[start : start + size]
+                batch = _batch(rows, slice(start, start + size), recipe, array)
                 truth.extend(batch[recipe.data.target])  # a list or a NumPy column
                 inputs = _images(
                     batch[recipe.data.media],
@@ -1826,7 +1832,7 @@ def _validate_objective(
         with torch.no_grad():
             for start in range(0, len(rows), size):
                 few = list(range(start, min(start + size, len(rows))))
-                batch = rows[few]
+                batch = _batch(rows, few, recipe, array)
                 images = _images(
                     batch[recipe.data.media], recipe, model, input_name,
                     names=batch.get("sample_id"), array=array,
@@ -1984,7 +1990,7 @@ class _Parts(torch.utils.data.Dataset[Any]):
 
     def read(self, epoch: int, few: list[int]) -> tuple[Any, Any]:
         data = self.recipe.data
-        batch = self.rows[few]
+        batch = _batch(self.rows, few, self.recipe, self.array)
         images = _read_images(
             batch[data.media], self.recipe, self.ragged, few, epoch, batch.get("sample_id"),
             self.array, self.kept,
@@ -2021,6 +2027,11 @@ def _worker_signals(_: int) -> None:
     for name in ("SIGTERM", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), second)
+
+
+def _batch(rows: Any, key: Any, recipe: Recipe, array: ArraySpec | None) -> Any:
+    """`rows[key]`, with the arrays of a parquet column as NumPy arrays."""
+    return rows[key] if array is None else read_rows(rows, key, recipe.data.media)
 
 
 def _images(
