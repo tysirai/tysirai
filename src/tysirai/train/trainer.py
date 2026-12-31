@@ -638,7 +638,16 @@ def _train(
                                         inner, rows, recipe, input_name, accelerator.device, array
                                     )
                                 if not recipe.data.filter_targets:  # those that fit were kept
-                                    warned = check_targets(rows, recipe, inner, scores.shape, sizes)
+                                    # a random transform of the dataset draws here: a resume has
+                                    # the random state from after the check of the first start
+                                    with (
+                                        torch.random.fork_rng(devices=[])
+                                        if restoring
+                                        else contextlib.nullcontext()
+                                    ):
+                                        warned = check_targets(
+                                            rows, recipe, inner, scores.shape, sizes
+                                        )
                                     if warned is not None:
                                         say(f"warning: {warned}")
                                 if checked is not None and not val_custom:
