@@ -161,6 +161,7 @@ def _read(name: str, split: str) -> tuple[dict[str, Any], Hashes]:
 
     from tysirai.catalog.scanner import Registry
     from tysirai.catalog.tiers import find_card
+    from tysirai.data.broken import Place, each_row
     from tysirai.data.loaders import read_split, resolve_split
 
     registry = Registry()
@@ -173,6 +174,7 @@ def _read(name: str, split: str) -> tuple[dict[str, Any], Hashes]:
     data = read_split(source, registry).select_columns(["sample_id", fields[0]])
     if not isinstance(data.features[fields[0]], datasets.Image):
         data = data.cast_column(fields[0], datasets.Image())  # a parquet copy can hold plain bytes
-    hashes = hash_images((row["sample_id"], row[fields[0]]) for row in data)
+    rows = each_row(data, Place.of(card, split))
+    hashes = hash_images((row["sample_id"], row[fields[0]]) for row in rows)
     head = {"dataset": f"{card.name}@{card.version}", "split": split, "n": len(hashes.ids)}
     return head | {"card_sha256": canonical_hash(card.model_dump(mode="json"))}, hashes

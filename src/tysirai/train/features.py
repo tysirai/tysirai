@@ -194,6 +194,7 @@ def split_features(
 
     from tysirai.catalog.scanner import Registry
     from tysirai.data.arrays import read_array, read_rows
+    from tysirai.data.broken import Place, raise_named
     from tysirai.data.images import rgb
     from tysirai.data.loaders import read_split, resolve_split
     from tysirai.eval.evaluator import _run_prefix, check_arrays, model_identity
@@ -253,7 +254,10 @@ def split_features(
     with torch.inference_mode():
         for start in range(0, len(rows), batch_size):
             at = slice(start, start + batch_size)
-            batch = rows[at] if array is None else read_rows(rows, at, media)
+            try:
+                batch = rows[at] if array is None else read_rows(rows, at, media)
+            except Exception as exc:
+                raise_named(exc, rows, range(len(rows))[at], Place.of(source.card, source.split))
             tensors = [
                 pil_to_tensor(rgb(v, str(i))) if array is None else read_array(v, array, str(i))
                 for v, i in zip(batch[media], batch["sample_id"], strict=True)

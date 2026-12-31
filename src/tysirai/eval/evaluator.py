@@ -78,6 +78,7 @@ from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array, read_rows
+from tysirai.data.broken import SOMEWHERE, Place, broken, raise_named
 from tysirai.data.images import rgb
 from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
@@ -128,11 +129,15 @@ def model_identity(model: GraphModel) -> dict[str, str]:
 
 
 def _read_rows(
-    data: Any, start: int, n: int, batch_size: int, media_name: str, array: ArraySpec | None = None
-) -> tuple[dict[str, Any], list[Any]]:
+    data: Any, start: int, n: int, batch_size: int, media_name: str, array: ArraySpec | None = None,
+    place: Place = SOMEWHERE,
+) -> tuple[dict[str, Any], list[Any]]:  # fmt: skip
     """The rows of one batch and their media, with the images decoded and the arrays read."""
     at = slice(start, min(start + batch_size, n))
-    rows = data[at] if array is None else read_rows(data, at, media_name)
+    try:
+        rows = data[at] if array is None else read_rows(data, at, media_name)
+    except Exception as exc:
+        raise_named(exc, data, range(at.start, at.stop), place)
     media = rows[media_name]
     for i, value in enumerate(media):
         if array is not None:
@@ -141,8 +146,21 @@ def _read_rows(
             except ArrayError as exc:
                 raise EvaluationError(str(exc)) from exc
         elif hasattr(value, "load"):  # a PIL image opens lazily: decode it here, in the thread
-            media[i] = rgb(value, str(rows["sample_id"][i]))
+            try:
+                media[i] = rgb(value, str(rows["sample_id"][i]))
+            except Exception as exc:
+                broken(exc, rows["sample_id"][i], start + i, place)
+        elif isinstance(value, dict):
+            media[i] = _Clip(value, rows["sample_id"][i], start + i, place)
     return rows, media
+
+
+class _Clip(dict[str, Any]):
+    """A clip that is not decoded yet, and its sample, for the error when it cannot be."""
+
+    def __init__(self, value: dict[str, Any], sample: Any, row: int, place: Place) -> None:
+        super().__init__(value)
+        self.of = (sample, row, place)
 
 
 def _public_name(model: GraphModel) -> str | None:
@@ -167,7 +185,12 @@ def _to_tensor(value: Any, frames: int | None = None) -> torch.Tensor:
     if isinstance(value, dict | bytes | bytearray):  # a video column (`tysirai.data.loaders`)
         from tysirai.data.video import decode_video
 
-        return decode_video(value, frames)
+        try:
+            return decode_video(value, frames)
+        except Exception as exc:
+            if isinstance(value, _Clip):
+                broken(exc, *value.of)
+            raise
     return pil_to_tensor(rgb(value))
 
 
@@ -1087,6 +1110,7 @@ def _embed_clips(
     device: torch.device,
     batch_size: int,
     outputs: tuple[str, ...] | None = None,
+    place: Place = SOMEWHERE,
 ) -> tuple[dict[tuple[int, str], Any], torch.Tensor | None]:
     """The embedding of each clip `(row, media)`, `None` when it is not finite, and the first
     clip as a model input (for the complexity). With `outputs`, the tuple of those outputs
@@ -1099,10 +1123,18 @@ def _embed_clips(
     ragged = model.graph.accepts_ragged(input_name)
     out: dict[tuple[int, str], Any] = {}
     first = None
+
+    def wave(row: int, media: str) -> torch.Tensor:
+        value = _embedded(data[row][media], media)
+        try:
+            return decode_audio(value)
+        except Exception as exc:
+            broken(exc, data.select_columns(["sample_id"])[row]["sample_id"], row, place)
+
     step = batch_size if ragged else 1
     for start in range(0, len(clips), step):
         part = clips[start : start + step]
-        waves = [decode_audio(_embedded(data[row][media], media)).to(device) for row, media in part]
+        waves = [wave(row, media).to(device) for row, media in part]
         if first is None:
             first = waves[0][None]
         batch: Any = waves if ragged else waves[0][None]
@@ -1130,6 +1162,7 @@ def _score_trials(
     batch_size: int,
     check: Callable[[list[str]], None],
     kept: list[dict[str, Any]],
+    srcs: Sequence[Any] = (),
     **_: Any,
 ) -> tuple[list[dict[str, Any]], torch.Tensor | None]:
     """The records of the trials of one dataset (see the module docstring); `check` takes the
@@ -1160,6 +1193,7 @@ def _score_trials(
         embedded, first = _embed_clips(
             model, protocol, sorted(set(wanted.values())), data, device, batch_size,
             ("left", "right") if head is not None else None,
+            Place.any_of(Place.of(s.card, s.split) for s in srcs),
         )  # fmt: skip
         values: dict[int, float | None] = {}
         scored = [
@@ -1827,6 +1861,7 @@ def _evaluate_into(
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
         array = srcs[0].card.samples.arrays.get(media_name)
+        where = Place.any_of(Place.of(s.card, s.split) for s in srcs)
         if protocol.family in _DATASET_RECORDS:
             kept = _read_jsonl(target) if target.is_file() else []
             records, first = _DATASET_RECORDS[protocol.family](
@@ -1889,22 +1924,18 @@ def _evaluate_into(
             done = _resume_part(part, data["sample_id"][:n], entry.name, say)
             progress = _Progress(entry.name, n, done, say)
             starts = range(done, n, batch_size)
+            read = functools.partial(
+                _read_rows, data, n=n, batch_size=batch_size, media_name=media_name,
+                array=array, place=where,
+            )  # fmt: skip
             # the next batch is read and decoded in a thread while the model runs on this one
             with ThreadPoolExecutor(max_workers=1) as reader:
-                ahead = (
-                    reader.submit(_read_rows, data, starts[0], n, batch_size, media_name, array)
-                    if starts
-                    else None
-                )
+                ahead = reader.submit(read, starts[0]) if starts else None
                 for start in starts:
                     assert ahead is not None
                     rows, media = ahead.result()
                     nxt = start + batch_size
-                    ahead = (
-                        reader.submit(_read_rows, data, nxt, n, batch_size, media_name, array)
-                        if nxt < n
-                        else None
-                    )
+                    ahead = reader.submit(read, nxt) if nxt < n else None
                     oracle.feed(model, rows)  # the fields the oracles give, if any
                     with torch.inference_mode():
                         b = _Batch(
@@ -1928,7 +1959,7 @@ def _evaluate_into(
             say(f"{entry.name}: {n} predictions of shard {shard[0]}/{shard[1]}")
             continue
         if sample_input is None and n and not protocol.is_vqa:  # kept from an earlier attempt
-            _, (value,) = _read_rows(data, 0, 1, 1, media_name, array)
+            _, (value,) = _read_rows(data, 0, 1, 1, media_name, array, where)
             first = _to_tensor(value).to(torch_device)
             if prefix is None or protocol.prefix is None:
                 sample_input = {input_name: first.unsqueeze(0)}

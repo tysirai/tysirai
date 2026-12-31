@@ -47,6 +47,7 @@ from tysirai.catalog.protocols import (
 from tysirai.catalog.scanner import Registry
 from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, Found, catalog_dirs, find_card, own_root
+from tysirai.data.broken import Place, raise_named
 from tysirai.data.loaders import (
     DataNotFoundError,
     _group,
@@ -161,14 +162,22 @@ class Split:
         if isinstance(key, slice):
             rows = self.__getitems__(range(*key.indices(len(self))))
             return {name: [row[name] for row in rows] for name in (rows[0] if rows else ())}
-        return self._read(self._data[int(key)])
+        i = int(key)
+        return self._read(self._open(i + len(self) if i < 0 else i))
 
     def __getitems__(self, rows: Iterable[int]) -> list[Row]:
         """The samples of a batch, as a `DataLoader` of PyTorch asks for them."""
-        return [self._read(self._data[int(i)]) for i in rows]
+        return [self._read(self._open(int(i))) for i in rows]
 
     def __iter__(self) -> Iterator[Row]:
-        return (self._read(self._data[i]) for i in range(len(self)))
+        return (self._read(self._open(i)) for i in range(len(self)))
+
+    def _open(self, i: int) -> Row:
+        try:
+            row: Row = self._data[i]
+        except Exception as exc:
+            raise_named(exc, self._data, [i], Place.of(self.card, self.name))
+        return row
 
     def _read(self, row: Row) -> Row:
         for step in self._steps:

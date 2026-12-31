@@ -94,6 +94,11 @@ To choose the fields, the samples and the parts yourself, write a small YAML fil
 Some releases have a JPEG photo whose file is cut short. It is not left out and not an error: the
 part that is there is read, the missing part is grey, and a `DamagedImageWarning` names the file.
 
+Any other file that cannot be read stops the program with a `BrokenSampleError`. It names the
+dataset, the split and the sample, with the error of the reader attached. A training and an
+evaluation stop in the same way, and no sample is skipped. When the card hides the names of its
+files, the message has the row and not the sample id, which can be the file name.
+
 ### 2.1 Several datasets, and random parts
 
 A list of datasets gives one table. `needs` names the fields; without it, the samples have the

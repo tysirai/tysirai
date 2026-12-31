@@ -147,6 +147,7 @@ def train_pairs(
     from tysirai.api import build, load
     from tysirai.catalog.scanner import Registry
     from tysirai.catalog.source import core_root
+    from tysirai.data.broken import Place
     from tysirai.data.loaders import read_split, resolve_split
     from tysirai.eval.evaluator import TRAINING_RECORD, _embed_clips, _embedded
     from tysirai.eval.protocol import Protocol, load_protocol
@@ -211,7 +212,13 @@ def train_pairs(
         with torch.inference_mode():
             raw = protocol.model_copy(update={"prediction": "embedding"})  # not a role output
             found, _ = _embed_clips(
-                model, raw, sorted(set(wanted.values())), data, torch.device(device), 32
+                model,
+                raw,
+                sorted(set(wanted.values())),
+                data,
+                torch.device(device),
+                32,
+                place=Place.of(source_split.card, source_split.split),
             )
         missing = [n for n in names if found[wanted[n]] is None]
         if missing:

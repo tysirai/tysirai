@@ -23,6 +23,7 @@ from tysirai.catalog.derived import Derived
 from tysirai.catalog.protocols import imported, is_file_name, own_protocol, read_protocols
 from tysirai.catalog.scanner import Registry
 from tysirai.catalog.tiers import Found, find_card
+from tysirai.data.broken import Place
 from tysirai.data.loaders import (
     DataNotFoundError,
     SplitSource,
@@ -134,7 +135,8 @@ def prepare(
             todo = [i for i, sid in enumerate(ids) if sid not in cache]
             _make(model, made, input_name, data.select(todo), torch_device, batch_size, cache,
                   _Progress(f"{ref} {field}", len(ids), len(ids) - len(todo),
-                            progress or (lambda line: None)))  # fmt: skip
+                            progress or (lambda line: None)),
+                  Place.of(source.card, source.split))  # fmt: skip
         result["samples"] += len(ids)
         result["made"] += len(todo)
         result["not_found"] += cache.found(ids).count(False)
@@ -146,14 +148,14 @@ def prepare(
 
 def _make(
     model: Any, made: MadeField, input_name: str, data: Any, device: torch.device,
-    batch_size: int, cache: PrefixCache, progress: _Progress,
+    batch_size: int, cache: PrefixCache, progress: _Progress, place: Place,
 ) -> None:  # fmt: skip
     n, start_done = len(data), progress.start_done
     # the next batch is read and decoded in a thread while the model runs on this one
     with ThreadPoolExecutor(max_workers=1) as reader:
 
         def read(start: int) -> Any:
-            return reader.submit(_read_rows, data, start, n, batch_size, made.source)
+            return reader.submit(_read_rows, data, start, n, batch_size, made.source, None, place)
 
         ahead = read(0) if n else None
         for start in range(0, n, batch_size):
