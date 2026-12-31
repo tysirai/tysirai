@@ -14,7 +14,7 @@ import yaml
 from PIL import Image
 from test_listed_cards import make_card, sha, write
 
-from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.cards import DatasetCard, Layer
 from tysirai.catalog.checks import load_checks, mark
 from tysirai.catalog.listed import file_code
 from tysirai.hosts.integrity import sha256_file
@@ -307,3 +307,45 @@ def test_an_earlier_version_is_read_from_its_folder(
     monkeypatch.setattr("sys.argv", ["x", "Toy@v3", *sys.argv[2:]])
     with pytest.raises(SystemExit, match="Toy@v3: the catalog has lab/Toy@v2"):
         script.main()
+    hole, big = np.array([1.0, np.nan]), np.array([2**53])
+    assert script.difference(hole, hole.copy()) == 0
+    assert script.difference(hole, np.array([1.0, 2.0])) is None  # equal rows give 0 only
+    assert script.difference(big, big + 1) is None
+    assert script.difference(np.asarray("one"), np.asarray("two")) is None
+
+
+@pytest.mark.parametrize(
+    ("scheme", "values", "right"),
+    [
+        ("one of red, blue", None, True),
+        ("0 or 1 (red, blue).", None, True),
+        ("one of infrared, blue", None, False),
+        ("one of red, blue, green", None, False),
+        ("one of green, red, blue", None, False),
+        ("the color", {"0": "red", "1": "blue"}, True),
+        ("the color", {"1": "red", "0": "blue"}, False),
+        ("the color", {"r": "red", "b": "blue"}, True),
+    ],
+)
+def test_the_card_names_the_classes_in_their_order(
+    scheme: str, values: dict[str, str] | None, right: bool
+) -> None:
+    layer = Layer.model_validate({"type": "cls.label", "scheme": scheme, "values": values})
+    assert script._names(layer, NAMES) == right
+
+
+def test_a_copy_can_have_some_of_the_splits(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _write(tmp_path, PIXELS, LABELS)
+    path = tmp_path / "catalog/datasets/Toy/card.yaml"
+    card = yaml.safe_load(path.read_text(encoding="utf-8"))
+    write(path, card | {"splits": {"test": {"size": 6}, "train": {"size": 6}}})
+    split = _read(tmp_path).splits["test"]
+    whole = script.Original({"test": split, "train": split}, {"label": NAMES})
+    monkeypatch.setitem(
+        globals(), "READER", script.Reader((script.File("toy.bin"),), lambda _: whole)
+    )
+    out = _run(tmp_path, monkeypatch)
+    step = yaml.safe_load(out.read_text(encoding="utf-8"))["checks"][0]["steps"]["count"]
+    assert step == {"result": "passed", "found": {"test": 6}}

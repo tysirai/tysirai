@@ -38,6 +38,7 @@ import datetime as dt
 import hashlib
 import html
 import io
+import re
 import subprocess
 import sys
 import tarfile
@@ -52,7 +53,7 @@ import yaml
 from PIL import Image
 
 import tysirai
-from tysirai.catalog.cards import DatasetCard, card_folder
+from tysirai.catalog.cards import DatasetCard, Layer, card_folder
 from tysirai.catalog.checks import _ROUNDING, ALL_UP_TO, AT_RANDOM, Check, CheckFile, copy_hash
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.data.loaders import load_dataset
@@ -151,12 +152,27 @@ def _array(value: Any) -> np.ndarray:
 
 
 def difference(ours: np.ndarray, theirs: np.ndarray) -> float | None:
-    """The largest difference of a value; None for another shape or type, 0 when equal."""
+    """The largest difference of a value, 0 when equal; None when there is no such number: another
+    shape or type, two texts, or a value that is missing on one side."""
     if ours.shape != theirs.shape or ours.dtype != theirs.dtype:
         return None
-    if np.array_equal(ours, theirs):
+    if np.array_equal(ours, theirs, equal_nan=ours.dtype.kind == "f"):
         return 0.0
-    return float(np.abs(ours.astype(np.float64) - theirs.astype(np.float64)).max())
+    if ours.dtype.kind not in "biuf":
+        return None
+    gap = float(np.abs(ours.astype(np.float64) - theirs.astype(np.float64)).max())
+    return gap if gap > 0 else None  # NaN on one side, or integers too large for a float
+
+
+def _names(layer: Layer, names: Sequence[str]) -> bool:
+    """Whether the card gives the classes `names`, all of them and in this order."""
+    if layer.values:
+        numbered = all(key.isdigit() for key in layer.values)
+        keys = sorted(layer.values, key=int) if numbered else layer.values
+        return [layer.values[key] for key in keys] == list(names)
+    listed = re.escape(", ".join(names))
+    said = " ".join(layer.scheme.split())
+    return re.search(rf"(?<![\w-])(?<!, ){listed}(?![\w-]|, ?\w)", said) is not None
 
 
 def contents(card: DatasetCard, variant: str) -> tuple[list[str], list[str], list[str]]:
@@ -208,6 +224,9 @@ def compare(
         if file.md5 and _digest(originals / file.name, "md5") != file.md5:
             problems["files"].append(f"{file.name}: not the MD5 of the official page")
     original = reader.read(originals)
+    # the reader knows the release: a split of the card that this copy does not have is left out
+    aside = card.splits.keys() - set(splits)
+    original.splits = {k: s for k, s in original.splits.items() if k not in aside}
     found = {
         name: len(next(iter(s.labels.values())) if s.ids is None else s.ids)
         for name, s in original.splits.items()
@@ -220,9 +239,7 @@ def compare(
         problems["count"].append(f"original {found}, card {wanted}")
     for name in layers:
         names = original.names.get(name)
-        layer_card = card.layers[name]
-        said = ", ".join((layer_card.values or {}).values()) or " ".join(layer_card.scheme.split())
-        if names and ", ".join(names) not in said:
+        if names and not _names(card.layers[name], names):
             problems[name].append(f"the card does not name the classes {names}")
 
     lines: dict[str, dict[str, Any]] = {
