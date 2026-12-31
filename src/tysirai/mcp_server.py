@@ -680,8 +680,8 @@ class Tools:
         return {"job": state["job"], "state": "queued"}
 
     def export(self, model: str, to: str = "onnx") -> dict[str, Any]:
-        """Start the export of the network of a pinned model (`onnx` or `tflite`) in the
-        background, checked on its fidelity set, into `exports/<job>/` under the first root;
+        """Start the export of the network of a pinned model (`onnx`, `tflite` or `layers`) in
+        the background, checked on its fidelity set, into `exports/<job>/` under the first root;
         return the job id that `run_status` reads."""
         from tysirai.models.export import FORMATS
 
@@ -788,9 +788,9 @@ class Tools:
             except Exception as exc:  # the agent reads the failure through run_status
                 self._failed(state, exc)
                 return
-            state.update(
-                state="done", path=str(folder), file=result["file"], manifest=result["manifest"]
-            )
+            # the operations of `layers.json` stay in the file: there are hundreds of them
+            manifest = {k: v for k, v in result["manifest"].items() if k != "operations"}
+            state.update(state="done", path=str(folder), file=result["file"], manifest=manifest)
 
     # --- checks ----------------------------------------------------------------------------
 
@@ -1048,9 +1048,9 @@ def build_server(
 
         @server.tool()
         def export(model: str, to: str = "onnx") -> dict:
-            """Start the export of the network of a pinned model (org/name@v1) to onnx or tflite,
-            checked on the model's fidelity set; files go to exports/<job>/ under the first
-            root. Returns a job id for run_status."""
+            """Start the export of the network of a pinned model (org/name@v1) to onnx, tflite
+            or layers (every operation, in layers.json), checked on the model's fidelity set;
+            files go to exports/<job>/ under the first root. Returns a job id for run_status."""
             return answer(lambda: tools.export(model, to))
 
     if allow_evaluate:

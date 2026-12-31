@@ -1390,11 +1390,12 @@ def export(
     calibrate: str | None = None,
     samples: int = 500,
     seed: int = 0,
+    blocks: bool = False,
     trust_code: bool = False,
     progress: Say = None,
 ) -> dict[str, Any]:
-    """Export the network of a model (ONNX, TensorFlow Lite), checked on its fidelity set:
-    `file`, the exported file, and `manifest`."""
+    """Export the network of a model (ONNX, TensorFlow Lite, list of layers), checked on its
+    fidelity set: `file`, the exported file, and `manifest`."""
     from tysirai.catalog.benchmarks import BenchmarkError
     from tysirai.catalog.scanner import ScanError
     from tysirai.catalog.tiers import CatalogError
@@ -1416,7 +1417,7 @@ def export(
         result = export_model(
             name, out, to=to, start=start, ends=tuple(ends), atol=atol, rtol=rtol,
             precision=precision, calibrate=calibrate, samples=samples, seed=seed,
-            trust_code=trust_code, say=progress,
+            blocks=blocks, trust_code=trust_code, say=progress,
         )  # fmt: skip
     return {"file": str(result.file), "manifest": result.manifest}
 

@@ -1063,7 +1063,9 @@ def benchmark_latency_command(
 @app.command("export")
 def export_command(
     name: Annotated[str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1.")],
-    to: Annotated[str, typer.Option("--to", help="Format: onnx or tflite.")] = "onnx",
+    to: Annotated[
+        str, typer.Option("--to", help="Format: onnx, tflite or layers (layers.json).")
+    ] = "onnx",
     out: Annotated[
         Path | None, typer.Option("--out", help="Empty folder (default <name>-<version>-<format>).")
     ] = None,
@@ -1084,17 +1086,21 @@ def export_command(
     ] = None,
     samples: Annotated[int, typer.Option(help="Samples drawn from --calibrate.")] = 500,
     seed: Annotated[int, typer.Option(help="Seed of that draw.")] = 0,
+    blocks: Annotated[
+        bool, typer.Option("--blocks", help="For layers: also the outputs after each block.")
+    ] = False,
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="Print the manifest as JSON.")] = False,
 ) -> None:
-    """Export the network of a model (ONNX, TensorFlow Lite) and check it on its fidelity set."""
+    """Export the network of a model (ONNX, TensorFlow Lite, list of layers), checked on its
+    fidelity set."""
     say = None if as_json else (lambda message: console.print(escape(message)))
     try:
         result = service.export(
             name, out, to=to, start=start, ends=end or (), atol=atol, rtol=rtol,
-            precision=precision, calibrate=calibrate, samples=samples, seed=seed,
+            precision=precision, calibrate=calibrate, samples=samples, seed=seed, blocks=blocks,
             trust_code=trust_code, progress=say,
         )  # fmt: skip
     except ServiceError as exc:
