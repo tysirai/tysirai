@@ -63,6 +63,7 @@ from typing import Annotated, Any, Literal
 import yaml
 from pydantic import (
     BaseModel,
+    ByteSize,
     ConfigDict,
     Field,
     PrivateAttr,
@@ -483,8 +484,21 @@ class Recipe(_Strict):
     first part of the graph (they read only the input and each other, and no other node reads
     the input) and the recipe has no augmentation, their outputs are computed once per
     training row and cached (`TYSIRAI_CACHE/features/`)."""
+    freeze_cache: Literal["auto", "off"] | ByteSize = "auto"
+    """If those outputs are cached: `auto` when the cache folder has the space for them, `off`
+    never, and a size such as `20GB` when they also need no more than that. The size is a limit
+    for new files: those of an earlier run are read, since they take no more space. The field
+    changes the speed and not the steps, so a resume may give another value."""
     adapter: Adapter | None = None
     ema: Ema | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _off_is_false(cls, data: Any) -> Any:
+        """`off` without quotes is false in YAML."""
+        if isinstance(data, Mapping) and data.get("freeze_cache") is False:
+            return {**data, "freeze_cache": "off"}
+        return data
 
     @property
     def kind(self) -> str:

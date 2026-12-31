@@ -10,6 +10,10 @@ data registry (`~/.tysirai/data.json`) with the splits whose files are all prese
 Hashing large copies is slow, so the registry keeps the size, modification time and SHA-256 of
 every file: a file whose size and time did not change is not hashed again.
 
+A card of the format 3 has a folder tree and a list in place of variants. A folder with files at
+the places of the tree is then a copy, and a file is recognized by its code, so the list can hide
+the names (`tysirai.catalog.listed`).
+
 The registry is local: it holds paths of this machine and is never published.
 
 Built on: hashlib (through `tysirai.hosts.integrity`), os.walk.
@@ -27,11 +31,13 @@ from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
+from stat import S_ISREG
 from typing import Any
 
 from filelock import FileLock
 
 from tysirai.catalog.cards import DatasetCard, Variant
+from tysirai.catalog.listed import Listed, card_name, disk_name, file_code
 from tysirai.hosts.config import home
 from tysirai.hosts.integrity import sha256_file
 
@@ -46,6 +52,8 @@ __all__ = [
 ]
 
 REGISTRY_FILE = "data.json"
+LISTED = "files"
+"""The variant name of a copy of a card of the format 3, which has no variants."""
 REGISTRY_SCHEMA = "data-registry/1"
 MANY_FILES = 1000
 """From this number of files, a copy is read by `READERS` threads: opening a small file costs more
@@ -57,7 +65,7 @@ class ScanError(RuntimeError):
     """A copy cannot be used: a file is missing or does not match its card."""
 
 
-@dataclass
+@dataclass(slots=True)
 class FileRecord:
     """What the registry knows about one file of a copy."""
 
@@ -79,7 +87,8 @@ class Copy:
     """Splits whose files are all present and match their SHA-256."""
     missing: list[str] = field(default_factory=list)
     changed: list[str] = field(default_factory=list)
-    """Files present whose SHA-256 differs from the card."""
+    """Files present whose SHA-256 differs from the card. When the card hides the names, a file
+    that it does not list is one of these if files of the card are missing: it can be one of them."""
     extra: list[str] = field(default_factory=list)
     """Files next to the files of the variant, with the same suffix, that the card does not list."""
     files: dict[str, FileRecord] = field(default_factory=dict)
@@ -264,6 +273,48 @@ def check_copy(
     return copy
 
 
+def check_listed(
+    card: DatasetCard,
+    listed: Listed,
+    root: Path,
+    registry: Registry | None = None,
+    only: frozenset[str] | None = None,
+) -> tuple[Copy, set[str]]:
+    """Check the files under `root` against `listed`, the list of a card of the format 3 or of one
+    of its alternatives; `only` are the codes of the files that are needed. Also returns the codes
+    found."""
+    hidden = listed.hidden
+    want = frozenset(listed.names) if only is None else only
+    copy = Copy(card.name, card.version, listed.key, str(root))
+    paths = list(listed.found(root))
+    if not hidden:
+        names = {code: disk_name(rel) for code, rel in listed.names.items()}
+        known = set(names.values())
+        copy.extra = [rel for rel in paths if rel not in known]
+        here = set(paths)
+        paths = [rel for code, rel in names.items() if code in want and rel in here]
+    elif only is not None:  # a hidden name is known after hashing: leave out what cannot be needed
+        sizes = {listed.sizes[code] for code in only}
+        paths = [rel for rel in paths if (root / rel).stat().st_size in sizes]
+    if registry is not None:
+        registry._index()  # built once, before the threads read it
+    with ThreadPoolExecutor(READERS if len(paths) >= MANY_FILES else 1) as pool:
+        records = list(pool.map(lambda rel: _record(root / rel, registry), paths))
+    copy.files = dict(zip(paths, records, strict=True))
+    codes = {rel: file_code(card_name(rel), record.sha256) for rel, record in copy.files.items()}
+    found = {code for code in codes.values() if code in listed.names}
+    strange = [rel for rel, code in codes.items() if code not in listed.names]
+    if hidden and want <= found:
+        copy.extra = strange
+    else:
+        copy.changed = strange
+    gone = [listed.names[code] for code in listed.names if code in want and code not in found]
+    copy.missing = [name for name in gone if hidden or disk_name(name) not in copy.files]
+    copy.splits_ok = [name for name, codes_ in listed.splits.items() if codes_ and codes_ <= found]
+    copy.scanned = datetime.now(UTC).isoformat(timespec="seconds")
+    return copy, found
+
+
 def scan(
     roots: list[Path],
     cards: list[DatasetCard],
@@ -281,6 +332,12 @@ def scan(
     file matches its SHA-256: file names such as `data/test-00000-of-00001.parquet` are shared
     by many datasets, so a name alone does not identify a copy.
     """
+    trees = [
+        (card, listed)
+        for card in cards
+        if card.listed is not None
+        for listed in (card.listed, *card.alternative_lists.values())
+    ]
     by_name: dict[str, list[tuple[DatasetCard, str, Variant, str]]] = defaultdict(list)
     for card in cards:
         for key, variant in card.variants.items():
@@ -303,11 +360,31 @@ def scan(
                         base,
                     )
     copies = []
+    for card, listed, base in listed_folders(roots, trees):
+        copy, found = check_listed(card, listed, base, None if verify else registry)
+        if found:
+            copies.append(copy)
     for card, key, variant, base in candidates.values():
         copy = check_copy(card, key, variant, base, None if verify else registry)
         if len(copy.files) > len(copy.changed):  # at least one file matches its SHA-256
             copies.append(copy)
     return copies
+
+
+def listed_folders(
+    roots: list[Path], trees: list[tuple[DatasetCard, Listed]]
+) -> list[tuple[DatasetCard, Listed, Path]]:
+    """The folders under `roots` with files at the places of one of the `trees`."""
+    if not trees:
+        return []
+    out: dict[tuple[str, str, str, Path], tuple[DatasetCard, Listed, Path]] = {}
+    for root in [Path(r).resolve() for r in roots]:
+        for folder, _dirs, names in os.walk(root, onerror=_raise):
+            for path in (Path(folder) / name for name in names):
+                for card, listed in trees:
+                    if (base := listed.folder_of(path)) is not None:
+                        out[(card.name, card.version, listed.key, base)] = (card, listed, base)
+    return list(out.values())
 
 
 def damaged(copies: list[Copy]) -> list[Copy]:
@@ -347,8 +424,17 @@ def verify_split(
     changes of a copy. `rehash=True` hashes every file. Neither binds the later read to the
     checked bytes: the checks protect against accidental changes of the user's own data, not
     against another party that can write the files while they are read.
+
+    A file of no split, such as a table of labels, is checked too when it is there: its reader
+    says when one that it needs is missing. Of a card with a list, the caller checks the tables.
     """
-    return verify_files(copy, card, card.variants[copy.variant].splits[split], registry, rehash)
+    variant = card.variants[copy.variant]
+    paths = verify_files(copy, card, variant.splits[split], registry, rehash)
+    if card.listed is None:
+        of_splits = {rel for rels in variant.splits.values() for rel in rels}
+        shared = [r for r in variant.files if r not in of_splits and Path(copy.root, r).is_file()]
+        verify_files(copy, card, shared, registry, rehash)
+    return paths
 
 
 def verify_files(
@@ -360,10 +446,17 @@ def verify_files(
     for rel in rels:
         if rel not in variant.files:
             raise ScanError(f"{card.name}@{card.version}: {rel} is not a file of the card")
-        path = Path(copy.root) / rel
-        if not path.is_file():
+        path = Path(copy.root, rel)
+        try:
+            stat = path.stat()
+        except OSError:
+            stat = None
+        if stat is None or not S_ISREG(stat.st_mode):
             raise ScanError(f"{card.name}@{card.version}: {path} is missing; scan again")
-        if _record(path, None if rehash else registry).sha256 != variant.files[rel]:
+        record = None if rehash else copy.files.get(rel)  # no search in the registry: 5 x faster
+        if record is None or (record.size, record.mtime_ns) != (stat.st_size, stat.st_mtime_ns):
+            record = _record(path, None if rehash else registry)
+        if record.sha256 != variant.files[rel]:
             raise ScanError(f"{card.name}@{card.version}: {path} does not match its SHA-256")
         paths.append(path)
     return paths

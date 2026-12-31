@@ -106,6 +106,8 @@ def samples(
                     registry=registry,
                     catalogs=catalogs,
                     needs=protocol.media | protocol.layers,
+                    missing=entry.missing or "error",
+                    fields=entry.fields,
                 )
                 for split in splits
             ]
@@ -117,7 +119,7 @@ def samples(
                 f"(variant {data.get('variant')!r} and its files)"
             )
         card = srcs[0].card
-        image = next((f for f, k in card.samples.media.items() if k == "image"), None)
+        image = next((f for f, k in card.media.items() if k == "image"), None)
         if image is None:
             raise ExploreError(f"{card.name}: the explorer shows image datasets only")
         parts = [read_split(src, registry) for src in srcs]

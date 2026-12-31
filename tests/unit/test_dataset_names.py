@@ -11,10 +11,10 @@ import pytest
 import yaml
 
 from tysirai.catalog.benchmarks import test_parts as benchmarks_of  # not a test
-from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.cards import CardError, DatasetCard
 from tysirai.catalog.names import NAMES_FILE, Names, NamesError, load_names
 from tysirai.catalog.scanner import Copy, Registry
-from tysirai.catalog.tiers import CatalogError, find_card
+from tysirai.catalog.tiers import CatalogError, all_cards, find_card, list_cards
 from tysirai.runs.leaderboard.build import _training
 
 NAMES = {
@@ -106,6 +106,32 @@ def test_a_card_is_found_by_its_old_name(core: Path, tmp_path: Path) -> None:
     assert find_card("lab/Toy@v1").catalog == private
     assert find_card("lab/Toy-Age@v1").catalog == private
     assert find_card("lab/Toy-STR@v1").catalog == private
+
+
+def test_an_earlier_version_stays_in_a_folder_with_its_name(core: Path) -> None:
+    toy = core / "datasets" / "Toy"
+    card("lab/Toy").save(toy / "v1")
+    card("lab/Toy", "v2").save(toy)
+    for name, version, folder in (
+        ("lab/Toy@v1", "v1", toy / "v1"),
+        ("lab/Toy-Age@v1", "v1", toy / "v1"),  # an old name
+        ("lab/Toy@v2", "v2", toy),
+        ("lab/Toy", "v2", toy),
+        ("lab/Toy@latest", "v2", toy),
+    ):
+        found = find_card(name)
+        assert (found.card.version, found.folder) == (version, folder)
+    with pytest.raises(CatalogError, match=r"\['v1', 'v2'\]"):
+        find_card("lab/Toy@v3")
+    assert [f.card.version for f in list_cards().values()] == ["v2"]
+    assert sorted(c.version for c in all_cards()) == ["v1", "v2"]  # the scanner knows both
+
+    card("lab/Toy", "v3").save(toy / "v3")
+    with pytest.raises(CardError, match="no later version of lab/Toy"):
+        all_cards()
+    card("lab/Toy").save(toy / "v3")
+    with pytest.raises(CardError, match="does not match lab/Toy@v1"):
+        all_cards()
 
 
 def test_a_catalog_without_the_file_has_no_other_names(core: Path) -> None:

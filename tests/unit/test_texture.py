@@ -143,7 +143,11 @@ def test_a_number_probe_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     )  # fmt: skip
 
     class Found:  # a prefix that gives the image back, and finds nothing in the dark ones
+        prefix_found = True
+
         class prefix:
+            not_found = "drop"
+            then = ()
             output, found, valid = "faces", "found", None
 
         inputs = ("images",)

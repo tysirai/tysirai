@@ -4,6 +4,90 @@ All notable changes are listed here. Versions follow [Semantic Versioning](https
 
 ## [Unreleased]
 
+## [0.1.9] - 2026-12-29
+
+A release for generative models and lidar data: a recipe trains a flow matching or DDPM model, a
+command draws its samples, a protocol scores them, and dataset cards describe numeric arrays, lidar
+scans and their sensors. It also corrects many faults, most of them reported by ldb0071 with scripts
+that reproduce them.
+
+### Upgrade notes
+
+- **Augmentation.** `data.augment` draws a new change of each image in every epoch. Before, it drew
+  one for the whole training. `redraw: per_run` gives the old behavior, and a run that was started
+  before resumes with its own value (#998).
+- **Intervals.** The 95% interval of a run draws whole patients, slides or speakers when the dataset
+  card names them (#987, #1005), draws shared samples of averaged splits once (#1003), and is exact
+  for right or wrong answers (#1008). Most intervals become wider; the scores do not change.
+  Published boards get the new intervals at their next edition.
+- `pixel_precision` has version 2: an empty mask on an image with a lesion scores 0, not 1. Saved
+  runs keep their values (#979).
+- `tysirai compare` never gives a bootstrap p-value of 0, and warns when there are too few resamples
+  for the number of pairs (#978).
+- A video with a rotation tag is turned in evaluation and training, as in pipelines. The id of a run
+  does not change, so a run saved before on such clips is given again: evaluate it in a new store.
+  The extra `video` needs PyAV 14.1 (#991).
+- The FLOPs of models with attention or LSTM layers are higher, since these layers were counted as 0
+  before (#994).
+- A key given twice in a protocol, a dataset card, a board or a recipe is an error (#997).
+- A label that does not fit the loss stops a training before the first step, for every loss (#989).
+- `slots` in a `pairs/1` recipe whose model is not a graph file are refused. They were ignored
+  before, although `train.json` listed them (#990).
+- A handwritten recipe with `adamw` and an `eps` now trains with this value. Before, it was ignored
+  without a message (#914).
+- `face.Align5` refuses a found face without landmarks. Before, it gave a black crop (#984).
+- New core dependency: `regex` (#995).
+
+### Added
+
+- Generative models:
+  - `objective` in a recipe trains a `flow_matching` or `ddpm` model, or one of a package (#928).
+    The linear schedule of DDPM ends in noise for any number of steps (#977).
+  - `tysirai sample` draws samples, one seed each, and can be resumed and shared between machines
+    (#940). `--precision` draws in half precision (#982).
+  - Protocols with a `generation` section score sets of samples with `frechet` and `mmd` (#963).
+  - The extra `generate` installs the packages that these parts need.
+- Numeric arrays and lidar scans:
+  - A dataset card describes arrays such as depth maps and spectrograms, with their unit and missing
+    value, for training and evaluation (#889). An evaluation on another unit or missing value than
+    that of the training is refused (#983).
+  - Lidar scans are a media type (#962), and a layer can name the `bits` of a stored label (#1001).
+  - `lidar.ToRangeImage@1` and `lidar.FromRangeImage@1` convert scans to range images and back, with
+    the sensor described in the dataset card (#1011, #1017).
+- Datasets:
+  - A copy can have a part of the sensors and labels of its card, and says what it is `without`
+    (#911).
+  - `tysirai/catalog@v13` has cards for KITTI, KITTI-360, nuScenes and Waymo Open Perception. The
+    lidar values of KITTI and nuScenes are checked on real scans; those of KITTI-360 are nominal.
+- The literature tables are `tysirai/literature@v3`.
+- Training:
+  - `--workers` reads the images ahead, with the same result (#967).
+  - `ema` keeps a moving average of the weights (#969).
+  - Label smoothing (#973), Mixup and CutMix (#981), and `betas` and `eps` for Adam and AdamW (#914).
+  - `no_decay` takes `model`, the weights that a model names itself, as in timm (#999).
+  - `holdout_group: card` holds out whole patients when a probe chooses `C`. A probe that does not
+    use it on such a dataset gives a warning (#1002).
+- Pipelines: `io.JSONL@2` splits only the inputs that `rows` names (#992).
+- Boards: a filter by what the rows were trained on (#966), and a mark for a row that TysirAI trained
+  with one seed (#968).
+- Text recognition: `str.WordParser@2` keeps an answer that is one word, such as `12:30` (#986).
+- Model pages: the usage example loads a real sample (#980, #1004), and a page can show the output of
+  a run (#1007).
+
+### Fixed
+
+- `tysirai.load` reads the five published FLAIR models again, which v0.1.8 refused. The patterns of a
+  weight map have a time limit instead of a check of their form (#995).
+- Windows:
+  - A training goes on, and a publish to a local store works, when another program holds a new file
+    open for a short time (#996).
+  - OpenCV models and gallery photos load from a path with letters such as `ë` (#985).
+- A video keeps all its images when their size changes: they are scaled to fit the first size (#993).
+- The text and VQA metrics compare predictions and labels in one Unicode form (#988).
+- `tysirai runs show` draws the boxes of a turned photo at the right place (#1000).
+- The prediction files of a board have no value for an image without a found face (#975).
+- An unknown address of the page of `tysirai ui` opens the catalog (#971).
+
 ## [0.1.8] - 2026-12-28
 
 A release of research tools: runs can be compared and tested, a trained model can be swept,

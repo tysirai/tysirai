@@ -275,6 +275,39 @@ def test_the_precision_of_the_protocol(lab: Any) -> None:
         evaluate(name, Protocol.parse(half), **options)
 
 
+def test_the_checkpoints_of_a_training(lab: Any, tmp_path: Path) -> None:
+    from datasets import Dataset
+
+    from tysirai.train.progress import evaluate_checkpoints
+    from tysirai.train.recipe import Recipe
+    from tysirai.train.trainer import train
+
+    pytest.importorskip("accelerate")
+    _, options = lab
+    data = {"train": [{"dataset": "toy/Depth@v1", "split": "train"}], "media": "depth"}
+    record = json.loads((tmp_path / "model" / "generation.json").read_text(encoding="utf-8"))
+    recipe = Recipe.model_validate({
+        "recipe": "recipe/1", "model": str(tmp_path / "model" / "config.json"), "data": data,
+        "objective": record["objective"], "optimizer": {"name": "adam", "lr": 0.01},
+        "steps": 4, "batch_size": 8, "checkpoint_every": 2,
+    })  # fmt: skip
+    x = np.random.default_rng(0).uniform(60, 200, (16, 3, 2, 2)).astype(np.float32)
+    rows = Dataset.from_dict({"depth": x.tolist()}).with_format("torch")
+    train(recipe, tmp_path / "run", device="cpu", data=rows, stop_after=2)
+    protocol = Protocol.parse(PROTOCOL)
+    with pytest.raises(EvaluationError, match="not on validation splits only"):
+        evaluate_checkpoints(tmp_path / "run", protocol, **options)
+    (first,) = evaluate_checkpoints(tmp_path / "run", protocol, allow_test=True, **options)
+    train(recipe, tmp_path / "run", device="cpu", data=rows, resume=True)
+    found = evaluate_checkpoints(tmp_path / "run", protocol, allow_test=True, **options)
+    assert [(r["step"], r["reused"]) for r in found] == [(2, True), (4, False)]
+    assert found[0]["datasets"] == first["datasets"] != found[1]["datasets"]
+    (tmp_path / "run" / "generation.json").unlink()
+    (tmp_path / "run" / "model" / "generation.json").unlink()
+    with pytest.raises(EvaluationError, match="after its training is resumed or done"):
+        evaluate_checkpoints(tmp_path / "run", protocol, allow_test=True, **options)
+
+
 def test_what_an_evaluation_refuses(lab: Any, tmp_path: Path) -> None:
     name, options = lab
     protocol = Protocol.parse(PROTOCOL)
