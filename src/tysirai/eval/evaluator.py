@@ -202,7 +202,7 @@ def _note_mass(
     result: Mapping[str, Any], indices: list[int], asked: dict[int, dict[str, Any]] | None
 ) -> None:
     """Add to `asked` the mass and the first token of each sample of `indices`: one value, or
-    one per question."""
+    one per question. A mass that is not finite is not noted (one of several: None)."""
     if asked is None or MASS not in result:
         return
     mass = result[MASS].detach().cpu().double().tolist()
@@ -210,7 +210,16 @@ def _note_mass(
     if len(mass) != len(indices) or (first is not None and len(first) != len(indices)):
         raise EvaluationError(f"{MASS!r} or {FIRST!r} is not given for each sample")
     for j, i in enumerate(indices):
-        asked[i] = {"mass": mass[j], **({} if first is None else {"first": first[j]})}
+        seen = {"mass": mass[j], **({} if first is None else {"first": first[j]})}
+        if isinstance(mass[j], list):
+            finite = [math.isfinite(m) for m in mass[j]]
+            seen = {
+                k: [x if ok else None for x, ok in zip(v, finite, strict=True)]
+                for k, v in seen.items()
+            }
+        elif not math.isfinite(mass[j]):
+            continue
+        asked[i] = seen
 
 
 def _answer_mass(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
@@ -221,7 +230,8 @@ def _answer_mass(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
     for r in records:
         for key, add in (("mass", masses.extend), ("first", first.update)):
             if key in r:
-                add(r[key] if isinstance(r[key], list) else [r[key]])
+                values = r[key] if isinstance(r[key], list) else [r[key]]
+                add([v for v in values if v is not None])
     n = len(masses)
     return {
         "median": median(masses) if n else None,

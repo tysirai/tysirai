@@ -363,3 +363,19 @@ def test_a_sample_without_a_prediction_has_no_mass(monkeypatch: pytest.MonkeyPat
     records, _ = evaluator._records_scores(batch)
     assert [r["prediction"] for r in records] == [[0.2, 0.8], None]
     assert batch.asked == {0: {"mass": 0.9}}
+
+
+def test_a_mass_that_is_not_finite_is_not_noted() -> None:
+    from tysirai.eval.evaluator import FIRST, MASS, _answer_mass, _note_mass
+
+    nan = float("nan")
+    one: dict[int, dict[str, Any]] = {}
+    found = {MASS: torch.tensor([nan, 0.25, 0.75]), FIRST: ["?", "A", "B"]}
+    _note_mass(found, [4, 5, 6], one)
+    assert one == {5: {"mass": 0.25, "first": "A"}, 6: {"mass": 0.75, "first": "B"}}
+    several: dict[int, dict[str, Any]] = {}
+    found = {MASS: torch.tensor([[nan, 0.25], [nan, nan]]), FIRST: [["?", "No"], ["?", "?"]]}
+    _note_mass(found, [0, 1], several)
+    assert several[0] == {"mass": [None, 0.25], "first": [None, "No"]}
+    assert _answer_mass(several.values()) == {"median": 0.25, "below_half": 1, "first": {"No": 1}}
+    assert _answer_mass([several[1]]) == {"median": None, "below_half": None, "first": {}}
