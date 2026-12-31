@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import shutil
+import tracemalloc
 from pathlib import Path
 from typing import Any
 
@@ -18,7 +19,7 @@ from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor, Text
-from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array
+from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array, read_rows
 from tysirai.data.loaders import DataNotFoundError, SplitSource, read_split, register_labels
 from tysirai.eval.evaluator import EvaluationError, evaluate
 from tysirai.eval.protocol import Protocol
@@ -404,6 +405,98 @@ def test_what_two_descriptions_of_an_array_say(
     base = {"shape": [None, 2], "stored": "uint16"}
     meant = [array_meaning(ArraySpec.model_validate({**base, **d})) for d in (trained, tested)]
     assert compare_meanings(*json.loads(json.dumps(meant))) == (wrong, unknown)
+
+
+STORED = ("uint8", "uint16", "uint32", "int8", "int16", "int32")
+
+
+@pytest.mark.parametrize("kind", [*STORED, "float16", "float32", "float64"])
+def test_a_parquet_column_gives_the_values_of_its_lists(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """`read_rows` against `data[key]`, bit for bit, also through an index table (#933)."""
+    datasets = pytest.importorskip("datasets")
+    monkeypatch.setattr("tysirai.data.arrays.SMALL", 0)
+    draw = np.random.default_rng(0)
+    if kind.startswith("float"):
+        cells = [draw.normal(size=(2, 3, n)).astype(kind) for n in (4, 4, 1, 5, 2, 4)]
+        cells[0][0, 0, :2] = np.nan, -0.0
+    else:
+        info = np.iinfo(kind)
+        cells = [draw.integers(info.min, info.max, (2, 3, n), kind, endpoint=True)
+                 for n in (4, 4, 1, 5, 2, 4)]  # fmt: skip
+    block = datasets.List(datasets.List(datasets.List(datasets.Value(kind))))
+    features = datasets.Features({"x": block, "label": datasets.Value("int64")})
+    made = datasets.Dataset.from_dict({"x": cells, "label": list(range(6))}, features=features)
+    made.to_parquet(str(tmp_path / "a.parquet"), batch_size=4)  # two row groups
+    data = datasets.Dataset.from_parquet(str(tmp_path / "a.parquet"), cache_dir=str(tmp_path))
+    spec = ArraySpec(shape=[2, 3, None], stored=kind, scale=0.5, missing="nan"
+                     if kind.startswith("float") else None)  # fmt: skip
+    odd = data.filter(lambda row: row["label"] % 2 == 1)
+    views = [data, data.shuffle(seed=1), data.select([5, 0, 3]), odd, data.select_columns(["x"])]
+    for view in views:
+        for key in (slice(0, 3), slice(1, None), [2, 0], [1], slice(0, 0)):
+            was, now = view[key], read_rows(view, key, "x")
+            assert was.keys() == now.keys() and was.get("label") == now.get("label")
+            assert len(was["x"]) == len(now["x"])
+            for a, b in zip(was["x"], now["x"], strict=True):
+                assert isinstance(b, np.ndarray)
+                a, b = read_array(a, spec).numpy(), read_array(b, spec).numpy()
+                assert a.shape == b.shape and a.tobytes() == b.tobytes()
+
+
+def test_other_columns_and_formats_stay_as_they_are() -> None:
+    datasets = pytest.importorskip("datasets")
+    x = np.arange(24, dtype=np.uint16).reshape(2, 3, 4)
+    fixed = datasets.Dataset.from_dict(
+        {"x": x}, features=datasets.Features({"x": datasets.Array2D((3, 4), "uint16")})
+    )
+    assert np.array_equal(read_rows(fixed.select([1]), [0], "x")["x"][0], x[1])
+    sized = datasets.List(datasets.List(datasets.Value("uint16"), length=4), length=3)
+    fixed = datasets.Dataset.from_dict({"x": x}, features=datasets.Features({"x": sized}))
+    found = read_rows(fixed, slice(1, 2), "x")["x"]
+    assert isinstance(found[0], np.ndarray) and np.array_equal(found[0], x[1])
+    assert np.array_equal(read_rows(fixed, 1, "x")["x"], x[1])  # one row: its cell, not a list
+    own = fixed.with_transform(lambda rows: {"x": [np.zeros(1)] * len(rows["x"])})
+    assert read_rows(own, [0], "x")["x"][0].tolist() == [0]
+    paths = datasets.Dataset.from_dict({"x": ["a.npy"]})
+    assert read_rows(paths, [0], "x") == {"x": ["a.npy"]}
+
+
+@pytest.mark.parametrize(
+    "cell",
+    [None, [None, [1, 2]], [[1, None], [2, 3]], [[1, 2], [3]], [[], []], [], [[1, 2], [3, 70000]]],
+)
+def test_a_cell_that_is_no_block_of_numbers_is_refused_as_before(cell: Any) -> None:
+    datasets = pytest.importorskip("datasets")
+    kind = datasets.List(datasets.List(datasets.Value("int64")))
+    data = datasets.Dataset.from_dict(
+        {"x": [[[1, 2], [3, 4]], cell]}, features=datasets.Features({"x": kind})
+    )
+    spec = ArraySpec(shape=[2, 2], stored="uint16")
+    good, bad = read_rows(data, slice(0, 2), "x")["x"]
+    assert read_array(good, spec).tolist() == [[1, 2], [3, 4]]
+    with pytest.raises(ArrayError) as was:
+        read_array(data[1]["x"], spec, "s1")
+    with pytest.raises(ArrayError) as now:
+        read_array(bad, spec, "s1")
+    assert str(now.value) == str(was.value) and str(now.value).startswith("s1: ")
+
+
+def test_a_parquet_array_makes_no_object_per_number() -> None:
+    datasets = pytest.importorskip("datasets")
+    x = np.random.default_rng(0).integers(500, 9000, (4, 200, 200), np.uint16)
+    kind = datasets.List(datasets.List(datasets.Value("uint16")))
+    data = datasets.Dataset.from_dict({"x": list(x)}, features=datasets.Features({"x": kind}))
+    read_rows(data, [0], "x")  # the imports
+    tracemalloc.start()
+    try:
+        found = read_rows(data, slice(0, 4), "x")["x"]
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert np.array_equal(np.stack(found), x)
+    assert peak < x.nbytes  # nested lists need 8 bytes per number for the pointers alone
 
 
 def test_a_training_with_missing_cells_needs_no_code_of_the_user(

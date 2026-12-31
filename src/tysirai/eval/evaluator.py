@@ -77,7 +77,7 @@ from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
-from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array
+from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array, read_rows
 from tysirai.data.images import rgb
 from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
@@ -131,7 +131,8 @@ def _read_rows(
     data: Any, start: int, n: int, batch_size: int, media_name: str, array: ArraySpec | None = None
 ) -> tuple[dict[str, Any], list[Any]]:
     """The rows of one batch and their media, with the images decoded and the arrays read."""
-    rows = data[start : min(start + batch_size, n)]
+    at = slice(start, min(start + batch_size, n))
+    rows = data[at] if array is None else read_rows(data, at, media_name)
     media = rows[media_name]
     for i, value in enumerate(media):
         if array is not None:
