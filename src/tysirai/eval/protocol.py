@@ -601,6 +601,8 @@ class Protocol(_Strict):
                 problems.append("multilabel: multi-label metrics take no prefix, clip or edges")
         elif self.multilabel is not None:
             problems.append("multilabel: only for the multi-label metrics (auroc)")
+        if self.multiclass is None and any(d.lacks for d in self.datasets):
+            problems.append("lacks: only for a label with one class per sample")
         by_answer = {in_family("vqa", m) for m in self.core_metrics}
         if len(by_answer) > 1:
             problems.append("metrics: VQA metrics are not mixed with other metrics")

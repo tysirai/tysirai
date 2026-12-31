@@ -79,7 +79,8 @@ datasets:
 1. `data.train` is the official training split. It changes no score and is not in the identity of
    the protocol.
 2. `lacks` names, by label, the classes that a dataset does not have. A missing class that is not
-   named is an error, and so is a named class that the dataset has.
+   named is an error, and so is a named class that the dataset has. It is only for a label with one
+   class per sample; with several labels per sample, a label of -1 is not scored (Section 12).
 3. The datasets share the inputs, the label, the output of the model, the prefix and the metrics;
    a difference is an error. Each has one test set: folds are refused.
 4. With several labels in `target`, each has a protocol of its own, `face/people-age@v1` of

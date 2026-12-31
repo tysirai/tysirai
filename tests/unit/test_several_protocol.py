@@ -278,6 +278,20 @@ def test_a_protocol_file_without_the_new_keys_does_not_change() -> None:
     assert "lacks" not in plan.identity()["datasets"][0]
 
 
+def test_only_a_label_with_one_class_per_sample_lacks_classes() -> None:
+    entry = {"name": "A", "dataset": "me/a@v1", "split": "test", "group": "g", "lacks": ["Mass"]}
+    with pytest.raises(ProtocolError, match="lacks: only for a label with one class per sample"):
+        Protocol.parse(
+            {
+                "protocol": "protocol/2", "name": "cxr/both", "version": "v1", "title": "t",
+                "task": "t", "primary": "auroc_mean", "inputs": {"images": "image"},
+                "target": "findings", "prediction": "multilabel:probs", "metrics": ["auroc_mean"],
+                "multilabel": {"classes": ["Hernia", "Mass"]}, "preprocessing": "none",
+                "groups": {"g": {"title": "g"}}, "datasets": [entry],
+            }
+        )  # fmt: skip
+
+
 def test_the_official_training_split_of_one_dataset(ages: dict[str, Any]) -> None:
     d = tysirai.open_dataset("me/a@v1")
     make: dict[str, Any] = {"inputs": {"images": "image"}, "target": "age", **AGE}
