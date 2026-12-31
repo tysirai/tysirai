@@ -142,6 +142,9 @@ card is undisclosed, a training dataset has another name and may hold the test i
 the model ([training](../guides/training.md), Section 5); it is `null` for a model that TysirAI did
 not train. The board page writes "one seed" in the "Training data" column of a row with a single
 one: the interval of such a row holds the noise of the test samples, not that of the training.
+`input` says what the encoder sees of an image, read from its graph: `{"pixels": 224, "view":
+"center crop"}`. A row has it when its graph has one of the preprocessing nodes that the build
+knows (`_INPUTS`). The page of the retina boards shows it as a column (`showInput` in `config.js`).
 
 `made_with` lists what changes predictions and is not in the run id: `device` (the type, for
 example `cuda`), `torch`, `precision` (the dtype of the weights, and the `torch.autocast` if there

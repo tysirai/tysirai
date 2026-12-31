@@ -31,6 +31,7 @@ const row = (model, primary, values) => ({
   datasets: { X: { n: 103, ...values } },
   complexity: { parameters: 23561152, flops: null, weights_bytes: 98472264 },
   training: ["tysirai/IDRiD-Grading@v1"], test_overlap: null,
+  input: { pixels: 512, view: "full frame" },
 });
 const url = () => B.fileUrl("live", "board.json");
 let t = B.table(board("retina/idrid-dr@v1", "IDRiD", "tysirai/IDRiD-Grading@v1"),
@@ -38,6 +39,13 @@ let t = B.table(board("retina/idrid-dr@v1", "IDRiD", "tysirai/IDRiD-Grading@v1")
 assert.ok(t.headers.includes("Quadratic kappa (%)") && t.headers.includes("Macro F1 (%)"));
 assert.strictEqual(t.headers.length, new Set(t.headers).size);
 assert.strictEqual(t.rows[0][t.headers.indexOf("Quadratic kappa (%)")].text, "77.40");
+assert.strictEqual(t.rows[0].length, t.headers.length);
+assert.strictEqual(t.rows[0][t.headers.indexOf("Input")].text, "512 px, full frame");
+const older = { ...row("tysirai/FLAIR-IDRiD-DR", 0.774, grades), input: undefined };
+const before = B.table(board("retina/idrid-dr@v1", "IDRiD", "tysirai/IDRiD-Grading@v1"),
+  [older], false);
+assert.ok(!before.headers.includes("Input"));  // a snapshot built before the field
+assert.strictEqual(before.rows[0].length, before.headers.length);
 assert.ok(url().includes("/tysirai/Retina-IDRiD-DR-Leaderboard-results/"));
 globalThis.SPACE = dme;  // what the Board selector does
 assert.ok(url().includes("/tysirai/Retina-IDRiD-DME-Leaderboard-results/"));

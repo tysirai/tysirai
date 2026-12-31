@@ -116,6 +116,12 @@ function modelCell(row) {
   return { text: row.model.split("/").pop() + mark, href: `${HUB}/${row.model}` };
 }
 
+/** What the encoder of a row sees of an image (`input`, read from its graph). */
+function inputCell(row) {
+  if (!row.input) return { text: "" };
+  return { text: `${row.input.pixels} px, ${row.input.view}`, value: row.input.pixels };
+}
+
 /** The training datasets of a row (`training` of board rows built since #318), and that TysirAI
  * trained it with one seed only (`seeds`): its interval does not hold the noise of the training. */
 function trainingCell(row) {
@@ -293,10 +299,11 @@ function table(board, rows, everyDataset) {
   const typed = rows.some((r) => r.type !== undefined);
   const trained = rows.some((r) => r.training !== undefined);
   const made = rows.some((r) => r.made_with !== undefined);
-  const { metric, primaryTitle, averageColumns } = space();
+  const { metric, primaryTitle, averageColumns, showInput } = space();
+  const sized = showInput && rows.some((r) => r.input);
   const headers = [
-    "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []), primaryTitle,
-    ...(ci ? [ci] : []),
+    "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []),
+    ...(sized ? ["Input"] : []), primaryTitle, ...(ci ? [ci] : []),
     ...groups.map(groupTitle), ...datasets,
     ...averageColumns.map((c) => c.title), "Parameters (M)", "GFLOPs", "Size (MB)", "Year",
     "Paper", "License", ...(trained ? ["Training data"] : []),
@@ -310,6 +317,7 @@ function table(board, rows, everyDataset) {
       ...(ci ? [{ text: group === null ? "" : String(group), value: group ?? undefined }] : []),
       modelCell(r),
       ...(typed ? [{ text: typeTitle(typeOf(r)) }] : []),
+      ...(sized ? [inputCell(r)] : []),
       num(asShown(r.primary)),
       ...(ci ? [ciCell(r)] : []),
       ...groups.map((g) => num(asShown((r.groups[g] || {})[metric]))),
