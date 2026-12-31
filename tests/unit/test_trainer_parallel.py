@@ -177,6 +177,24 @@ def test_two_processes_give_the_steps_of_one(tmp_path: Path, changes: dict[str, 
     assert names == ["step-000000006", "step-000000012"]
 
 
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+@pytest.mark.parametrize("change", ["class_weight", "sample"])
+def test_two_processes_balance_the_classes_as_one(tmp_path: Path, change: str) -> None:
+    import torch.distributed as dist
+
+    if not dist.is_available() or not dist.is_gloo_available():
+        pytest.skip("torch.distributed with gloo is not available")
+    made = _recipe(tmp_path).model_dump(mode="json")
+    changes: dict[str, Any] = (
+        {"loss": {**made["loss"], "class_weight": [1.0, 6.0]}}  # the parts have other sums
+        if change == "class_weight"
+        else {"data": {**made["data"], "sample": "balanced"}}
+    )
+    train(_recipe(tmp_path, **changes), tmp_path / "one", data=_rows(), device="cpu")
+    _spawn(tmp_path, "two", {**changes, "device_batch_size": 1}, {})
+    _same_run(tmp_path / "one", tmp_path / "two")
+
+
 two_gpus = pytest.mark.skipif(
     not torch.cuda.is_available() or torch.cuda.device_count() < 2,
     reason="FSDP2 under accelerate shards on GPUs: two are needed",
