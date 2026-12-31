@@ -162,6 +162,8 @@ step on the first rows and validates, in a temporary folder that is removed: a w
 compared with the size of all the checkpoints that the run will leave (Section 3). Then every target of the training and validation rows is
 compared with the loss and the model (`targets`), as a run does at its first step (Section 1, item 3).
 With `data.filter_targets` this check is left out, since the rows that do not fit are dropped.
+For a split with `ids`, the check says how many of its rows are kept (`ids`), and `training rows` gives
+their total and the number of epochs.
 
 1. Each check is `ok`, `warn`, `fail` or `not checked`. Exit code 1 when one failed. A check that
    could not be made is counted at the end and does not change the exit code. `--json` gives the
