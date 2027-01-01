@@ -42,9 +42,9 @@ from tysirai.hosts.integrity import (
     remove_damaged,
     sha256_file,
 )
+from tysirai.hosts.names import COMMIT
 
 __all__ = [
-    "COMMIT",
     "HuggingFaceRepositories",
     "OutsideError",
     "fetch_outside",
@@ -52,8 +52,6 @@ __all__ = [
     "weight_files",
 ]
 
-COMMIT = re.compile(r"[0-9a-f]{40}")
-"""A full commit SHA: the only revision that fixes the files of a repository."""
 _NAME = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
 _SETTINGS = (".json", ".txt", ".jinja")
 WEIGHTS = "model.safetensors"

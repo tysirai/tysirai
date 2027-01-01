@@ -18,7 +18,7 @@ from __future__ import annotations
 import json
 import re
 import tempfile
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -31,11 +31,28 @@ from tysirai.nodes.heads import LinearHead
 from tysirai.nodes.hub import DTYPES
 from tysirai.nodes.images import _outputs
 
-__all__ = ["LibraryClassifier", "LibraryEncoder", "LibraryImages", "class_names"]
+__all__ = [
+    "LibraryClassifier",
+    "LibraryEncoder",
+    "LibraryImages",
+    "MissingWeightsError",
+    "class_names",
+    "image_processor",
+    "plain_settings",
+    "processor_backend",
+]
 
 LIBRARIES = ("timm", "transformers")
 BACKENDS = ("torchvision", "pil")
 _PLACEHOLDER = re.compile(r"LABEL_\d+")
+
+
+class MissingWeightsError(ValueError):
+    """The files have no weights for a part of the network."""
+
+    def __init__(self, names: list[str]) -> None:
+        super().__init__(f"the files have no weights for {names[:4]} of this network")
+        self.names = names
 
 
 def class_names(library: str, settings: Mapping[str, Any]) -> list[str] | None:
@@ -60,10 +77,19 @@ def _check_library(library: str) -> str:
     return library
 
 
-def _plain(settings: Mapping[str, Any]) -> dict[str, Any]:
+def plain_settings(settings: Mapping[str, Any]) -> dict[str, Any]:
     """Settings as JSON gives them back: lists for tuples, numbers for the modes of PIL."""
     found: dict[str, Any] = json.loads(json.dumps(dict(settings), default=int))
     return found
+
+
+def processor_backend(processor: Any) -> str:
+    """The backend of an image processor of `transformers`."""
+    names = {base.__name__ for base in type(processor).__mro__}
+    for name, backend in (("TorchvisionBackend", "torchvision"), ("PilBackend", "pil")):
+        if name in names:
+            return backend
+    raise ValueError(f"{type(processor).__name__} has no backend that is known here")
 
 
 @register_node("cls.LibraryImages@1")
@@ -90,13 +116,13 @@ class LibraryImages(Node):
         if library == "timm" and backend != "pil":
             raise ValueError("backend: the transforms of timm work on PIL images, so it is 'pil'")
         self.settings, self.backend = dict(settings), backend
-        self._apply: Any = None
+        self._made: Any = None
 
     def _prepare(self) -> Any:
-        if self._apply is None:
+        if self._made is None:
             timm = self.library == "timm"
-            self._apply = self._timm() if timm else self._transformers()
-        return self._apply
+            self._made = self._timm() if timm else self._transformers()
+        return self._made
 
     def _timm(self) -> Any:
         from timm.data import create_transform
@@ -106,8 +132,8 @@ class LibraryImages(Node):
 
     def _transformers(self) -> Any:
         processor = image_processor(self.settings, self.backend)
-        now = _plain(processor.to_dict())
-        wanted = _plain(self.settings)
+        now = plain_settings(processor.to_dict())
+        wanted = plain_settings(self.settings)
         if other := sorted(k for k in now.keys() | wanted.keys() if now.get(k) != wanted.get(k)):
             k = other[0]
             raise ValueError(
@@ -139,13 +165,19 @@ def _picture(image: torch.Tensor) -> Any:
     return Image.fromarray(image.permute(1, 2, 0).numpy())
 
 
-def image_processor(settings: Mapping[str, Any], backend: str) -> Any:
-    """The image processor of `transformers` with these settings, without code of a repository."""
+def image_processor(
+    settings: Mapping[str, Any], backend: str, model_type: str | None = None
+) -> Any:
+    """The image processor of `transformers` with these settings, without code of a repository.
+    Older files do not name their class: then `model_type` of the `config.json` gives it."""
     from transformers import AutoImageProcessor
 
     with tempfile.TemporaryDirectory() as folder:  # the public way in: a folder with the file
-        text = json.dumps(_plain({k: v for k, v in settings.items() if k != "auto_map"}))
+        text = json.dumps(plain_settings({k: v for k, v in settings.items() if k != "auto_map"}))
         (Path(folder) / "preprocessor_config.json").write_text(text, encoding="utf-8")
+        if model_type is not None:
+            text = json.dumps({"model_type": model_type})
+            (Path(folder) / "config.json").write_text(text, encoding="utf-8")
         return AutoImageProcessor.from_pretrained(
             folder, backend=backend, local_files_only=True, trust_remote_code=False
         )
@@ -226,7 +258,12 @@ class _Library(Node):
         have is an error, where the library would draw it at random."""
         if self.library == "timm":
             net = self._network()
-            net.load_state_dict(self._kept(_tensors(folder)), strict=True)
+            given = self._kept(_tensors(folder, self.source["files"]))
+            missing, other = net.load_state_dict(given, strict=False)
+            if missing:
+                raise MissingWeightsError(sorted(missing))
+            if other:
+                raise ValueError(f"the files have weights that this network has not: {other[:4]}")
             return net.float().eval()
         net, about = self._auto().from_pretrained(
             str(folder),
@@ -238,9 +275,18 @@ class _Library(Node):
             **self._options(),
         )
         if lost := sorted([*about["missing_keys"], *(str(k[0]) for k in about["mismatched_keys"])]):
-            raise ValueError(f"the files have no weights for {lost[:4]} of this network")
+            raise MissingWeightsError(lost)
         found: torch.nn.Module = net.float().eval()
         return found
+
+    def take(self, folder: Path) -> None:
+        """Read the weights from `folder`, which is known to hold the files of `source`."""
+        with torch.inference_mode(False):  # normal tensors, even when called for inference
+            net = self.read(folder)
+        if self.net is not None:
+            self.net.load_state_dict(net.state_dict())
+        else:
+            object.__setattr__(self, "_loaded", net)
 
     def _kept(self, tensors: dict[str, torch.Tensor]) -> dict[str, torch.Tensor]:
         """The tensors of a timm file that this network reads."""
@@ -260,8 +306,7 @@ class _Library(Node):
                     raise IntegrityError(
                         f"{found.repo}@{found.commit}: {name} is not the file of this graph"
                     )
-            with torch.inference_mode(False):  # normal tensors, even when called for inference
-                object.__setattr__(self, "_loaded", self.read(folder))
+            self.take(folder)
         loaded = self._loaded
         assert loaded is not None
         if next(loaded.parameters()).device != self.anchor.device:
@@ -293,13 +338,13 @@ def _config(settings: Mapping[str, Any]) -> Any:
     return AutoConfig.for_model(**kept)
 
 
-def _tensors(folder: Path) -> dict[str, torch.Tensor]:
-    """The tensors of every weight file of a folder."""
+def _tensors(folder: Path, files: Iterable[str]) -> dict[str, torch.Tensor]:
+    """The tensors of the weight `files` of a folder."""
     from safetensors.torch import load_file
 
     found: dict[str, torch.Tensor] = {}
-    for path in sorted(folder.glob("*.safetensors")):
-        found.update(load_file(path))
+    for name in files:
+        found.update(load_file(folder / name))
     return found
 
 
@@ -369,6 +414,19 @@ class LibraryEncoder(_Library):
         from transformers import AutoModel
 
         return AutoModel
+
+    def has_pool(self) -> bool:
+        """Whether the network gives the output that `pool` names."""
+        if self.library == "timm":
+            return True
+        net: Any = self.load()
+        if self.pool == "token":
+            return any(name.endswith("cls_token") for name in net.state_dict())
+        size = net.config.image_size if hasattr(net.config, "image_size") else 224
+        height, width = size if isinstance(size, (list, tuple)) else (size, size)
+        with torch.inference_mode():
+            found = net(pixel_values=torch.zeros(1, 3, height, width, device=self.anchor.device))
+        return getattr(found, "pooler_output", None) is not None
 
     def _options(self) -> dict[str, Any]:
         return {"add_pooling_layer": False} if self.pool == "token" else {}

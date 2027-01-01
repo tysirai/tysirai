@@ -5,6 +5,7 @@ addresses:
 
 - `tysirai/CRNN-STR@v1`: organization, name and a frozen version;
 - `tysirai/CRNN-STR@latest` or `tysirai/CRNN-STR`: the latest version (resolved, then recorded);
+- `google/vit-base-patch16-224@<full commit>`: a repository of another library;
 - `hf://org/repo[@revision]` and `file:///path`: explicit addresses, for one-off use.
 
 Built on: re (standard library).
@@ -21,6 +22,8 @@ from typing import Literal
 _PART = r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,94}[A-Za-z0-9])?"
 _LOGICAL = re.compile(rf"(?P<org>{_PART})/(?P<name>{_PART})(?:@(?P<version>[^@/\s]+))?")
 _VERSION = re.compile(r"v[1-9][0-9]*")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+"""A full commit SHA: the only revision that fixes the files of a repository."""
 _PATH = re.compile(r"[/.~\\]|[A-Za-z]:[/\\]|[^/\\]*[/\\][^/\\]*[/\\]")  # what a path starts with
 _HF = re.compile(rf"hf://(?P<org>{_PART})/(?P<name>{_PART})(?:@(?P<rev>[^@\s]+))?")
 
@@ -126,8 +129,12 @@ def parse_ref(text: str) -> Ref:
             f"invalid name {shown!r}; expected 'org/name', 'org/name@v1' or 'org/name@latest'{path}"
         )
     version = m["version"]
-    if version is not None and version != LATEST and not _VERSION.fullmatch(version):
-        raise RefError(f"{shown!r}: a version is 'v1', 'v2', ... or 'latest', got {version!r}")
+    fixed = version is None or version == LATEST or _VERSION.fullmatch(version)
+    if not fixed and not COMMIT.fullmatch(version or ""):
+        raise RefError(
+            f"{shown!r}: a version is 'v1', 'v2', ... or 'latest', or for a model of another "
+            f"library a full commit (40 characters 0 to 9 and a to f), got {version!r}"
+        )
     return Ref("logical", m["org"], m["name"], version)
 
 

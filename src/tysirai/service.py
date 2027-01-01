@@ -1378,13 +1378,14 @@ def evaluate(
     allow_withdrawn: bool = False,
     samples: Path | None = None,
     backend: str | None = None,
+    task: str | None = None,
     progress: Say = None,
 ) -> dict[str, Any]:
     """Evaluate a model on a protocol; the run is written to the run store (or reused). Gives
     `id`, `reused`, `path` and `metrics`, or `complete: false` for a shard of a run not complete
     yet. A withdrawn dataset is refused unless `allow_withdrawn`. `samples` is the folder of the
     samples of a generation protocol (`tysirai sample`), kept after the run. `backend` is the
-    build of the model, by default the one of its card."""
+    build of the model, by default the one of its card; `task` is that of `tysirai.load`."""
     _check_device(device)
     _check_positive(batch_size=batch_size, limit=limit)
     from tysirai.api import load
@@ -1409,9 +1410,11 @@ def evaluate(
         allowing_withdrawn(allow_withdrawn),
     ):
         model: Any = name
-        if backend is not None:
+        if backend is not None or task is not None:
             load_protocol(protocol)  # refused before the model is downloaded
-            model = load(name, trust_code=trust_code, overrides=overrides, backend=backend)
+            model = load(
+                name, trust_code=trust_code, overrides=overrides, backend=backend, task=task
+            )
             overrides = None  # they are in the model
         run = run_evaluation(
             model, protocol, device=device, batch_size=batch_size, limit=limit,

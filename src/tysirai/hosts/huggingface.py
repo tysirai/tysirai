@@ -131,6 +131,10 @@ class HuggingFaceHost:
         self._models: list[str] | None = None  # the public models of the namespace, on a miss
         self._models_lock = threading.Lock()
 
+    def serves(self, org: str) -> bool:
+        """Whether the names of `org` belong to this host."""
+        return org.casefold() == self.namespace.casefold()  # the Hub takes any case
+
     def _check_repo(self, repo: str) -> None:
         org, sep, name = repo.partition("/")
         if not sep or not name or "/" in name:
@@ -139,8 +143,7 @@ class HuggingFaceHost:
             miss = NotFoundError(f"host {self.name!r} serves {self.namespace!r}, not {org!r}")
             miss.note = (
                 f"; {self.name!r} serves only the TysirAI models of {self.namespace!r}, and a "
-                "model of another library must first be wrapped as a node: "
-                "https://tysirai.com/docs/guides/adding-a-model/"
+                f"model of another library has no versions: write {repo} or {repo}@<full commit>"
             )
             raise miss
 
