@@ -14,7 +14,7 @@ import tysirai.packs.age  # the age tags
 import tysirai.packs.face  # noqa: F401  (the box tags)
 from tysirai.catalog.cards import DatasetCard
 from tysirai.catalog.scanner import Registry, scan
-from tysirai.core.compose import compose
+from tysirai.core.compose import compose, open_local
 from tysirai.core.graph import GraphError
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
@@ -215,6 +215,36 @@ def test_an_oracle_needs_a_field_of_the_samples_and_an_output_of_the_default(
     with pytest.raises(Exception) as caught:
         compose(literal)
     assert "default component" not in str(caught.value)
+
+
+def test_an_oracle_reads_no_weights_of_the_component_it_replaces(
+    env: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai
+    from tysirai import api
+    from tysirai.hosts.filesystem import FilesystemHost
+
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
+    host.publish(tmp_path / "detector", "lab/Find", "v1")
+    oracle = {"detector": "oracle:face:boxes=box"}
+    whole = compose(stack(env["detector"]), open_local, slots=oracle)  # opens the component
+    (tmp_path / "detector" / "model.safetensors").unlink()
+
+    def refused(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the component was opened with its weights")
+
+    monkeypatch.setattr(api, "load", refused)
+    monkeypatch.setattr(host, "fetch", refused)
+    of_folder = compose(stack(env["detector"]), slots=oracle)
+    of_host = tysirai.build(stack("lab/Find@v1"), slots=oracle, hosts=[host])
+    assert of_folder.document == whole.document  # so the record of a run is the same
+    assert of_folder.document.nodes == of_host.document.nodes
+    assert of_folder.components == of_host.components == {"det": "oracle:face:boxes=box"}
+    assert of_folder.oracle_nodes == {"det"} and of_folder.component_provenance == {}
+    with pytest.raises(GraphError, match="no output 'face:scores'"):
+        tysirai.build(
+            stack("lab/Find@v1"), slots={"detector": "oracle:face:scores=box"}, hosts=[host]
+        )
 
 
 def test_only_the_caller_chooses_an_oracle_and_no_truth_is_left_after_a_failure(

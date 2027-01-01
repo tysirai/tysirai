@@ -194,6 +194,7 @@ def build(
         lambda name: load(name, hosts=hosts, trust_code=trust_code),
         slots=slots,
         trust_code=trust_code,
+        open_document=lambda name: read_graph(name, hosts=hosts),
     )
 
 
