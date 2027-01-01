@@ -32,7 +32,7 @@ import os
 import re
 import shutil
 import uuid
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -48,9 +48,11 @@ from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import (
     HOST_MANIFEST,
     IntegrityError,
+    absent_files,
     check_bytes,
     check_files,
     check_relative,
+    chosen,
     commit_folder,
     manifest,
 )
@@ -118,8 +120,9 @@ class FilesystemHost:
         assert data is not None  # listed versions have a manifest
         return Resolved(repo, version, self.name, None, dict(data["files"]))
 
-    def fetch(self, resolved: Resolved) -> Path:
-        """Copy a version into the local cache (once) and check every checksum.
+    def fetch(self, resolved: Resolved, files: Collection[str] | None = None) -> Path:
+        """Copy a version, or only its `files`, into the local cache (once) and check every
+        checksum.
 
         Every path of the manifest is checked before anything is written: absolute paths,
         `..` and paths that leave the cache folder are rejected.
@@ -127,10 +130,12 @@ class FilesystemHost:
         for rel in resolved.files:
             check_relative(rel)
         target = self.cache / resolved.repo / resolved.version
+        wanted = chosen(resolved.files, files)
         if target.is_dir():
             try:
-                check_files(target, resolved.files)
-                return target
+                wanted = absent_files(target, wanted)
+                if not wanted:
+                    return target
             except IntegrityError:
                 shutil.rmtree(target)  # a damaged cache entry is fetched again
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -139,14 +144,14 @@ class FilesystemHost:
         try:
             root = tmp.resolve()
             src = f"{self._repo_dir(resolved.repo)}/{resolved.version}"
-            for rel in resolved.files:
+            for rel in wanted:
                 dest = (tmp / rel).resolve()
                 if root not in dest.parents:
                     raise IntegrityError(f"{rel!r} leaves the cache folder")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 self.fs.get_file(f"{src}/{rel}", str(dest))
-            check_files(tmp, resolved.files)
-            commit_folder(tmp, target, resolved.files)
+            check_files(tmp, wanted)
+            commit_folder(tmp, target, wanted)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise

@@ -119,12 +119,15 @@ def weights_hash(model: torch.nn.Module) -> str:
 
 
 def model_identity(model: GraphModel) -> dict[str, str]:
-    """What identifies a model in a run: its graph and the bytes of its weights, and the
-    exported file that runs in place of its network, if any."""
+    """What identifies a model in a run: its graph and the bytes of its weights, and, if any, the
+    files of its nodes, the exported file that runs in place of its network, and its build when
+    that is not the PyTorch one."""
     document = json.loads(model.document.to_json())
     return {
         "graph": canonical_hash(document),
         "weights": weights_hash(model),
+        **({"files": canonical_hash(files)} if (files := model.node_files()) else {}),
+        **({"backend": model.backend} if model.backend != "torch" else {}),
         **({"export": model.export["sha256"]} if model.export else {}),
     }
 
@@ -1650,7 +1653,8 @@ def prefix_cache(
             "files": [[rel, sha] for src in srcs for rel, sha in src.files.items()],
         }
     types = {name: b.node_type.name for name, b in before.model.graph.nodes.items()}
-    weights = weights_hash(before.model)
+    bytes_of = {k: v for k, v in model_identity(before.model).items() if k != "graph"}
+    weights = bytes_of["weights"] if len(bytes_of) == 1 else canonical_hash(bytes_of)
     return PrefixCache(prefix_key(before.document, types, reads, data, device, weights=weights))
 
 

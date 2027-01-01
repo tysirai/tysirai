@@ -372,7 +372,7 @@ def rebuild(
     folder, out = Path(folder), Path(out)
     if out.resolve() == folder.resolve() or folder.resolve() in out.resolve().parents:
         raise ValueError(f"{out}: write the weights outside the model folder")
-    card = check_card(folder, trust_code=trust_code)
+    card = check_card(folder, trust_code=trust_code, partial=True)
     build = card.build(backend)
     spec, folder = build.rebuild, build_folder(folder, card, backend)
     if build.kind != "rebuild" or spec is None:

@@ -36,7 +36,7 @@ import shutil
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -61,9 +61,11 @@ from tysirai.hosts.exporters.huggingface import README_NAME, export_readme
 from tysirai.hosts.integrity import (
     HOST_MANIFEST,
     IntegrityError,
+    absent_files,
     check_bytes,
     check_files,
     check_relative,
+    chosen,
     commit_folder,
     manifest,
 )
@@ -315,16 +317,25 @@ class HuggingFaceHost:
             raise IntegrityError(f"{repo}@{version}: the cached record is not complete")
         return found
 
-    def fetch(self, resolved: Resolved) -> Path:
-        """Download the files of a version into our cache (once) and check their checksums."""
+    def fetch(self, resolved: Resolved, files: Collection[str] | None = None) -> Path:
+        """Download the files of a version, or only `files`, into our cache (once) and check
+        their checksums."""
         self._check_repo(resolved.repo)
         for rel in resolved.files:
             check_relative(rel)
         target = self.cache / resolved.repo / resolved.version
+        wanted = chosen(resolved.files, files)
         if target.is_dir():
             try:
-                check_files(target, resolved.files)
-                return target
+                absent = absent_files(target, wanted)
+                if not absent:
+                    return target
+                if self._offline():
+                    raise IntegrityError(
+                        f"{resolved.repo}@{resolved.version}: {min(absent)} is missing in the "
+                        "cache and HF is offline"
+                    )
+                wanted = absent
             except IntegrityError:
                 if self._offline():
                     raise
@@ -338,7 +349,7 @@ class HuggingFaceHost:
                 self.api.snapshot_download(
                     resolved.repo,
                     revision=resolved.revision,
-                    allow_patterns=[_literal(p) for p in (*resolved.files, MANIFEST)],
+                    allow_patterns=[_literal(p) for p in (*wanted, MANIFEST)],
                     local_dir=str(tmp),
                     **self._type,
                 )
@@ -346,13 +357,13 @@ class HuggingFaceHost:
                 if extra.is_dir() or extra.name == MANIFEST:
                     continue
                 rel = extra.relative_to(tmp).as_posix()
-                if rel not in resolved.files:
+                if rel not in wanted:
                     extra.unlink()
-            check_files(tmp, resolved.files)
+            check_files(tmp, wanted)
             _write_manifest(tmp / MANIFEST, resolved.version, resolved.files, resolved.revision)
             for leftover in tmp.glob(".cache"):
                 shutil.rmtree(leftover, ignore_errors=True)
-            commit_folder(tmp, target, resolved.files)
+            commit_folder(tmp, target, wanted)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise

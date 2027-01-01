@@ -40,6 +40,7 @@ from tysirai.hosts.base import FileReader, Resolved, Store
 from tysirai.hosts.config import cache_dir, check_publisher
 from tysirai.hosts.names import LATEST, Ref, RefError, check_version, parse_ref
 from tysirai.models.cards import (
+    BACKENDS,
     CARD_NAME,
     ModelCard,
     Rebuild,
@@ -62,13 +63,16 @@ class UnpinnedVersionWarning(UserWarning):
     """A name without a version was resolved to the latest version."""
 
 
-def fetch(name: str, *, hosts: Sequence[Store] | None = None) -> tuple[Path, Resolved | None]:
+def fetch(
+    name: str, *, hosts: Sequence[Store] | None = None, backend: str | None = None
+) -> tuple[Path, Resolved | None]:
     """Local folder of a published item, and the version it was resolved to.
 
     `hosts` replaces the configured hosts (for tests and scripts). The resolved version is
-    `None` for a `file://` address, which has no version.
+    `None` for a `file://` address, which has no version. Of a model with several builds, only
+    `backend` is downloaded, by default the one of its card.
     """
-    folder, resolved, _ = _fetch(name, hosts, stacklevel=3)
+    folder, resolved, _ = _fetch(name, hosts, backend, stacklevel=3)
     return folder, resolved
 
 
@@ -95,7 +99,7 @@ def load(
     is loaded. The `file://` address of a checkpoint of `tysirai train`
     (`<out>/checkpoints/step-<N>`) gives the model at that step.
     """
-    folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
+    folder, resolved, pinned = _fetch(name, hosts, backend, stacklevel=3)
     if resolved is None:
         from tysirai.train.progress import is_checkpoint, load_checkpoint_model
 
@@ -150,7 +154,7 @@ def read_graph(
         if isinstance(store, FileReader):
             data = read_config(store, resolved, backend)
         else:
-            folder = store.fetch(resolved)
+            folder = fetch_build(store, resolved, backend)
     if folder is not None:
         data = (build_folder(folder, folder_card(folder), backend) / CONFIG_NAME).read_bytes()
     return load_document(parse_raw(data, CONFIG_NAME))
@@ -200,12 +204,14 @@ def build(
     slots: Mapping[str, str] | None = None,
     hosts: Sequence[Store] | None = None,
     trust_code: bool = False,
+    backend: str | None = None,
 ) -> GraphModel:
     """A model from a graph document (a file or a mapping). Its sub-graph nodes (stacks of
     published components) are loaded with `load` and inlined, and `slots`
     fills or replaces the components named by the slots of the document. Its modules
     (`tysirai.modules`) are inlined first. A stack with components is in evaluation mode, as
     `load` gives them; a graph without components has new weights and is in training mode.
+    `backend` is the build of every component, as for `load`; one that lacks it is an error.
 
     Unless `trust_code=True`, the document and every component may name only registered node
     types and plain `torch.nn` classes (`UntrustedCodeError` otherwise).
@@ -217,10 +223,10 @@ def build(
     doc, _ = expand(load_document(source if not isinstance(source, Mapping) else dict(source)))
     return compose(
         doc,
-        lambda name: load(name, hosts=hosts, trust_code=trust_code),
+        lambda name: load(name, hosts=hosts, trust_code=trust_code, backend=backend),
         slots=slots,
         trust_code=trust_code,
-        open_document=lambda name: read_graph(name, hosts=hosts),
+        open_document=lambda name: read_graph(name, hosts=hosts, backend=backend),
     )
 
 
@@ -244,7 +250,7 @@ def rebuild_model(
     folder. `load` then finds them."""
     from tysirai.models.remap import rebuild
 
-    folder, resolved, _ = _fetch(name, hosts, stacklevel=3)
+    folder, resolved, _ = _fetch(name, hosts, backend, stacklevel=3)
     card = folder_card(folder)
     if resolved is None or card is None or card.build(backend).kind != "rebuild":
         raise ValueError(f"{name}: not a published rebuild model")
@@ -362,8 +368,19 @@ def resolve_ref(ref: Ref, hosts: Sequence[Store] | None = None) -> tuple[Store, 
     return resolver.resolve(ref.repo, ref.version, stores)
 
 
+def fetch_build(store: Store, resolved: Resolved, backend: str | None = None) -> Path:
+    """Local folder of a model version with the files that its builds share and those of one
+    build (default: the one of its card)."""
+    shared = [f for f in resolved.files if not f.startswith(f"{BACKENDS}/")]
+    if len(shared) == len(resolved.files):
+        return store.fetch(resolved)
+    card = folder_card(store.fetch(resolved, shared))
+    prefix = build_prefix(card, backend)
+    return store.fetch(resolved, [*shared, *(f for f in resolved.files if f.startswith(prefix))])
+
+
 def _fetch(
-    name: str, hosts: Sequence[Store] | None, *, stacklevel: int
+    name: str, hosts: Sequence[Store] | None, backend: str | None = None, *, stacklevel: int
 ) -> tuple[Path, Resolved | None, str]:
     """Folder, resolved version, and the pinned name (`org/name@v1`, `hf://org/name@v1`)."""
     ref = parse_ref(name)
@@ -382,4 +399,4 @@ def _fetch(
             UnpinnedVersionWarning,
             stacklevel=stacklevel,
         )
-    return store.fetch(resolved), resolved, pinned
+    return fetch_build(store, resolved, backend), resolved, pinned

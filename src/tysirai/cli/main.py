@@ -317,11 +317,17 @@ def models_get(
     name: Annotated[
         str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1, or an hf:// address.")
     ],
+    backend: Annotated[
+        str | None,
+        typer.Option(
+            help="Build of the model to download: torch, onnx, ... (default: the one of its card)."
+        ),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Download a model into the local cache; print its folder and resolved version."""
     try:
-        result = service.models_get(name)
+        result = service.models_get(name, backend=backend)
     except ServiceError as exc:
         _fail(exc)
     _warn(result.pop("warnings"))  # printed after the download, so they are not lost in its output
@@ -364,11 +370,15 @@ def models_check(
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
+    backend: Annotated[
+        str | None,
+        typer.Option(help="Build of the model: torch, onnx, ... (default: the one of its card)."),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Run a model on its fidelity set; exit with 1 and list the outputs that differ."""
     try:
-        result = service.models_check(name, trust_code=trust_code, weights=weights)
+        result = service.models_check(name, trust_code=trust_code, weights=weights, backend=backend)
     except ServiceError as exc:
         _fail(exc)
     _warn(result.pop("warnings"))
@@ -855,6 +865,10 @@ def evaluate_command(
             "last completes the run."
         ),
     ] = None,
+    backend: Annotated[
+        str | None,
+        typer.Option(help="Build of the model: torch, onnx, ... (default: the one of its card)."),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
     allow_withdrawn: Annotated[
         bool,
@@ -890,7 +904,7 @@ def evaluate_command(
                 for found in service.check_evaluation(
                     name, one, device=device, batch_size=batch_size, limit=limit,
                     trust_code=trust_code, datasets=names, overrides=overrides or None,
-                    allow_withdrawn=allow_withdrawn,
+                    allow_withdrawn=allow_withdrawn, backend=backend,
                 )
             ]  # fmt: skip
             _print_checks(checks, as_json)
@@ -899,7 +913,7 @@ def evaluate_command(
                 name, one, device=device, batch_size=batch_size, limit=limit,
                 trust_code=trust_code, progress=say,
                 datasets=names, overrides=overrides or None, shard=part,
-                allow_withdrawn=allow_withdrawn, samples=samples,
+                allow_withdrawn=allow_withdrawn, samples=samples, backend=backend,
             )
             for one in targets
         ]  # fmt: skip
@@ -1319,6 +1333,12 @@ def run_command(
             "read as JSON when it parses, else as text. Repeatable.",
         ),
     ] = None,
+    backend: Annotated[
+        str | None,
+        typer.Option(
+            help="Build of every model of the graph: torch, onnx, ... (default: that of its card)."
+        ),
+    ] = None,
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
@@ -1349,7 +1369,7 @@ def run_command(
         counts = service.run(
             pipeline, stream=stream, device=device, overrides=_overrides(set_args),
             slots=slots, trust_code=trust_code, commands=sys.stdin if stream else None,
-            do=do or [], place=placement,
+            do=do or [], place=placement, backend=backend,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)

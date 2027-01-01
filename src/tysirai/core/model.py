@@ -25,6 +25,7 @@ import inspect
 import json
 import os
 import re
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -35,6 +36,7 @@ from torch import nn
 
 from tysirai.core.executor import Executor
 from tysirai.core.graph import Graph
+from tysirai.core.node import has_files
 from tysirai.core.registry import REGISTRY, Registry
 from tysirai.core.schema import CURRENT_SCHEMA, GraphDocument, load_document
 from tysirai.core.versions import parse_type_name
@@ -167,6 +169,13 @@ class GraphModel(nn.Module):
                 written.add(place)
                 names.append(name)
         return names
+
+    def node_files(self) -> dict[str, str]:
+        """The files of the nodes with their SHA-256, which the state dict does not cover."""
+        if not any(has_files(self.executor.node(n)) for n in self.executor.keys):
+            return {}
+        with tempfile.TemporaryDirectory() as folder:
+            return {n: _sha256(Path(folder) / n) for n in self._save_node_files(Path(folder))}
 
     @classmethod
     def from_pretrained(

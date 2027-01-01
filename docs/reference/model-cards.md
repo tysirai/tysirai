@@ -132,7 +132,7 @@ files:                 # shared by all builds
 2. `made_from` is the build that a converted one comes from, and `max_abs_diff` its largest difference for each output on the fidelity set.
 3. Every build has the task and the interface of the card, and passes the same fidelity set.
 4. `layers: {made: false, reason: ...}` says why a build has no list of its layers.
-5. `tysirai.load(name)` takes the build of `default_backend`, and `tysirai.load(name, backend="onnx")` another one.
+5. `tysirai.load(name)` takes the build of `default_backend`, and `tysirai.load(name, backend="onnx")` another one. On the command line, `tysirai models get`, `models check`, `evaluate` and `run` have `--backend`. Only the build that is used is downloaded; a run of another build than `torch` is a run of its own.
 6. A card of the format 3 is read as one PyTorch build with its files at the root. Published models do not change, and a model with one build at the root is still written in this format.
 7. TysirAI 0.1.9 and older cannot read the format 4.
 

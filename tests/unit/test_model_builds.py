@@ -150,6 +150,67 @@ def test_each_reader_takes_the_build_that_is_named(
     assert torch.equal(stack(x=X)["cls:probs"], expected)
 
 
+def test_only_the_build_that_is_used_is_downloaded(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from typer.testing import CliRunner
+
+    from tysirai.cli.main import app
+    from tysirai.hosts import resolver
+
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
+    host.publish(folder, "lab/Toy", "v1")
+    monkeypatch.setattr(resolver, "open_hosts", lambda: [host])
+    cached = tmp_path / "cache/lab/Toy/v1/backends"
+
+    def call(*args: str) -> Any:
+        return CliRunner().invoke(app, [*args, "--json"])
+
+    assert call("models", "get", "lab/Toy@v1").exit_code == 0
+    assert [p.name for p in cached.iterdir()] == ["torch"]
+    assert check_card(cached.parent, partial=True).default_backend == "torch"
+    with pytest.raises(CardError, match="listed but missing"):
+        check_card(cached.parent)  # a folder to publish needs every build
+    assert call("models", "check", "lab/Toy@v1").exit_code == 0
+    assert call("models", "check", "lab/Toy@v1", "--backend", "onnx").exit_code == 1
+    assert sorted(p.name for p in cached.iterdir()) == ["onnx", "torch"]
+    (cached / "onnx/model.safetensors").unlink()
+    with pytest.raises(CardError, match=r"onnx/model\.safetensors: listed but missing"):
+        check_card(cached.parent, partial=True)  # a build that is there in part is an error
+    assert call("models", "get", "lab/Toy@v1", "--backend", "onnx").exit_code == 0
+    assert (cached / "onnx/model.safetensors").is_file()
+    wrong = call("models", "get", "lab/Toy@v1", "--backend", "jax")
+    assert wrong.exit_code != 0 and "no build 'jax'" in wrong.output
+
+
+def test_an_evaluation_and_a_stack_take_the_named_build(
+    folder: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai import service
+    from tysirai.eval import evaluator
+
+    name = f"file://{folder.as_posix()}"
+    seen: list[Any] = []
+    monkeypatch.setattr(evaluator, "evaluate", lambda model, *a, **k: seen.append(model))
+    service.evaluate(name, "toy")
+    service.evaluate(name, "toy", backend="onnx")
+    assert seen[0] == name and seen[1].backend == "onnx"  # the evaluator loads a plain name
+    with pytest.raises(service.ServiceError, match="no build 'jax'"):
+        service.evaluate(name, "toy", backend="jax")
+
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
+    host.publish(folder, "lab/Toy", "v1")
+    doc = {
+        "schema": "graph/1",
+        "inputs": {"x": "features"},
+        "nodes": {"toy": {"type": "graph", "source": "lab/Toy@v1", "inputs": {"x": "x"}}},
+        "outputs": {"cls:probs": "toy:cls:probs"},
+    }
+    found = tysirai.build(doc, hosts=[host], backend="onnx")(x=X)["cls:probs"]
+    assert torch.equal(found, seen[1](x=X)["cls:probs"])
+    assert not (tmp_path / "cache/lab/Toy/v1/backends/torch").exists()
+
+
 def test_a_rebuild_build_makes_its_weights_in_its_own_folder(
     tmp_path: Path, model: GraphModel
 ) -> None:

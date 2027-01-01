@@ -324,15 +324,16 @@ def check_model(
     from tysirai.models.cards import build_folder, check_card, folder_card
 
     folder = Path(name)
-    if not folder.is_dir():
-        folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
+    cached = not folder.is_dir()
+    if cached:
+        folder, resolved, pinned = _fetch(name, hosts, backend, stacklevel=3)
         if (
             resolved is not None
             and weights is None
             and check_model_files(resolved, folder_card(folder), backend)
         ):  # as `load`: made from the originals, once
             weights = _rebuilt_weights(resolved, pinned, folder, backend, trust_code=trust_code)
-    card = check_card(folder, trust_code=trust_code)
+    card = check_card(folder, trust_code=trust_code, partial=cached)
     if card.fidelity is None:
         raise FidelityError(f"{card.name}@{card.version}: the card names no fidelity set")
     if weights is not None and card.build(backend).kind != "rebuild":

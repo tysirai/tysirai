@@ -534,7 +534,7 @@ def make_card(
     )
 
 
-def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
+def check_card(folder: str | Path, *, trust_code: bool = False, partial: bool = False) -> ModelCard:
     """Validate the card of a model folder against its files and its graph.
 
     The folder may come from someone else, so the checks run in this order: the card is
@@ -544,6 +544,9 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     `GraphModel.from_pretrained`). Then: task and interface against the graph, weights
     against the kind, the taxonomy record and the fidelity set. Raises `CardError` listing
     every problem. A card without a record (`model-card/2`) is returned with the derived one.
+
+    `partial` is for a folder of the download cache: a build of which no file is there was not
+    downloaded, and is left out of the checks.
     """
     folder = Path(folder)
     source = str(folder / CARD_NAME)
@@ -562,7 +565,18 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     except (IntegrityError, OSError) as exc:
         raise CardError([f"files: {exc}"], source) from None
     problems: list[str] = []
-    listed_files = card.all_files()
+    here = [
+        name
+        for name in card.backends or ("torch",)
+        if not partial or any(f.startswith(build_prefix(card, name)) for f in actual)
+    ]
+    if not here:
+        raise CardError([f"{BACKENDS}: no build is in the folder"], source)
+    listed_files = card.files | {
+        build_prefix(card, name) + rel: digest
+        for name in here
+        for rel, digest in card.build(name).files.items()
+    }
     for rel in sorted(set(listed_files) | set(actual)):
         if rel not in actual:
             problems.append(f"files.{rel}: listed but missing")
@@ -570,12 +584,12 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
             problems.append(f"files.{rel}: present but not listed")
         elif listed_files[rel] != actual[rel]:
             problems.append(f"files.{rel}: does not match its SHA-256")
-    for name in card.backends or ("torch",):
+    for name in here:
         if CONFIG_NAME not in card.build(name).files:
             problems.append(f"files: {build_prefix(card, name)}{CONFIG_NAME} must be listed")
     if problems:  # the graph is read only from files that match the card
         raise CardError(problems, source)
-    for name in card.backends or ("torch",):
+    for name in here:
         where = "" if card.backends is None else f"{BACKENDS}.{name}."
         at = build_folder(folder, card, name)
         problems += [where + p for p in _build_problems(card.build(name), at)]
@@ -583,13 +597,13 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
         problems.append(f"fidelity.set: {card.fidelity.set!r} is not a folder of the model")
     elif card.fidelity is not None:
         listed = {Path(rel).as_posix() for rel in card.files}  # shared by all builds
-        here = PurePosixPath(card.fidelity.set)
-        if (here / INPUTS).as_posix() not in listed:
+        place = PurePosixPath(card.fidelity.set)
+        if (place / INPUTS).as_posix() not in listed:
             problems.append(f"fidelity.set: {INPUTS} is missing")
-        if not {(here / n).as_posix() for n in (EXPECTED, EXPECTED_JSON)} & listed:
+        if not {(place / n).as_posix() for n in (EXPECTED, EXPECTED_JSON)} & listed:
             problems.append(f"fidelity.set: {EXPECTED} or {EXPECTED_JSON} is missing")
     graphs: dict[str, Graph] = {}
-    for name in card.backends or ("torch",):
+    for name in here:
         config = f"{build_prefix(card, name)}{CONFIG_NAME}"
         try:
             doc = load_document(folder / config)
@@ -604,7 +618,8 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
         except (SchemaError, GraphError) as exc:
             problems += [f"{config}: {e}" for e in exc.errors]
             raise CardError(problems, source) from None
-    graph = graphs.pop(card.backend())
+    main = card.backend() if card.backend() in here else here[0]
+    graph = graphs.pop(main)
     expected = Interface.from_graph(graph)
     for name, other in graphs.items():  # the other builds: the same task and interface
         if other.document.task != graph.document.task:
@@ -620,7 +635,7 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     else:
         if card.taxonomy is None:
             card = card.model_copy(update={"taxonomy": record})
-        elif card.taxonomy != record:
+        elif card.taxonomy != record and main == card.backend():  # it is that of the default
             problems.append("taxonomy: the record differs from the one derived from the graph")
         if record.misfit and card.blueprint_note is None and not legacy:
             problems += [f"taxonomy: {m}; give the reason in blueprint_note" for m in record.misfit]
