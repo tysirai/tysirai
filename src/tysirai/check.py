@@ -239,10 +239,18 @@ def _one_step(
             checks.append(said)
             if recipe.kind in ("cross_entropy", "bce"):
                 checks.make("classes", lambda: _classes(checks, recipe, rows, model))
+    if (place := _existing(out)) is None:
+        said = f"the drive of {out.absolute()} does not exist"
+        checks.append(Check("disk", "fail", said, "give another --out"))
+    else:
+        checks.append(_disk(recipe, len(rows), size, shutil.disk_usage(place).free, out))
+
+
+def _existing(out: Path) -> Path | None:
+    """The output folder, or the nearest folder above it that exists. None on a drive that does
+    not exist."""
     place = out.absolute()
-    while not place.exists():
-        place = place.parent
-    checks.append(_disk(recipe, len(rows), size, shutil.disk_usage(place).free, out))
+    return next((p for p in (place, *place.parents) if p.exists()), None)
 
 
 def _disk(recipe: Any, rows: int, size: int, free: int, out: Path) -> Check:
@@ -404,6 +412,8 @@ def check_evaluation(
         if (text := checks.make("run", stored)) is not None:
             checks.ok("run", text)
 
+        statuses = set()  # of the leak check of each dataset
+
         def leaks() -> str:
             if plan.family in evaluator._DATASET_RECORDS:
                 return ""
@@ -413,6 +423,7 @@ def check_evaluation(
                 ids = evaluator._read_all(srcs, Registry())["sample_id"][:limit]
                 evaluator._check_training_data(model, entry, srcs, list(ids), names)
                 check = evaluator._leak_check(model, srcs, names)
+                statuses.add(check["status"])
                 if reasons := check.get("reasons"):
                     unknown.append(f"{check['status']} for {entry.name} ({'; '.join(reasons)})")
             return ", ".join(unknown) or "no test sample is in it"
@@ -428,9 +439,11 @@ def check_evaluation(
         text = checks.make("training data", leaks)
         if text == "":
             checks.skip("training data", "the evaluation checks the samples that it compares")
+        elif text is not None and "selected" in statuses:
+            fix = "the score is not a test score; choose the model on another split"
+            checks.append(Check("training data", "warn", text, fix))
         elif text is not None:
-            known = not text.startswith("unknown")
-            checks.append(Check("training data", "ok" if known else SKIPPED, text))
+            checks.append(Check("training data", SKIPPED if "unknown" in statuses else "ok", text))
         if any(checks.failed(area) for area in ("machine", "training data", "arrays")):
             checks.skip("one batch", "it needs the device, and test data that fit the training")
             return checks

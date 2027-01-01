@@ -45,7 +45,7 @@ checkpoint_keep: 2                   # the newest ones and the best epoch; defau
    `cross_entropy` takes `label_smoothing`, from 0 (the default) to below 1, for example `{type: cross_entropy, logits: <node>:<port>, label_smoothing: 0.1}`: this part of each target is spread evenly over the K classes, the right one included, as in torch. The `loss` of `log.jsonl` is the smoothed one, so it is higher than without it and does not go to 0; the validation scores the true labels.
    `class_weight` gives rare classes more weight in `cross_entropy` and `bce` (Section 1.12).
    These five are the losses of a recipe; a generative model has an `objective` instead (Section 1.8). A model is a `torch.nn.Module`, so another loss (a focal loss, or one from your own package) is trained in a plain PyTorch loop and the model saved with `save_pretrained`; the [plugin template](https://github.com/tysirai/examples/tree/main/plugin) of the examples does this, with a node, a metric and a protocol of its own.
-4. `schedule`: `constant`, `cosine` or `linear` decay to zero at the last step, after `warmup_steps` of linear warmup.
+4. `schedule`: `constant`, `cosine` or `linear` decay to zero at the last step, after `warmup_steps` of linear warmup; also `step`, `one_cycle` and `cosine` with restarts (Section 1.13).
 5. `resize` is applied when the batch is made. Without it, the images of a batch must have the same size, unless the graph input accepts images of different sizes.
 6. `data.filter_targets: true` keeps only the samples whose label the CTC decoder can read: every character in its alphabet (case folded as the loss does), at most its `max_length` characters, and no more frames than the model gives (one per character, plus a blank between two equal characters). With `resize` the frames are measured on the first sample; without it, on each image size, which decodes every image. The clova STR training code filters on the first two. Without the filter, a label that cannot be aligned to the frames of the model stops the training.
 7. `adadelta` takes `rho` and `eps` (torch's defaults 0.9 and 1e-6; the clova STR models used 0.95 and 1e-8). `adam` and `adamw` take `betas` and `eps` (torch's defaults `[0.9, 0.999]` and 1e-8), for example `{name: adamw, lr: 1.0e-4, betas: [0.9, 0.99]}`; the other optimizers refuse `betas`. A run saved before `betas` existed keeps the values that it was trained with.
@@ -380,6 +380,21 @@ select: {metric: balanced_accuracy}   # with either one
    threshold of the rare class on the validation rows. This often does as well, so compare the two.
 
 A recipe without these fields trains as before. Tests: `tests/unit/test_class_balance.py`.
+
+### 1.13 Schedules with steps, one cycle and restarts
+
+```yaml
+schedule: {name: step, milestones: [3000, 6000], factor: 0.1, warmup_steps: 500}
+# or
+schedule: {name: one_cycle}
+# or
+schedule: {name: cosine, restarts: 3, warmup_steps: 500}
+```
+
+1. **`step`.** The rate is multiplied by `factor` (default 0.1) at each step of `milestones`, as in `MultiStepLR` of PyTorch. The steps are those of the run, warmup included. A milestone after the last step has no effect.
+2. **`one_cycle`.** The rate rises from `lr / 25` to `lr` in the first 30% of the steps and falls to `lr / 250000` at the last one, both with a cosine: the defaults of `OneCycleLR`. Only the rate changes: the momentum (or the first beta of Adam) stays that of the recipe, as with `cycle_momentum=False`. It takes no `warmup_steps`.
+3. **`cosine` with `restarts`.** The steps after the warmup are divided into `restarts + 1` equal parts; in each the rate falls from `lr` towards zero, and the next one starts again at `lr`, as in `CosineAnnealingWarmRestarts`.
+4. **Resume.** The rate depends only on the step and the length of the recipe, so a run that was stopped and continued gives the same weights. A field of another schedule is an error.
 
 ## 2. Output folder
 

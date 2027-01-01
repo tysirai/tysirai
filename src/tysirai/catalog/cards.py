@@ -868,6 +868,17 @@ class DatasetCard(_Strict):
         card._media = media
         return card
 
+    def without_lists(self) -> Self:
+        """This card without the lists that grow with its files: a few kB for a worker process."""
+        short = {
+            key: v.model_copy(update={"files": {}, "splits": {}})
+            for key, v in self.variants.items()
+        }
+        card = self.model_copy(update={"variants": short})
+        card._listed, card._others, card._clusters, card._removed = None, {}, None, None
+        card._overlap_reports = []
+        return card
+
     @property
     def overlap_reports(self) -> list[Path]:
         """The files of `overlaps` beside the card, read by the leak check of an evaluation."""
