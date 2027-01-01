@@ -11,6 +11,7 @@ Built on: typing.Protocol.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -64,8 +65,9 @@ class Store(Protocol):
         """Resolve a version (`v1`, `latest` or `None` for the latest). Raises `NotFoundError`."""
         ...
 
-    def fetch(self, resolved: Resolved) -> Path:
-        """Local folder with the files of a resolved version, checked against their checksums."""
+    def fetch(self, resolved: Resolved, files: Collection[str] | None = None) -> Path:
+        """Local folder with the files of a resolved version, checked against their checksums.
+        With `files`, only these are needed there, and the folder may have no others."""
         ...
 
 

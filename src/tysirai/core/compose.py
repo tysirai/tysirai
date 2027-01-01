@@ -119,6 +119,9 @@ def compose(
         for name, component in components.items()
         if component.provenance is not None  # a local folder has none
     }
+    other = {n: c.backend for n, c in components.items() if c.backend != "torch"}
+    if other:  # part of the identity of a run
+        model.backend = ", ".join(f"{name}={other[name]}" for name in sorted(other))
     return model.eval() if components else model  # trained weights: ready to predict
 
 
