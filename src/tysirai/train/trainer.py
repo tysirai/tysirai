@@ -1074,6 +1074,7 @@ def row_shapes(
             model,
             input_name,
             array=array,
+            at=[i],
         )
         size = tuple(images[0].shape)
         if size not in seen:
@@ -1365,6 +1366,7 @@ def _prefix_features(
                     input_name,
                     names=few.get("sample_id"),
                     array=array,
+                    at=range(start, min(start + batch, len(rows))),
                 ),
                 device,
             )
@@ -1738,8 +1740,8 @@ def _filter_targets(
 
     seen: dict[tuple[int, ...], int] = {}
 
-    def count(value: Any, name: Any = "") -> int:
-        images = _images([value], recipe, model, input_name, names=[name], array=array)
+    def count(value: Any, row: int, name: Any = "") -> int:
+        images = _images([value], recipe, model, input_name, names=[name], array=array, at=[row])
         shape = tuple(images[0].shape)
         if shape not in seen:
             with torch.no_grad():
@@ -1749,12 +1751,14 @@ def _filter_targets(
 
     media, target = recipe.data.media, recipe.data.target
     if recipe.data.resize is not None:
-        frames = count(_batch(rows, [0], recipe, array)[media][0])
+        frames = count(_batch(rows, [0], recipe, array)[media][0], 0)
         return rows.filter(lambda t: fits(t, frames), input_columns=target)
     named = ["sample_id"] if "sample_id" in rows.column_names else []
     try:
         return rows.filter(
-            lambda t, v, *name: fits(t, count(v, *name)), input_columns=[target, media, *named]
+            lambda t, v, *more: fits(t, count(v, more[-1], *more[:-1])),
+            with_indices=True,  # the last argument
+            input_columns=[target, media, *named],
         )
     except (OSError, ValueError, SyntaxError) as exc:  # what Pillow raises
         raise_named(exc, rows, range(len(rows)), _place(recipe))
@@ -1922,6 +1926,7 @@ def _validate(
                     input_name,
                     names=batch.get("sample_id"),
                     array=array,
+                    at=range(start, min(start + size, len(rows))),
                 )
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
@@ -2000,7 +2005,7 @@ def _validate_objective(
                 batch = _batch(rows, few, recipe, array)
                 images = _images(
                     batch[recipe.data.media], recipe, model, input_name,
-                    names=batch.get("sample_id"), array=array,
+                    names=batch.get("sample_id"), array=array, at=few,
                 )  # fmt: skip
                 with accelerator.autocast():
                     loss = noisy(_to(images, accelerator.device), few, 0, tag=2)
@@ -2268,7 +2273,7 @@ class _Parts(torch.utils.data.Dataset[Any]):
             few = numbers  # one augmentation of a row, however often it is drawn
         images = _read_images(
             batch[data.media], self.recipe, self.ragged, few, epoch, batch.get("sample_id"),
-            self.array, self.kept,
+            self.array, self.kept, numbers,
         )  # fmt: skip
         return (None if self.recipe.objective is not None else batch[data.target]), images
 
@@ -2336,11 +2341,12 @@ def _images(
     epoch: int = 0,
     names: list[str] | None = None,
     array: ArraySpec | None = None,
+    at: Sequence[int] | None = None,
 ) -> Any:
     """`_read_images` for the input `input_name` of `model`."""
     ragged = model.graph.accepts_ragged(input_name)
     kept = model.graph.frames_kept(input_name)
-    return _read_images(values, recipe, ragged, rows, epoch, names, array, kept)
+    return _read_images(values, recipe, ragged, rows, epoch, names, array, kept, at)
 
 
 def _read_images(
@@ -2352,12 +2358,14 @@ def _read_images(
     names: list[str] | None,
     array: ArraySpec | None,
     kept: int | None,
+    at: Sequence[int] | None,
 ) -> Any:
     """A batch of images or clips (`names`: their sample ids) as uint8 tensors: decoded (a clip
     with `tysirai.data.video`), resized, augmented when `rows` gives the training row numbers, and
     stacked, or a list if the graph accepts items of different sizes. With `array`, the values
     are arrays, read as float32 (`tysirai.data.arrays`). `kept`: the frames that the graph keeps
-    of a clip (`Graph.frames_kept`), which are then the only ones read."""
+    of a clip (`Graph.frames_kept`), which are then the only ones read. `at`: the rows of the data,
+    for an error; `rows` can be draws."""
     from torchvision.transforms.functional import pil_to_tensor
     from torchvision.transforms.v2.functional import resize
 
@@ -2381,7 +2389,8 @@ def _read_images(
                 broken(exc, name or None, at, _place(recipe))
         return pil_to_tensor(rgb(v, str(name)))
 
-    at = rows if rows is not None else range(len(values))
+    if at is None:
+        at = rows if rows is not None else range(len(values))
     tensors = [tensor(*v) for v in zip(at, values, names or [""] * len(values), strict=True)]
     if recipe.data.resize is not None:
         tensors = [resize(t, list(recipe.data.resize), antialias=True) for t in tensors]

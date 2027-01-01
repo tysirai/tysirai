@@ -19,7 +19,9 @@ from test_listed_cards import FILES, catalog, make_card, photos  # noqa: E402, F
 
 import tysirai  # noqa: E402
 from tysirai import service  # noqa: E402
-from tysirai.data.broken import BrokenSampleError, Place  # noqa: E402
+from tysirai.catalog.derived import Derived  # noqa: E402
+from tysirai.data.broken import BrokenSampleError, Place, raise_named  # noqa: E402
+from tysirai.data.derive import derive  # noqa: E402
 from tysirai.data.images import ImageDepthError  # noqa: E402
 from tysirai.data.photos import DamagedImageWarning, joined  # noqa: E402
 from tysirai.eval import evaluator  # noqa: E402
@@ -68,8 +70,9 @@ def test_a_split_names_the_sample(photos: Path, tmp_path: Path, workers: int) ->
         for read in (lambda: split[row], lambda: split[row - len(split)], lambda: split[0:6]):
             with pytest.raises(BrokenSampleError, match="cannot be read"):
                 read()
-        with pytest.raises(IndexError):
-            split[len(split)]
+        for outside in (len(split), -len(split) - 1):
+            with pytest.raises(IndexError):
+                split[outside]
 
 
 def test_a_hidden_name_is_not_written(photos: Path, tmp_path: Path) -> None:  # noqa: F811
@@ -106,6 +109,59 @@ def test_the_warning_for_a_cut_photo_has_no_hidden_name(
     for parts in ([readable, hidden], [hidden, readable]):  # a hidden name wins, in any order
         both = joined([part.to_hf() for part in parts])
         assert Path(name).stem not in warned(both.shuffle(seed=1))
+    gray = {"gray": Derived.model_validate({"from": "image", "apply": "image.gray@1"})}
+    made = [derive(p.to_hf(), gray, p.card, "k").select_columns("gray") for p in (readable, hidden)]
+    assert Path(name).stem in warned(made[0])
+    for parts in (made, made[::-1]):  # the photo is the source of the field
+        assert Path(name).stem not in warned(joined(parts))
+    empty = datasets.Dataset.from_dict({"gray": [None]})
+    for parts in ([made[1], empty], [empty, made[1]]):
+        assert joined(parts).num_rows == len(made[1]) + 1
+
+
+def test_the_error_of_a_16_bit_image_stays() -> None:
+    depth = ImageDepthError("sample test/0 has 16 bits")
+    with pytest.raises(ImageDepthError, match="test/0"):  # and not the broken sample after it
+        raise_named(depth, rows("image", png(), png(cut=True)), range(4), HERE)
+
+
+def test_the_training_gives_the_row_of_a_broken_clip(monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("av")
+    from tysirai.train.recipe import Recipe
+    from tysirai.train.trainer import _filter_targets, _Parts, _validate
+
+    recipe = Recipe.model_validate({
+        "recipe": "recipe/1", "model": "graph.json",
+        "data": {"train": [{"dataset": "toy/T@v1", "split": "train"}], "media": "x",
+                 "target": "label"},
+        "loss": {"type": "cross_entropy", "logits": "head:logits"},
+        "optimizer": {"name": "adam", "lr": 0.1}, "steps": 2, "batch_size": 2,
+    })  # fmt: skip
+    # without the ids, as for a card with hidden names, the row is all that the error can say
+    clips = rows("video", b"no clip", b"no clip").remove_columns("sample_id")
+    clips = clips.add_column("label", ["a", "b", "c", "d"])
+    graph = SimpleNamespace(accepts_ragged=lambda _: False, frames_kept=lambda _: None)
+    model: Any = SimpleNamespace(graph=graph, eval=lambda: None, train=lambda: None)
+    with pytest.raises(BrokenSampleError, match="row 2: cannot be read"):
+        _Parts(clips, recipe, False, None, None).read(0, [6, 7])  # draws of 4 rows
+    alone = SimpleNamespace(num_processes=2, process_index=1)
+    model.buffers = lambda: []
+    with pytest.raises(BrokenSampleError, match="row 2: cannot be read"):
+        _validate(model, clips, recipe, "images", alone)
+
+    def decode(value: Any, kept: Any) -> torch.Tensor:
+        if value["bytes"] == b"bad":
+            raise ValueError("no clip")
+        return torch.zeros(1, 3, 4, 4, dtype=torch.uint8)
+
+    monkeypatch.setattr("tysirai.data.video.decode_video", decode)
+    monkeypatch.setattr("tysirai.train.trainer.target_filter", lambda *_: lambda text: True)
+    scores = {"values": {"head:logits": torch.zeros(1, 3, 2)}}
+    model.executor = SimpleNamespace(run=lambda _: scores)
+    clips = rows("video", b"good", b"bad").remove_columns("sample_id")
+    clips = clips.add_column("label", ["a", "b", "c", "d"])
+    with pytest.raises(BrokenSampleError, match="row 2: cannot be read"):
+        _filter_targets(clips, model, recipe, "images")
 
 
 def test_the_evaluation_names_a_broken_image_or_clip(monkeypatch: pytest.MonkeyPatch) -> None:
