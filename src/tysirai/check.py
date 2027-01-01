@@ -257,6 +257,8 @@ def _disk(recipe: Any, rows: int, size: int, free: int, out: Path) -> Check:
     number = each * len(folders)
     need = (number - there + 1) * size
     written = f" ({there} are written)" if there else ""
+    if recipe.checkpoint_minutes is not None and recipe.checkpoint_keep is None:
+        written += ", without those of checkpoint_minutes,"
     text = (
         f"{number} checkpoints of {size / 2**20:.0f} MB{written} and room for one more need "
         f"{need / 2**30:.1f} GB; {free / 2**30:.1f} GB free in the output disk"

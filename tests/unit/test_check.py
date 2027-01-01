@@ -203,6 +203,8 @@ def test_the_check_counts_the_checkpoints_of_the_run(
         ({"epochs": 50, "seeds": [1, 2]}, 100, "set checkpoint_keep in the recipe"),
         ({"epochs": 50, "validate_every": 0.5}, 100, "set checkpoint_keep in the recipe"),
         ({"epochs": 50, "checkpoint_keep": 2}, 3, "free some space"),
+        # saved by time too: as many as are kept
+        ({"epochs": 1, "checkpoint_keep": 2, "checkpoint_minutes": 5}, 3, "free some space"),
         ({"epochs": None, "steps": 7, "checkpoint_every": 2}, 5, "set checkpoint"),  # 2 3 4 6 7
     ]:
         recipe = Recipe.load(_recipe(place, **changes))

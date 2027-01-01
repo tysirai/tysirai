@@ -521,3 +521,114 @@ def test_a_validation_that_cannot_be_is_refused(
 ) -> None:
     with pytest.raises(ValueError, match=said):
         _recipe(tmp_path, **changes)
+
+
+def _early(**rule: Any) -> dict[str, Any]:
+    """A recipe whose validations never get better: its rate is 0."""
+    return {
+        "data": VAL,
+        "optimizer": {"name": "adam", "lr": 1e-30},
+        "validate_every": 2,
+        "checkpoint_every": 100,
+        "select": {"metric": "accuracy", "mode": "max"},
+        "stop_early": rule,
+    }
+
+
+def _train_record(out: Path) -> dict[str, Any]:
+    return dict(json.loads((out / "train.json").read_text(encoding="utf-8")))
+
+
+def test_a_run_ends_when_the_validation_does_not_improve(tmp_path: Path) -> None:
+    given: dict[str, Any] = {"data": _rows(), "val_data": _rows(), "device": "cpu"}
+    recipe = _recipe(tmp_path, **_early(patience=3))
+    train(recipe, tmp_path / "whole", **given)  # the first score, then three that are no better
+    record = _train_record(tmp_path / "whole")
+    assert record["steps"] == 8 and record["attempts"][-1]["state"] == "done"
+    assert record["stopped_early"] == {"step": 8, "of": 12, "reason": "patience"}
+    assert record["selected"]["step"] == 2  # the first of equal scores
+    assert [r["step"] for r in _scores(tmp_path / "whole")] == [2, 4, 6, 8]
+    # stopped and continued: the count goes on
+    train(recipe, tmp_path / "parts", stop_after=5, **given)
+    train(recipe, tmp_path / "parts", resume=True, **given)
+    assert _train_record(tmp_path / "parts")["stopped_early"] == record["stopped_early"]
+    assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
+    # lost between the last checkpoint and the model: no step is added
+    (tmp_path / "parts" / "train.json").unlink()
+    train(recipe, tmp_path / "parts", resume=True, **given)
+    assert _train_record(tmp_path / "parts")["steps"] == 8 == len(_losses(tmp_path / "parts"))
+    # the rate is that of the whole recipe
+    plain = {k: v for k, v in _early().items() if k != "stop_early"}
+    train(_recipe(tmp_path, **plain), tmp_path / "plain", **given)
+    assert _rates(tmp_path / "plain")[:8] == _rates(tmp_path / "whole")
+    assert "stopped_early" not in _train_record(tmp_path / "plain")
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_two_processes_end_and_save_at_the_same_step(tmp_path: Path) -> None:
+    _gloo()
+    # every step is later than the limit, so each one writes a checkpoint
+    changes = {**_early(patience=2), "checkpoint_minutes": 1e-9, "device_batch_size": 1}
+    _spawn(tmp_path, "two", changes, {"stop_after": 3}, {"resume": True})
+    record = _train_record(tmp_path / "two")
+    assert record["stopped_early"] == {"step": 6, "of": 12, "reason": "patience"}
+    names = sorted(p.name for p in (tmp_path / "two" / "checkpoints").iterdir())
+    assert names == [f"step-{s:09d}" for s in range(1, 7)]
+
+
+def test_a_checkpoint_after_a_time_changes_no_weight(tmp_path: Path) -> None:
+    given: dict[str, Any] = {"data": _rows(), "device": "cpu"}
+    train(_recipe(tmp_path, checkpoint_minutes=60), tmp_path / "late", **given)
+    names = sorted(p.name for p in (tmp_path / "late" / "checkpoints").iterdir())
+    assert names == ["step-000000006", "step-000000012"]
+    train(_recipe(tmp_path, checkpoint_minutes=1e-9), tmp_path / "often", stop_after=5, **given)
+    assert len(list((tmp_path / "often" / "checkpoints").iterdir())) == 5
+    # the time may change in a resume, and the deletion counts these checkpoints
+    often = _recipe(tmp_path, checkpoint_minutes=2e-9, checkpoint_keep=2)
+    train(often, tmp_path / "often", resume=True, **given)
+    names = sorted(p.name for p in (tmp_path / "often" / "checkpoints").iterdir())
+    assert names == ["step-000000011", "step-000000012"]
+    assert _losses(tmp_path / "late") == _losses(tmp_path / "often")
+    _same_run(tmp_path / "late", tmp_path / "often")
+
+
+@pytest.mark.parametrize(
+    ("rule", "mode", "scores", "ends"),
+    [
+        ({"patience": 2}, "max", [0.5, 0.5, 0.6, 0.6, 0.5], [5]),
+        ({"patience": 2}, "min", [0.5, 0.4, 0.3, 0.3, 0.4], [5]),
+        ({"patience": 2, "min_delta": 0.1}, "max", [0.5, 0.55, 0.59], [3]),  # small steps
+        ({"patience": 2, "min_delta": 0.1}, "max", [0.5, 0.55, 0.65, 0.7], []),  # from 0.5
+        ({"patience": 2}, "max", [None, None], [2]),  # undefined: no improvement
+        ({"patience": 2}, "max", [None, 0.1, None, 0.2], []),
+        ({"target": 0.9}, "max", [0.5, None, 0.9], [3]),
+        ({"target": 0.1}, "min", [0.5, 0.2, 0.05], [3]),
+    ],
+)
+def test_the_validation_that_ends_a_run(
+    tmp_path: Path, rule: dict[str, Any], mode: str, scores: list[float | None], ends: list[int]
+) -> None:
+    from tysirai.train.trainer import stop_early_reason
+
+    changes = {**_early(**rule), "select": {"metric": "accuracy", "mode": mode}}
+    recipe = _recipe(tmp_path, **changes)
+    records = [{"step": i, "accuracy": s} for i, s in enumerate(scores)]
+    found = [n for n in range(len(scores) + 1) if stop_early_reason(records[:n], recipe)]
+    assert found == ends
+    if ends:
+        assert stop_early_reason(records[: ends[0]], recipe) == next(iter(rule))
+
+
+@pytest.mark.parametrize(
+    ("changes", "said"),
+    [
+        ({**_early(), "stop_early": {}}, "give patience, target or both"),
+        ({**_early(target=0.5, min_delta=0.1)}, "min_delta needs patience"),
+        ({**_early(patience=2), "select": None}, "stop_early needs select"),
+    ],
+)
+def test_an_early_stop_that_cannot_be_is_refused(
+    tmp_path: Path, changes: dict[str, Any], said: str
+) -> None:
+    with pytest.raises(ValueError, match=said):
+        _recipe(tmp_path, **changes)

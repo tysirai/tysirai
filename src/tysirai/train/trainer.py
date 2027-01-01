@@ -490,7 +490,7 @@ def _train(
             replace(part, generation)
         sampled_as = generation.read_bytes()
 
-    step = 0
+    step, early = 0, None
     log, val_log = out / "log.jsonl", out / "val.jsonl"
     if restoring:
         last, content, damaged = _read_newest(checkpoints, world, say)
@@ -509,6 +509,8 @@ def _train(
             _cut_val(val_log, step)
             _prune(ckpt_dir, val_log, recipe)  # a full disk: room before the next one is written
         say(f"resumed at step {step} from {last.name}")
+        if step < total:  # the run may have ended between its last checkpoint and its model
+            early = _stop_reason(val_log, recipe, accelerator)
     elif resume:
         if main:
             for old in (log, val_log):  # steps logged before any checkpoint are run again
@@ -521,6 +523,8 @@ def _train(
         replace(tmp, saved)
     attempt.begin(step)
     end = total if stop_after is None else min(total, step + stop_after)
+    if early is not None:
+        end = step
     model.train()
     share = device_batch * micro  # rows of a step for one process
     # bce counts some labels of a row and not others, and class weights give the rows other
@@ -555,6 +559,8 @@ def _train(
         except Exception as exc:
             say(f"MLflow: {redact_text(str(exc))}; training goes on without the curves")
     failed = stopping = False
+    limit = None if recipe.checkpoint_minutes is None else 60 * recipe.checkpoint_minutes
+    saved_at = time.perf_counter()
     # a transform in code may need the other columns, so its targets are checked at their batch
     unchecked = loss_fn is not None and (kind == "cross_entropy" or not custom)
     val_custom = getattr(checked, "format", {}).get("type") == "custom"
@@ -722,12 +728,17 @@ def _train(
                                 loss = loss * (here * world / weight if weight else 0.0)
                         accelerator.backward(loss)
                     total_loss += loss.detach()
-                # with the loss, whether a process was asked to end: all stop at the same step
+                # with the loss, whether a process was asked to end, and whether the main one finds
+                # a checkpoint due: all of them stop and save at the same step
                 flag = total_loss.new_tensor(float(bool(asked)))
-                both = accelerator.reduce(torch.stack([total_loss, flag]), reduction="mean")
+                late = main and limit is not None and time.perf_counter() - saved_at >= limit
+                shared = accelerator.reduce(
+                    torch.stack([total_loss, flag, total_loss.new_tensor(float(late))]),
+                    reduction="mean",
+                )
                 if recipe.grad_clip is not None:
                     accelerator.clip_grad_norm_(model.parameters(), recipe.grad_clip)
-                value, ending = both.tolist()
+                value, ending, due = shared.tolist()
                 stopping = ending > 0
                 if not math.isfinite(value):  # raised before the step: the weights are kept
                     with accelerator.autocast():  # the last batch again, a check after each node
@@ -780,7 +791,12 @@ def _train(
                     say(f"{_when(record, recipe)}: " + ", ".join(
                         f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
                     ))  # fmt: skip
-                if step % recipe.checkpoint_every == 0 or step == end or scored or stopping:
+                    if step < total:
+                        early = _stop_reason(val_log, recipe, accelerator)
+                if (
+                    step % recipe.checkpoint_every == 0
+                    or step == end or scored or stopping or due > 0
+                ):  # fmt: skip
                     # gradients that overflowed leave a finite loss; every process checks
                     _check_finite(inner, step, accelerator)
                     states = checkpoint.process_rng(accelerator.device)
@@ -819,13 +835,16 @@ def _train(
                         f"{spent / timed:.2f} s per step"
                     )
                     waited, spent, timed = 0.0, 0.0, 0
-                if stopping:
+                    saved_at = time.perf_counter()
+                if stopping or early is not None:
                     break
         if stopping or asked:  # every step so far is in the checkpoint
             say(f"ended by a signal at step {step} of {total}, with a checkpoint; "
                 "resume to continue")  # fmt: skip
             raise SystemExit(128 + (asked[0] if asked else signal.SIGTERM))
-        if step < total:
+        if early is not None:
+            say(f"stop_early: the run is done at step {step} of {total} ({early})")
+        elif step < total:
             attempt.state = "stopped"
             say(f"stopped at step {step} of {total}; resume to continue")
             return out
@@ -851,7 +870,16 @@ def _train(
         if recipe.adapter is not None:
             _merge(inner)
         folder = _finish(
-            out, inner, recipe, accelerator.device, blob, total, outside, selected, groups
+            out,
+            inner,
+            recipe,
+            accelerator.device,
+            blob,
+            step,
+            outside,
+            selected,
+            groups,
+            None if early is None else {"step": step, "of": total, "reason": early},
         )
         if sampled_as is not None:
             (folder / GENERATION).write_bytes(sampled_as)
@@ -904,6 +932,7 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
         for one in (was, now):  # it permits a run and changes no step; a stricter rule may ask
             one["data"].pop("val_on_test")  # for it after the run started (#876)
             one["data"].pop("allow_sensitive")
+            one.pop("checkpoint_minutes")  # it changes when the run is saved
             one.pop("checkpoint_keep")  # no step either: a full disk may ask for it (#938)
             one.pop("freeze_cache")  # it changes the speed only (#943)
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
@@ -2005,6 +2034,42 @@ def _best_until(
     return max(past, key=lambda r: (sign * r[metric], -r["step"]), default=None)
 
 
+def stop_early_reason(records: list[dict[str, Any]], recipe: Recipe) -> str | None:
+    """Why `stop_early` ends the run at the last of these validations, `target` or `patience`;
+    None: it goes on."""
+    rule, select = recipe.stop_early, recipe.select
+    if rule is None or select is None:
+        return None
+    sign = 1 if select.mode == "max" else -1
+    best, without = -math.inf, 0
+    for record in records:
+        value = record.get(select.metric)  # null: undefined
+        score = -math.inf if value is None else sign * value
+        if rule.target is not None and value is not None and score >= sign * rule.target:
+            return "target"
+        better = score > best and score - best >= rule.min_delta
+        best, without = (score, 0) if better else (best, without + 1)
+        if without == rule.patience:
+            return "patience"
+    return None
+
+
+def _stop_reason(val_log: Path, recipe: Recipe, accelerator: Any) -> str | None:
+    """`stop_early_reason` of the records in `val_log`, as the main process reads them. The count
+    is not in the checkpoint: a resume cuts the file at its step."""
+    if recipe.stop_early is None:
+        return None
+    found: list[str | None] = [None]
+    if accelerator.is_main_process and val_log.is_file():
+        lines = val_log.read_text(encoding="utf-8").splitlines()
+        found = [stop_early_reason([json.loads(line) for line in lines], recipe)]
+    if accelerator.num_processes > 1:
+        from accelerate.utils import broadcast_object_list
+
+        broadcast_object_list(found)
+    return found[0]
+
+
 def _prune(ckpt_dir: Path, val_log: Path, recipe: Recipe) -> None:
     """Delete the checkpoints that `checkpoint_keep` does not keep: all but the newest ones and,
     with `select`, the best epoch as each of these knew it. A resume from the older one, when the
@@ -2046,14 +2111,16 @@ def _when(record: dict[str, Any], recipe: Recipe) -> str:
 
 
 def checkpoints_of(recipe: Recipe, rows: int) -> int:
-    """How many checkpoints a run on `rows` training rows leaves, if it is not interrupted."""
+    """How many checkpoints a run on `rows` training rows leaves, if it is not interrupted and
+    does not stop early. Those of `checkpoint_minutes` are counted only with `checkpoint_keep`."""
     epoch = rows // recipe.batch_size
     total = recipe.steps or epoch * (recipe.epochs or 0)
     steps = {total, *range(recipe.checkpoint_every, total + 1, recipe.checkpoint_every)}
     steps |= validation_steps(recipe, epoch, total)
     if recipe.checkpoint_keep is None:
         return len(steps)
-    return min(len(steps), recipe.checkpoint_keep + (recipe.select is not None))
+    most = total if recipe.checkpoint_minutes is not None else len(steps)
+    return min(most, recipe.checkpoint_keep + (recipe.select is not None))
 
 
 def _cut_val(val_log: Path, step: int) -> None:
@@ -2611,10 +2678,11 @@ def _finish(
     recipe: Recipe,
     device: Any,
     blob: str | None,
-    total: int,
+    steps: int,
     outside: list[Any],
     selected: dict[str, Any] | None = None,
     groups: list[dict[str, Any]] | None = None,
+    early: dict[str, Any] | None = None,
 ) -> Path:
     """Save the trained model (as a plain graph model) and the record of the run."""
     from tysirai import __version__
@@ -2628,7 +2696,8 @@ def _finish(
         "init": recipe.init
         if isinstance(recipe.init, str)
         else recipe.init.model_dump(by_alias=True),
-        "steps": total,
+        "steps": steps,
+        **({} if early is None else {"stopped_early": early}),
         "tysirai": __version__,
         "environment": environment(str(device)),
         # a CPU run is repeated exactly only with the same thread settings
@@ -2640,7 +2709,7 @@ def _finish(
         "code": code(),
         **({"plugins": outside} if outside else {}),
     }
-    if made := attempts.published(out, total):
+    if made := attempts.published(out, steps):
         record["attempts"] = made
     if (drawn_file := out / "init_drawn.json").is_file():
         record["init_drawn"] = json.loads(drawn_file.read_text(encoding="utf-8"))

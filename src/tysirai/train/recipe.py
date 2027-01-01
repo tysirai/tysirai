@@ -272,6 +272,25 @@ class Select(_Strict):
         return data
 
 
+class StopEarly(_Strict):
+    """When a run ends before its last step, by the metric and the mode of `select`: after
+    `patience` validations in a row without an improvement, or at the first one whose score is
+    `target` or better. An undefined score is no improvement."""
+
+    patience: int | None = Field(default=None, gt=0)
+    min_delta: float = Field(default=0.0, ge=0, allow_inf_nan=False)
+    """The smallest improvement that `patience` counts. `select` still keeps the best score."""
+    target: float | None = Field(default=None, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def _check_rule(self) -> StopEarly:
+        if self.patience is None and self.target is None:
+            raise ValueError("stop_early: give patience, target or both")
+        if self.patience is None and self.min_delta:
+            raise ValueError("stop_early: min_delta needs patience")
+        return self
+
+
 class Data(_Strict):
     train: list[TrainSplit] = Field(min_length=1)
     media: str = "image"
@@ -546,12 +565,15 @@ class Recipe(_Strict):
     seeds it with `seed + epoch`, so seed 42 at epoch 1 reads the order of seed 43 at epoch 0;
     `pair` seeds it from the pair (seed, epoch), so every seed and epoch get their own order."""
     select: Select | None = None
+    stop_early: StopEarly | None = None
     precision: Literal["no", "fp16", "bf16"] = "no"
     grad_clip: float | None = Field(default=None, gt=0)
     validate_every: int | float | None = Field(default=None, gt=0)
     """When the validation splits are scored: a whole number is a number of steps, a number below
     1 a part of an epoch; null is the end of every epoch. The last step is always scored."""
     checkpoint_every: int = Field(default=1000, gt=0)
+    checkpoint_minutes: float | None = Field(default=None, gt=0, allow_inf_nan=False)
+    """The longest time between two checkpoints, beside the other reasons to write one."""
     checkpoint_keep: int | None = Field(default=None, ge=2)
     """The number of newest checkpoints kept; null keeps all. With `select`, the one of the best
     epoch is kept as well. Two at least: a resume goes back one when the newest is damaged."""
@@ -628,6 +650,8 @@ class Recipe(_Strict):
             raise ValueError("give steps or epochs, not both")
         if self.select is not None and not self.data.val:
             raise ValueError("select needs validation splits (data.val)")
+        if self.stop_early is not None and self.select is None:
+            raise ValueError("stop_early needs select: it reads its metric and mode")
         if self.validate_every is not None and not self.data.val:
             raise ValueError("validate_every needs validation splits (data.val)")
         if isinstance(self.validate_every, float) and self.validate_every >= 1:
