@@ -35,6 +35,7 @@ from tysirai.catalog.listed import TREE_FILE
 from tysirai.catalog.protocols import PROTOCOLS_FILE, ProtocolSource, dataset_entries
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.catalog.tiers import CatalogError, Found, catalog_dirs, own_root
+from tysirai.core.schema import load_yaml
 from tysirai.hosts.config import home
 from tysirai.hosts.integrity import sha256_file
 from tysirai.hosts.names import parse_ref
@@ -69,7 +70,8 @@ def from_files(
 ) -> Dataset:  # fmt: skip
     """A dataset from a folder or a file that `datasets` can read: images or audio in a folder per
     class, with or without a `metadata.csv`, and CSV, JSON or parquet files. Folders or files named
-    train, test or validation are the splits."""
+    train, test or validation are the splits, unless the `README.md` of the folder names the files
+    of its splits."""
     import datasets
 
     path = Path(path)
@@ -96,10 +98,25 @@ def from_files(
         return made
 
 
+def _declares_files(path: Path) -> bool:
+    """Whether the settings that `datasets` reads in a folder name the files of the splits."""
+    from huggingface_hub import metadata_load
+
+    settings: dict[str, Any] = {}
+    if (page := path / "README.md").is_file():
+        settings |= metadata_load(page) or {}
+    if (file := path / ".huggingface.yaml").is_file():  # it goes before the page
+        settings |= load_yaml(file.read_text(encoding="utf-8"), file.name, strict=False) or {}
+    return any({"data_files", "data_dir"} & {*config} for config in settings.get("configs") or [])
+
+
 def _split_files(path: Path) -> dict[str, list[str]] | None:
     """The files of each split of a folder; None leaves it to `datasets`. That library also takes a
     class named `crash test` for a split: its images are then in the wrong split or in two, and
     those of other classes in none."""
+
+    if _declares_files(path):
+        return None
 
     def split_of(word: str) -> str | None:
         return next((split for split, names in SPLITS.items() if word.lower() in names), None)
@@ -509,8 +526,6 @@ def save_protocol(source: ProtocolSource) -> str:
             "protocols": "protocols/1", "dataset": f"{found.card.name}@{found.card.version}",
         }  # fmt: skip
         if path.is_file():
-            from tysirai.core.schema import load_yaml
-
             old = load_yaml(path.read_text(encoding="utf-8"))
         if fields:
             old["fields"] = {**(old.get("fields") or {}), **fields}

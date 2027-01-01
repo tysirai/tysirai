@@ -7,6 +7,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
 pytest.importorskip("datasets")
 
@@ -196,6 +197,41 @@ def test_a_folder_beside_the_splits_is_an_error(hub: FakeHub, tmp_path: Path) ->
         from_files(root, "me/mine")
     with pytest.raises(ValueError, match=r"\['mine/more', 'mine/more/a'\] are beside"):
         from_files(tmp_path / "up", "me/mine")
+
+
+PARTS = [{"split": "train", "path": "part1/**"}, {"split": "test", "path": "part2/**"}]
+
+
+@pytest.mark.parametrize("file", ["README.md", ".huggingface.yaml"])
+@pytest.mark.parametrize("beside", [(), ("train/x/0.png", "test/x/0.png")])
+def test_the_splits_that_a_folder_declares_are_taken(
+    hub: FakeHub, tmp_path: Path, file: str, beside: tuple[str, ...]
+) -> None:
+    files = [f"part{n}/{c}/{i}.png" for n, count in ((1, 3), (2, 2)) for c in "xy"
+             for i in range(count)]  # fmt: skip
+    root = _images(tmp_path / "mine", *files, *beside)
+    text = yaml.safe_dump({"configs": [{"config_name": "default", "data_files": PARTS}]})
+    (root / file).write_text(f"---\n{text}---\n" if file == "README.md" else text, "utf-8")
+    assert from_files(root, "me/mine").splits == {"train": 6, "test": 4}
+
+
+def test_a_declared_folder_is_taken(hub: FakeHub, tmp_path: Path) -> None:
+    root = _images(tmp_path / "mine", "good/x/0.png", "good/y/0.png", "bad/x/0.png")
+    text = "---\nconfigs:\n- config_name: default\n  data_dir: good\n---\n"
+    (root / "README.md").write_text(text, encoding="utf-8")
+    assert from_files(root, "me/mine").splits == {"train": 2}
+
+
+@pytest.mark.parametrize(
+    "text", ["# Mine\n", "---\nlicense: mit\nconfigs:\n- config_name: default\n---\n"]
+)
+def test_a_page_that_names_no_files_changes_nothing(
+    hub: FakeHub, tmp_path: Path, text: str
+) -> None:
+    files = [f"{s}/{c}/0.png" for s in ("train", "test") for c in ("car", "crash test")]
+    root = _images(tmp_path / "mine", *files)
+    (root / "README.md").write_text(text, encoding="utf-8")
+    assert from_files(root, "me/mine").splits == {"train": 2, "test": 2}
 
 
 TABLES = [("train.csv", "test.csv"), ("data/train-0.csv", "data/test-0.csv")]
