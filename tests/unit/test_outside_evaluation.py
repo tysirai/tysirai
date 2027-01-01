@@ -14,6 +14,7 @@ pytest.importorskip("timm")
 pytest.importorskip("datasets")
 import yaml
 from PIL import Image
+from test_leaderboard import CARD
 from test_multiclass_protocol import protocol
 from test_outside_models import NEW, _address, _change, _home, _timm, _vit, hub
 from typer.testing import CliRunner
@@ -26,6 +27,9 @@ from tysirai.data.loaders import register_labels
 from tysirai.eval.classes import ClassesError
 from tysirai.eval.evaluator import evaluate
 from tysirai.hosts.integrity import sha256_file
+from tysirai.models.cards import ModelCard
+from tysirai.runs.leaderboard import BoardError, PublishedModel, build_board, published_model
+from tysirai.runs.leaderboard.spec import BoardSpec
 from tysirai.runs.store import RunStore
 
 __all__ = ["_home", "hub"]  # the fixtures
@@ -192,10 +196,10 @@ def test_a_repository_is_recorded_with_its_commit(place: Path, hub: Any) -> None
     assert leak["reasons"][0].startswith(f"lab/Model@{NEW} is a model of another library")
 
 
-def test_classes_are_only_for_models_of_other_libraries(place: Path) -> None:
+def _tones() -> Any:
     from test_multiclass_protocol import Tones  # noqa: F401  (registers the node)
 
-    model = tysirai.build(
+    return tysirai.build(
         {
             "schema": "graph/1", "task": "toy/colours", "inputs": {"images": "image"},
             "nodes": {"m": {"type": "multiclassprotocoltest.Tones@1",
@@ -203,11 +207,89 @@ def test_classes_are_only_for_models_of_other_libraries(place: Path) -> None:
             "outputs": {"cls:probs": "m:probs"},
         }
     )  # fmt: skip
+
+
+def test_classes_are_only_for_models_of_other_libraries(place: Path) -> None:
     with pytest.raises(ClassesError, match="only for a model of another library"):
-        _run(place, model, classes="same-order")
-    run = _run(place, model)  # nothing is added to the identity and the record of other models
+        _run(place, _tones(), classes="same-order")
+    run = _run(place, _tones())  # nothing is added to the identity and the record of other models
     assert "classes" not in run.record["identity"]
     assert set(run.record["model"]) == {"name", "provenance"}
+
+
+BOARD = {
+    "board": "board/1", "name": "toy", "title": "Toy", "protocol": "toy/colours@v1",
+    "primary": {"metric": "accuracy"}, "models": ["lab/toy@v1"],
+}  # fmt: skip
+
+
+def test_a_board_with_a_model_of_another_library(place: Path, hub: Any) -> None:
+    pytest.importorskip("scipy")
+    ours = _tones()
+    ours.loaded_from, ours.provenance = "lab/toy@v1", {"files": {"config.json": "0" * 64}}
+    _run(place, ours)
+    name = f"lab/Model@{NEW}"
+
+    def models(wanted: str) -> PublishedModel:
+        if wanted == name:
+            return published_model(wanted)
+        return PublishedModel(ModelCard.parse(CARD), {"config.json": "0" * 64}, "r1")
+
+    def built(out: str, **more: Any) -> tuple[dict[str, Any], dict[str, dict[str, Any]]]:
+        spec = BoardSpec.parse(BOARD | more)
+        report = build_board(spec, [RunStore(place / "runs")], place / out, models=models)
+        board = json.loads((place / out / "board.json").read_text(encoding="utf-8"))
+        return board, {r["model"]: r for r in report.rows}
+
+    with pytest.raises(BoardError, match=f"{name}: no run"):
+        built("none", outside=[name])
+    run = _run(place, name)
+    board, rows = built("with", outside=[name])
+    row = rows["lab/Model"]
+    assert board["spec"]["outside"] == [name] and row["version"] == row["revision"] == NEW
+    assert row["outside"] is True and row["source"] == run.record["model"]["source"]
+    assert row["training"] is None and row["test_overlap"] is None and row["ranked"]
+    assert row["task"] == "toy/colours" and row["licenses"]["code"] == "unknown"
+    assert "outside" not in rows["lab/toy"] and "source" not in rows["lab/toy"]
+    board, rows = built("without")
+    assert "outside" not in board["spec"] and list(rows) == ["lab/toy"]
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"models": [f"lab/Model@{NEW}"]}, "name it in `outside`"),
+        ({"outside": ["lab/Model@v1"]}, "the full commit"),
+        ({"outside": ["lab/Model"]}, "the full commit"),
+        ({"outside": [f"lab/Model@{NEW}", f"lab/model@{NEW}"]}, "named twice"),
+        ({"outside": ["file:///data/model"]}, "a board needs a repository"),
+        ({"outside": []}, "at least 1 item"),
+    ],
+)
+def test_the_models_that_a_board_refuses(changes: dict[str, Any], message: str) -> None:
+    with pytest.raises(BoardError, match=message):
+        BoardSpec.parse(BOARD | changes)
+
+
+@pytest.mark.parametrize("seeds", [None, [0]])
+def test_a_copy_of_a_model_of_another_library_is_no_model_of_ours(
+    place: Path, monkeypatch: pytest.MonkeyPatch, seeds: list[int] | None
+) -> None:
+    from types import SimpleNamespace
+
+    from tysirai import api
+    from tysirai.runs.leaderboard import build
+
+    tysirai.load(_address(_vit(place / "vit"))).save_pretrained(place / "full")
+    (place / "full" / "tysirai_card.yaml").write_text(yaml.safe_dump(CARD), encoding="utf-8")
+    there = (place / "full", SimpleNamespace(files={}, revision="r1"))
+    monkeypatch.setattr(api, "fetch", lambda name: there)
+    monkeypatch.setattr(build, "_seeds", lambda name, card: seeds)
+    if seeds:  # TysirAI trained it: a model as any other
+        assert not published_model("lab/toy@v1").outside
+    else:
+        with pytest.raises(BoardError, match="name the original in `outside`"):
+            published_model("lab/toy@v1")
 
 
 def test_the_command_line_and_the_check(place: Path) -> None:

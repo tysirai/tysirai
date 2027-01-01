@@ -39,6 +39,7 @@ models:
 | `sample_ids` | Optional: `sha256` publishes each prediction with the SHA-256 (hex) of `<card name>/<sample id>` in place of the sample id, for datasets whose file names hold labels (`UTKFace/part1/10_0_0_20170104013211746.jpg`). The run store keeps the file names; anyone with the release computes the same ids (`python -m tysirai.packs.age.ids <card> <root>` for the age cards, which prints each path as a JSON string). |
 | `statistics` | The bootstrap of the intervals and rank groups (Section 4): confidence level (above 0.5, below 1), number of resamples (100 to 100,000) and seed. |
 | `models` | Published models, each pinned to a version tag (`org/name@v1`), without repeats (ignoring case). On a board with `protocols`, an entry can also be a mapping from each protocol to a model: a row of several models (below). |
+| `outside` | Optional: models of `transformers` or `timm`, each pinned to its full commit (`org/name@<commit>`), one row per model. Such a row has `outside: true` and its `source` (repository, commit, files, library and version), the board page marks it, and its training data and test overlap are unknown. A copy of such a model in `models` is refused, unless it has a training record of TysirAI. A model in a local folder is on no board, since nobody else can load it. |
 | `regimes` | Optional: what the rows were trained on, as `synthetic`, `real` (real data, alone or with synthetic data) and `zero-shot` (not trained for the task of the board), each with the names of its rows. A row that no list names is `unknown`. Each row of `results.jsonl` has the value in `regime` (`null` when unknown), and the board page has a filter for it. The rank does not change. |
 
 The STR board is [catalog/boards/str.yaml](https://github.com/tysirai/catalog/blob/main/boards/str.yaml): the 22 STR models (3 of them trained by TysirAI, see [Training](../guides/training.md)) and the 8 VLMs on
@@ -130,7 +131,9 @@ version that made the run), `made_with` (what the runs were made with, below), `
 FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
 type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
 `year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
-card (`null` when absent). `training` lists the training datasets of the card (`null` when the
+card (`null` when absent). A row of a model of another library (`outside`) has no card: its
+`version` is the commit, `task` is that of the protocol, and the license of the weights is the one that its
+repository states. `training` lists the training datasets of the card (`null` when the
 card says `undisclosed`), and `test_overlap` is `true` when one of them is a test dataset of
 the board and the card names no benchmark part of that version for it: the model may have been
 trained on test images (for example on a random split of all the images). It is `false` only

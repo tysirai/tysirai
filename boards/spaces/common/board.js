@@ -131,7 +131,10 @@ function massCell(row) {
 function modelCell(row) {
   const mark = (row.test_overlap ? " \u2020" : "")  // dagger: may be trained on test images
     + (lowMass(row) ? " \u2021" : "");  // double dagger: seldom starts with a counted answer
-  return { text: row.model.split("/").pop() + mark, href: `${HUB}/${row.model}` };
+  const name = row.model.split("/").pop() + mark;
+  // a model of another library has no version and no card of ours: its link is its commit
+  return row.outside ? { text: name, href: `${HUB}/${row.model}/tree/${row.version}` }
+    : { text: name, href: `${HUB}/${row.model}` };
 }
 
 /** What the encoder of a row sees of an image (`input`, read from its graph). */
@@ -143,6 +146,7 @@ function inputCell(row) {
 /** The training datasets of a row (`training` of board rows built since #318), and that TysirAI
  * trained it with one seed only (`seeds`): its interval does not hold the noise of the training. */
 function trainingCell(row) {
+  if (row.outside) return { text: "model of another library, training data unknown" };
   if (row.training === null) return { text: "undisclosed" };
   const names = (row.training || []).map((n) => n.split("/").pop()).join(", ");
   return { text: names + (row.test_overlap ? " (may include test images)" : "")
