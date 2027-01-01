@@ -20,7 +20,7 @@ from test_listed_cards import catalog, photos, write  # noqa: F401  (fixtures)
 from typer.testing import CliRunner
 
 import tysirai
-from tysirai.catalog.cards import CardError, Layer
+from tysirai.catalog.cards import CardError, DatasetCard, Layer
 from tysirai.catalog.folds import FoldRule, divide, one_group
 from tysirai.catalog.protocols import ProtocolFileError
 from tysirai.catalog.tiers import CatalogError
@@ -570,6 +570,35 @@ def test_a_worker_gets_no_list_of_files(toy: Dataset) -> None:
     path.write_text(path.read_text("utf-8").replace("title: Toy", "title: Other"), "utf-8")
     with pytest.raises(CardError, match="changed after the split was opened"):
         _ = copy.card
+
+
+def test_a_worker_sees_a_change_of_the_inline_lists(
+    toy: Dataset, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    s, names = toy.split("all"), {"a.jpg": "0" * 64, "b.jpg": "1" * 64}
+    card = s.card.with_copy("files", names, {"all": ["a.jpg", "b.jpg"]})
+    moved = s.card.with_copy("files", names, {"all": ["b.jpg", "a.jpg"]})
+    hashed = s.card.with_copy("files", names | {"b.jpg": "2" * 64}, {"all": ["a.jpg", "b.jpg"]})
+    for found in (card, moved, hashed):
+        copy = pickle.loads(pickle.dumps(Split(s._data, card, "all", home=s._home)))
+        monkeypatch.setattr(DatasetCard, "load", lambda _, found=found: found)
+        if found is card:
+            assert copy.card is card
+            continue
+        with pytest.raises(CardError, match="changed after the split was opened"):
+            _ = copy.card
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="needs a GPU")
+def test_an_augmentation_on_the_gpu_gives_a_tensor_of_the_cpu() -> None:
+    from torchvision.transforms import v2
+
+    image = Image.fromarray(np.arange(48, dtype=np.uint8).reshape(4, 4, 3))
+    data = datasets.Dataset.from_dict({ID: ["a"], "image": [image]})
+    s = Split(data, SimpleNamespace(layers={}), "train")  # type: ignore[arg-type]
+    row = s.augment(v2.Lambda(lambda x: x.cuda())).with_format("torch")[0]
+    assert row["image"].device.type == "cpu"
+    assert np.array_equal(row["image"].permute(1, 2, 0).numpy(), np.array(image))
 
 
 @pytest.mark.parametrize("mode", ["RGB", "L"])

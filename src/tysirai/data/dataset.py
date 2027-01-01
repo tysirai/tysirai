@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import random
 import re
@@ -108,11 +109,12 @@ class Split:
         form: Format | None = None,
         epoch: int = 0,
         home: Path | None = None,
-        short: bool = False,
+        short: str | None = None,
     ) -> None:
         self._data, self._card, self.name = data, card, name
         self._home, self._short = home, short
-        """The folder of the card, and whether `_card` is without its lists (in a worker)."""
+        """The folder of the card, and the SHA-256 of the whole card when `_card` is without its
+        lists (in a worker)."""
         self.changed = changed
         """Whether samples were chosen or labels changed: the scores of a protocol are never of
         such a split."""
@@ -129,16 +131,16 @@ class Split:
         """For a worker process: a card can list 500,000 files, and reading a sample needs none."""
         if self._short or self._home is None or not (self._home / CARD_FILE).is_file():
             return self.__dict__
-        return self.__dict__ | {"_card": self._card.without_lists(), "_short": True}
+        return self.__dict__ | {"_card": self._card.without_lists(), "_short": _sha(self._card)}
 
     @property
     def card(self) -> DatasetCard:
         """The card of the dataset."""
         if self._short and self._home is not None:
             card = DatasetCard.load(self._home)
-            if card.without_lists() != self._card:
+            if _sha(card) != self._short:
                 raise CardError(["the card changed after the split was opened"], str(self._home))
-            self._card, self._short = card, False
+            self._card, self._short = card, None
         return self._card
 
     # what it is
@@ -397,6 +399,12 @@ def _seeded(*key: Any) -> Iterator[None]:
             np.random.set_state(arrays)
 
 
+def _sha(card: DatasetCard) -> str:
+    """SHA-256 of a card with its lists of files, which its JSON can leave out."""
+    lists = [[key, v.files, v.splits] for key, v in card.variants.items()]
+    return hashlib.sha256((card.model_dump_json() + json.dumps(lists)).encode()).hexdigest()
+
+
 def _augmented(step: _Step, row: Row, card: DatasetCard, epoch: int, tensors: bool) -> Row:
     with _seeded(step.seed, row[ID], epoch):
         if not _of_torchvision(step.function):
@@ -455,7 +463,8 @@ def _moved(transform: Callable[..., Any], row: Row, card: DatasetCard, tensors: 
         if out[k].dtype != torch.uint8:
             raise ValueError("augment: the image is not uint8 any more: scaling is for the model")
         # a copy: a crop is a view, which would keep and send the whole image
-        made[k] = out[k].as_subclass(torch.Tensor).clone() if tensors else F.to_pil_image(out[k])
+        plain = out[k].as_subclass(torch.Tensor)
+        made[k] = plain.to("cpu", copy=True) if tensors else F.to_pil_image(out[k])
     for k in boxes:
         single = bool(row[k]) and not isinstance(row[k][0], list | tuple)
         if len(out[k]) != len(given[k]):
