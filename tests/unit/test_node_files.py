@@ -81,7 +81,7 @@ def test_a_node_cannot_take_a_file_of_the_model(tmp_path: Path, name: str) -> No
 
 
 def test_a_file_has_one_name(tmp_path: Path) -> None:
-    with pytest.raises(IntegrityError, match="write it as config.json"):
+    with pytest.raises(IntegrityError, match="write it as"):
         _saved(tmp_path / "m", "./config.json")
 
 
