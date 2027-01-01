@@ -69,10 +69,10 @@ class Executor(nn.Module):
             )
         self.nodes = nn.ModuleDict()
         self.devices: dict[str, torch.device] = {}
+        """Node to the device its inputs are moved to before it runs (set by `place`)."""
         self.check_ports = False
         """Check the rank and the dtype of each tensor that goes into or out of a node against
         its declared port (`evaluate` turns it on)."""
-        """Node to the device its inputs are moved to before it runs (set by `place`)."""
         self.stand_ins: dict[str, Callable[[dict[str, Any]], None]] = {}
         """Node to what `step` calls on the values in its place: an exported network
         (`tysirai.models.export.load_export`)."""
@@ -138,8 +138,9 @@ class Executor(nn.Module):
     ) -> None:
         """Put nodes on devices (`runtime.placement`): each key is a node, or a component of
         a stack, whose inlined nodes are named `<component>__<node>`; the longest matching key
-        wins, and the other nodes go to `default` when it is given. A placed node gets its
-        inputs moved to its device before it runs, in eager and stream mode alike."""
+        wins, and the other nodes go to `default` when it is given. From then on the inputs
+        of a placed node, and of every node with weights or buffers, are moved to its device
+        before it runs, in eager and stream mode alike."""
 
         def keys(name: str) -> list[str]:
             return [k for k in placement if name == k or name.startswith(f"{k}__")]
@@ -161,9 +162,8 @@ class Executor(nn.Module):
                 if target is None:
                     continue
                 node = self.node(name)
-                held = next(itertools.chain(node.parameters(), node.buffers()), None)
                 # recorded before the move: a failed move can leave part of the node moved
-                moved.append((name, self.devices.get(name), None if held is None else held.device))
+                moved.append((name, self.devices.get(name), _held_on(node)))
                 device = torch.device(target)
                 node.to(device)
                 self.devices[name] = device
@@ -207,10 +207,10 @@ class Executor(nn.Module):
         node = self.node(name)
         bound = self.graph.nodes[name]
         kwargs = {port: values[ref] for port, ref in bound.inputs.items()}
-        if name in self.devices:  # a transfer at the link into a placed node
-            weight = next(node.parameters(), None)  # its weights win after a later `.to()`
-            device = weight.device if weight is not None else self.devices[name]
-            kwargs = {port: _moved(value, device) for port, value in kwargs.items()}
+        if self.devices:  # a transfer at the link; what a node holds wins after a later `.to()`
+            device = _held_on(node) or self.devices.get(name)
+            if device is not None:
+                kwargs = {port: _moved(value, device) for port, value in kwargs.items()}
         if self.check_ports:
             _check_values(name, bound.node_type.name, "input", bound.cls.inputs, kwargs)
         try:
@@ -231,12 +231,20 @@ class Executor(nn.Module):
             values[f"{name}:{port}"] = value
 
 
+def _held_on(node: nn.Module) -> torch.device | None:
+    """The device of the weights of a node, or of its buffers; `None` for a node without them."""
+    held = next(itertools.chain(node.parameters(), node.buffers()), None)
+    return None if held is None else held.device
+
+
 def _family(dtype: torch.dtype | str) -> str:
-    """float, int (also uint8), bool or complex: a port declares its family, not its width, so
-    a half precision or an autocast run fits a float32 port."""
+    """float, int, uint8, bool or complex: a port declares its family, not its width, so a half
+    precision or an autocast run fits a float32 port. `uint8` holds pixels, not indexes."""
     dtype = getattr(torch, dtype) if isinstance(dtype, str) else dtype
     if dtype == torch.bool:
         return "bool"
+    if dtype == torch.uint8:
+        return "uint8"
     if dtype.is_complex:
         return "complex"
     return "float" if dtype.is_floating_point else "int"

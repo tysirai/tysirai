@@ -13,6 +13,7 @@ from tysirai.core.types import (
     check_unit,
     is_known_tag,
     register_tag,
+    register_unit,
 )
 
 
@@ -37,6 +38,16 @@ def test_unknown_tag_rejected_until_registered() -> None:
     register_tag("toy.score")
     assert is_known_tag("toy.score")
     assert Tensor("B", semantic="toy.score").semantic == "toy.score"
+
+
+def test_unknown_unit_rejected_until_registered() -> None:
+    with pytest.raises(ValueError, match=r"unknown unit 'toy-object'.*register_unit"):
+        check_unit("toy-object")
+    assert register_unit("toy-object") == "toy-object"
+    check_unit("toy-object")
+    for name in ("", " object", "two words"):
+        with pytest.raises(ValueError, match="invalid unit"):
+            register_unit(name)
 
 
 def test_kind() -> None:

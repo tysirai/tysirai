@@ -230,6 +230,12 @@ def override_args(doc: GraphDocument, overrides: Mapping[str, Any]) -> GraphDocu
             raise ValueError(f"override {key!r}: expected 'node.argument'")
         if node not in doc.nodes:
             raise ValueError(f"override {key!r}: no node {node!r} (nodes: {sorted(doc.nodes)})")
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"override {key!r}: {value!r} cannot be saved as JSON: {exc}"
+            ) from None
         doc.nodes[node].args[arg] = value
     return doc
 
