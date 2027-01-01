@@ -4,8 +4,9 @@ A saved model is a folder with:
 
 - `config.json`: the graph document (current schema version);
 - `model.safetensors`: the weights;
+- the files of the nodes that keep some of their own (`Node.save_files`);
 - `tysirai.json`: framework version, schema version, node types used, and the SHA-256 of
-  `config.json` and `model.safetensors`.
+  the other files.
 
 Pickle files are never loaded. Hosts (Hugging Face and others) publish this same folder.
 
@@ -22,10 +23,11 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from safetensors.torch import load_model, save_model
@@ -40,6 +42,11 @@ from tysirai.core.versions import parse_type_name
 CONFIG_NAME = "config.json"
 WEIGHTS_NAME = "model.safetensors"
 META_NAME = "tysirai.json"
+OUR_FILES = frozenset(
+    {CONFIG_NAME, WEIGHTS_NAME, META_NAME, "generation.json", "layers.json", "license",
+     "manifest.json", "readme.md", "training.json", "tysirai_card.yaml"}
+)  # fmt: skip
+"""Names in a model folder that no node can take, in lower case."""
 _TORCH_CLASS = re.compile(r"torch\.nn\.[A-Z][A-Za-z0-9]*")
 
 
@@ -126,9 +133,11 @@ class GraphModel(nn.Module):
         return doc.to_json()
 
     def save_pretrained(self, path: str | Path) -> Path:
-        """Write `config.json`, `model.safetensors` and `tysirai.json` into `path`."""
+        """Write `config.json`, `model.safetensors`, the files of the nodes and `tysirai.json`
+        into `path`."""
         folder = Path(path)
         folder.mkdir(parents=True, exist_ok=True)
+        extra = self._save_node_files(folder)
         (folder / CONFIG_NAME).write_text(self._pinned_json(), encoding="utf-8", newline="\n")
         save_model(self.executor, str(folder / WEIGHTS_NAME))
         meta = {
@@ -136,12 +145,26 @@ class GraphModel(nn.Module):
             "framework_version": _framework_version(),
             "schema": CURRENT_SCHEMA,
             "nodes": sorted({n.node_type.name for n in self.graph.nodes.values()}),
-            "files": {name: _sha256(folder / name) for name in (CONFIG_NAME, WEIGHTS_NAME)},
+            "files": {n: _sha256(folder / n) for n in (CONFIG_NAME, WEIGHTS_NAME, *extra)},
         }
         (folder / META_NAME).write_text(
             json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
         return folder
+
+    def _save_node_files(self, folder: Path) -> list[str]:
+        """Let each node write its files; return their names, each checked as a load does."""
+        names: list[str] = []
+        written: set[str] = set()
+        for node in self.executor.keys:
+            for name in self.executor.node(node).save_files(folder):
+                _check_node_file(folder, name)
+                place = os.path.realpath(folder / name).casefold()  # also through a link
+                if place in written:
+                    raise ValueError(f"node {node!r}: {name!r} is written twice")
+                written.add(place)
+                names.append(name)
+        return names
 
     @classmethod
     def from_pretrained(
@@ -201,6 +224,8 @@ class GraphModel(nn.Module):
                 f"node types {resolved} do not match the types recorded at save time {recorded}"
             )
         load_model(model.executor, str(folder / WEIGHTS_NAME), strict=strict)
+        for name in model.executor.keys:
+            model.executor.node(name).load_files(folder)
         model.overrides = dict(overrides or {})
         return model.eval()
 
@@ -317,14 +342,48 @@ def verify_folder(folder: Path) -> dict[str, Any]:
     if missing:
         raise IntegrityError(f"{META_NAME} has no checksum for {sorted(missing)}")
     for name, digest in files.items():
-        if Path(name).name != name:
-            raise IntegrityError(f"{META_NAME}: {name!r} is not a plain file name")
+        if name not in (CONFIG_NAME, WEIGHTS_NAME):
+            _check_node_file(folder, name)
         file = folder / name
         if not file.is_file():
             raise IntegrityError(f"{name} is missing")
         if _sha256(file) != digest:
             raise IntegrityError(f"{name} does not match its recorded SHA-256")
     return meta
+
+
+def _check_node_file(folder: Path, name: str) -> None:
+    """Raise `IntegrityError` unless `name` can be a file of a node in `folder`: a relative path
+    that stays inside, also through links, and is none of our own files."""
+    check_relative(name)
+    if name != PurePosixPath(name).as_posix():  # `./config.json` is `config.json`
+        raise IntegrityError(f"invalid file path {name!r}: write it as {PurePosixPath(name)}")
+    if name.casefold() in OUR_FILES:
+        raise IntegrityError(f"{name!r} is a file of the model, not of a node")
+    root = os.path.realpath(folder)
+    if not os.path.realpath(os.path.join(root, name)).startswith(root.rstrip(os.sep) + os.sep):
+        raise IntegrityError(f"{name!r} is outside the folder")
+
+
+_PLAIN = re.compile(r"(?:\w[\w. -]*/)*\w[\w. -]*")  # every part starts with a letter, digit or _
+
+
+def check_relative(rel: str) -> None:
+    """Raise `IntegrityError` unless `rel` is a safe relative POSIX path: no absolute path,
+    drive letter, backslash, NUL character, empty part, `.` or `..`."""
+    if _PLAIN.fullmatch(rel):  # most of the 500,000 names of a list, 10 x faster
+        return
+    path = PurePosixPath(rel)
+    if (
+        not rel
+        or "\\" in rel
+        or "\0" in rel
+        or path.is_absolute()
+        or not path.parts  # "." has no parts
+        or ":" in path.parts[0]
+        or any(p in ("", ".", "..") for p in path.parts)
+    ):
+        raise IntegrityError(f"invalid file path {rel!r} in the manifest")
 
 
 def _framework_version() -> str:

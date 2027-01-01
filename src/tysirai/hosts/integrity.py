@@ -8,11 +8,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import os
-import re
 import shutil
-from pathlib import Path, PurePosixPath
+from pathlib import Path
 
-from tysirai.core.model import IntegrityError
+from tysirai.core.model import IntegrityError, check_relative
 from tysirai.files import replace
 
 logger = logging.getLogger(__name__)
@@ -101,24 +100,3 @@ def commit_folder(tmp: Path, target: Path, expected: dict[str, str]) -> None:
             logger.warning(
                 "could not remove the extra download %s in %s", tmp.name, target.parent.name
             )
-
-
-_PLAIN = re.compile(r"(?:\w[\w. -]*/)*\w[\w. -]*")  # every part starts with a letter, digit or _
-
-
-def check_relative(rel: str) -> None:
-    """Raise `IntegrityError` unless `rel` is a safe relative POSIX path: no absolute path,
-    drive letter, backslash, NUL character, empty part, `.` or `..`."""
-    if _PLAIN.fullmatch(rel):  # most of the 500,000 names of a list, 10 x faster
-        return
-    path = PurePosixPath(rel)
-    if (
-        not rel
-        or "\\" in rel
-        or "\0" in rel
-        or path.is_absolute()
-        or not path.parts  # "." has no parts
-        or ":" in path.parts[0]
-        or any(p in ("", ".", "..") for p in path.parts)
-    ):
-        raise IntegrityError(f"invalid file path {rel!r} in the manifest")

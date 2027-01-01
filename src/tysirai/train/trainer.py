@@ -85,6 +85,7 @@ from safetensors.torch import load_file
 from tysirai.catalog.cards import ArraySpec
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
+from tysirai.core.node import has_files
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.data.arrays import ArrayError, read_array, read_rows
 from tysirai.data.images import rgb
@@ -1665,6 +1666,9 @@ def _model(
             )
     torch.manual_seed(recipe.seed)
     trained = Executor(model.graph, extra_outputs=recipe.read_outputs)  # new random weights
+    if kept := [name for name in trained.keys if has_files(trained.node(name))]:
+        # shortcut: a checkpoint holds tensors only; save the files there once one is trained
+        raise TrainingError(f"the nodes {kept} keep files of their own, which training cannot save")
     if recipe.init == "loaded":
         _copy_nodes(model.executor, trained)
     elif isinstance(recipe.init, Pretrained) and pretrained:

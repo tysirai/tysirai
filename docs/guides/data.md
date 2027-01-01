@@ -226,8 +226,8 @@ and no copy is distributed (from `tysirai/catalog@v4` on).
 Every card of the catalog is also published as a dataset repository of the `tysirai`
 organization (for example
 [tysirai/IIIT5K-STR](https://huggingface.co/datasets/tysirai/IIIT5K-STR)), tagged with its
-version. The repository holds the card (`card.yaml`) and a README generated from it, never the
-data. The model cards cite these repositories in their results (`model-index`).
+version. The repository holds the card (`card.yaml`), the lists of files that it names and a README
+generated from it, never the data. The model cards cite these repositories in their results (`model-index`).
 
 ```bash
 python scripts/publish_dataset_cards.py [catalog/datasets] [--apply]
