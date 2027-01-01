@@ -64,6 +64,33 @@ def _saved(folder: Path, *files: str) -> Path:
 X = torch.ones(1, 2)
 
 
+def test_a_run_tells_another_file_and_another_build(
+    tmp_path: Path, classifier_doc: dict[str, Any]
+) -> None:
+    """Neither changes the state dict. A model without them keeps the identity of its old runs."""
+    from tysirai.eval.evaluator import model_identity, weights_hash
+    from tysirai.runs.store import canonical_hash
+
+    folder = _saved(tmp_path / "m")
+    model = GraphModel.from_pretrained(folder)
+    first = model_identity(model)
+    assert model_identity(GraphModel.from_pretrained(folder)) == first
+    model.executor.node("n0").scale = 4.0  # type: ignore[assignment]
+    changed = model_identity(model)
+    assert changed.pop("files") != first.pop("files") and changed == first
+
+    both = GraphModel(_doc("a.txt", "b.txt"))
+    for name in ("n0", "n1"):  # two components of a stack can use one name
+        both.executor.node(name).file = "a.txt"  # type: ignore[assignment]
+    assert list(both.node_files()) == ["n0:a.txt", "n1:a.txt"]
+
+    plain = GraphModel(classifier_doc)
+    graph = canonical_hash(json.loads(plain.document.to_json()))
+    assert model_identity(plain) == {"graph": graph, "weights": weights_hash(plain)}
+    plain.backend = "onnx"
+    assert model_identity(plain)["backend"] == "onnx"
+
+
 def test_files_are_saved_checked_and_loaded(tmp_path: Path) -> None:
     folder = _saved(tmp_path / "m", "a/one.txt", "two.txt")
     files = json.loads((folder / META_NAME).read_text(encoding="utf-8"))["files"]

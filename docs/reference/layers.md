@@ -20,7 +20,7 @@ The network is built again from the file and the weights alone, and takes the pl
 | `layers` | the version of this format, `layers/1` |
 | `model`, `graph` | the model, and the hash of its graph |
 | `made_with` | the versions of torch and tysirai, and of the libraries that layers come from (`timm`, `transformers`, `diffusers`) |
-| `weights` | the files that hold the weights, each with a short name and its SHA-256; `main` is `model.safetensors` of the model, `hub-` and the name of a node, or `original-` and a number, is a file of another repository (Section 2.1) |
+| `weights` | the files that hold the weights, each with a short name and its SHA-256; `file` is relative to the folder of the build, which is the model folder or `backends/<name>/`; `main` is `model.safetensors` of the model, `hub-` and the name of a node, or `original-` and a number, is a file of another repository (Section 2.1) |
 | `inputs`, `outputs` | the name in this file, the value of the graph it stands for (`node:port`), shape and dtype |
 | `python` | the nodes of the graph `before` and `after` the network |
 | `constants` | numbers of the network that are not in the weights file: up to 64 values in `values`, a larger tensor of one value as `fill`, others in `layers.safetensors` |

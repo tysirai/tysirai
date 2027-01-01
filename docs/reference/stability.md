@@ -9,7 +9,7 @@ The public API is what this section lists. Everything else (other modules, funct
 1. Python: `tysirai.load`, `tysirai.fetch`, `tysirai.evaluate`, `tysirai.load_dataset`, `tysirai.__version__`, and `tysirai.api.rebuild_model`, with their documented arguments; since 0.1.6, the functions of `tysirai.service` (one per command) with their documented arguments, and `ServiceError`, `UsageError`, `NotFoundError`.
 2. Command line: the commands and options of `tysirai --help` (including `--version`) and of its groups (`models`, `data`, `runs`, `catalog`, `leaderboard`).
 3. HTTP API, since 0.1.6: the endpoints of `tysirai api` under `/api/`, their arguments and the fields of their answers ([Page and HTTP API](../guides/ui.md)).
-4. Files: the graph format `graph/1`, the model card `model-card/3`, the dataset card, `protocol/2`, and the board specification, each with its JSON Schema or its documentation.
+4. Files: the graph format `graph/1`, the model card `model-card/3` and `model-card/4`, the dataset card, `protocol/2`, and the board specification, each with its JSON Schema or its documentation.
 
 `tests/unit/stability.json` lists the Python names and the service functions with their arguments, the commands with their options, and the HTTP endpoints with their arguments. `tests/unit/test_stability.py` compares them with the installed package, so a removal or a rename fails CI. Additions do not; they are written into the file with `TYSIRAI_STABILITY_UPDATE=1 pytest tests/unit/test_stability.py`.
 

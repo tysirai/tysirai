@@ -25,6 +25,7 @@ import inspect
 import json
 import os
 import re
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -35,6 +36,7 @@ from torch import nn
 
 from tysirai.core.executor import Executor
 from tysirai.core.graph import Graph
+from tysirai.core.node import has_files
 from tysirai.core.registry import REGISTRY, Registry
 from tysirai.core.schema import CURRENT_SCHEMA, GraphDocument, load_document
 from tysirai.core.versions import parse_type_name
@@ -100,6 +102,8 @@ class GraphModel(nn.Module):
         the `format`, the `sha256` of the file and the `engine` that runs it."""
         self.card: Any = None
         """The model card of the folder, if it has one (`ModelCard`), set by `tysirai.load`."""
+        self.backend = "torch"
+        """The build of the model (`torch`, `onnx`, ...), set by `tysirai.load`."""
         self.generation: dict[str, Any] | None = None
         """`generation.json` of a generative model, for `tysirai.sample`; set by `tysirai.load`."""
 
@@ -165,6 +169,18 @@ class GraphModel(nn.Module):
                 written.add(place)
                 names.append(name)
         return names
+
+    def node_files(self) -> dict[str, str]:
+        """The files of the nodes as `node:name` with their SHA-256, which the state dict does not
+        cover."""
+        found: dict[str, str] = {}
+        for key in self.executor.keys:
+            if has_files(node := self.executor.node(key)):
+                with tempfile.TemporaryDirectory() as tmp:  # two nodes may use one name
+                    for name in node.save_files(Path(tmp)):
+                        _check_node_file(Path(tmp), name)
+                        found[f"{key}:{name}"] = _sha256(Path(tmp) / name)
+        return found
 
     @classmethod
     def from_pretrained(

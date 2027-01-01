@@ -357,7 +357,7 @@ def test_older_cards_are_read_as_3(folder: Path) -> None:
     }
     assert ModelCard.parse(one) == ModelCard.parse(two)  # the defaults of the fields of /2
     with pytest.raises(CardError, match="card"):
-        ModelCard.parse(two | {"card": "model-card/4"})
+        ModelCard.parse(two | {"card": "model-card/5"})
 
 
 def test_check_derives_the_record_of_a_card_2(folder: Path) -> None:
@@ -432,10 +432,10 @@ def test_comparison_with_the_original_code(folder: Path) -> None:
 
 
 def test_committed_json_schema_is_current() -> None:
-    path = Path(__file__).parents[2] / "docs" / "schema" / "model-card-3.json"
+    path = Path(__file__).parents[2] / "docs" / "schema" / "model-card-4.json"
     committed = json.loads(path.read_text(encoding="utf-8"))
     assert committed == ModelCard.model_json_schema(), (
-        "regenerate docs/schema/model-card-3.json from ModelCard.model_json_schema()"
+        "regenerate docs/schema/model-card-4.json from ModelCard.model_json_schema()"
     )
 
 
