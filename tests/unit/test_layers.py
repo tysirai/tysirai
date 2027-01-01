@@ -9,7 +9,7 @@ from typing import Any, ClassVar
 
 import pytest
 import torch
-from safetensors.torch import load_file
+from safetensors.torch import load_file, save_file
 from typer.testing import CliRunner
 
 from tysirai.cli.main import app
@@ -179,7 +179,7 @@ def test_the_networks_of_other_libraries(library: str) -> None:
     pytest.importorskip(library)
     net, x = _of(library)
     held = {k: v.clone() for k, v in net.state_dict().items()}
-    found = layers.describe(net, x.clone(), {k: k for k in held}, _NoGraph())  # type: ignore[arg-type]
+    found = layers.describe(net, x.clone(), {k: f"main:{k}" for k in held}, _NoGraph())  # type: ignore[arg-type]
     document = json.loads(json.dumps(vars(found) | {"tensors": None}, allow_nan=False))
     tensors = {"main": held, "constants": found.tensors}
     with torch.no_grad():
@@ -224,3 +224,121 @@ def _of(library: str) -> tuple[torch.nn.Module, torch.Tensor]:
         up_block_types=("AttnUpBlock2D", "UpBlock2D"),
     )  # fmt: skip
     return _First(unet, 10, None, False).eval(), torch.randn(2, 3, 16, 16)
+
+
+SMALL_VIT = {"patch_size": 16, "embed_dim": 32, "depth": 1, "num_heads": 2}
+
+
+def hub_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, saved: Any, node: dict[str, Any]
+) -> tuple[Path, Path]:
+    """A published model whose encoder reads `saved`, a file of another repository."""
+    import tysirai.hosts.pinned
+    import tysirai.packs.histo
+    import tysirai.packs.retina
+
+    file = tmp_path / node["args"]["file"]
+    if file.suffix == ".safetensors":
+        save_file(saved, str(file))
+    else:
+        torch.save(saved, file)
+    monkeypatch.setattr(tysirai.hosts.pinned, "fetch_hub", lambda *_: file)
+    pinned = {"model": "someone/encoder", "revision": "a" * 40, "sha256": "b" * 64}
+    node = {**node, "args": {**pinned, **node["args"]}, "inputs": {"pixels": "x"}}
+    torch.manual_seed(1)
+    model = GraphModel({
+        "schema": "graph/1", "task": "cls/toy", "inputs": {"x": "image"},
+        "nodes": {"enc": node}, "outputs": {"cls:features": "enc:features"},
+    })  # fmt: skip
+    path = model.save_pretrained(tmp_path / "toy")
+    make_fidelity_set(model, {"x": torch.rand(4, 3, 32, 32)}, path / "fidelity")
+    make_card(
+        path,
+        name="tysirai/toy",
+        version="v1",
+        licenses=LICENSES,
+        fidelity={"set": "fidelity", "tolerances": {"cls:features": {"atol": 1e-6}}},
+    ).save(path)
+    return path, file
+
+
+def test_weights_of_another_repository_keep_their_names_and_their_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("timm")
+    from tysirai.nodes.hub import timm_vit
+
+    # other names than in the network, a head it has not, and 3 x 3 patches for its 2 x 2
+    net = timm_vit("vit_small_patch16_224", {**SMALL_VIT, "img_size": 48})
+    names = {k: f"backbone.{k.replace('mlp.fc1.', 'mlp.w12.')}" for k in net.state_dict()}
+    teacher = {names[k]: v for k, v in net.state_dict().items()}
+    teacher["dino_head.weight"] = torch.zeros(4, 32)
+    args = {"file": "enc.pth", "arch": "vit_small_patch16_224", "key": "teacher"}
+    args["args"] = {**SMALL_VIT, "img_size": 32, "global_pool": "avg"}  # type: ignore[assignment]
+    node = {"type": "retina.RETFound@1", "args": args}
+    folder, _ = hub_model(tmp_path, monkeypatch, {"teacher": teacher}, node)
+    result = export(f"file://{folder}", tmp_path / "out", to="layers")
+    document = json.loads(result.file.read_text(encoding="utf-8"))
+    assert document["weights"]["hub-enc"] == {
+        "file": f"hf:someone/encoder@{'a' * 40}/enc.pth",
+        "sha256": "b" * 64,
+        "key": "teacher",
+    }
+    text = result.file.read_text(encoding="utf-8")
+    assert "hub-enc:backbone.blocks.0.mlp.w12.weight" in text and "dino_head" not in text
+    loading = [step for step in document["operations"] if step.get("at_loading")]
+    assert document["operations"][: len(loading)] == loading
+    assert "upsample_bicubic2d" in {step["op"] for step in loading}
+    assert loading[-1]["from"] == {"node": "enc", "path": "pos_embed", "class": None}
+    assert loading[-1]["shape"] == [1, 5, 32]
+    paths = {step["from"]["path"] for step in document["operations"]}
+    assert "blocks.0.mlp.fc1" in paths  # the place in the network, not in our node
+    assert document["check"]["max_abs_diff"] == {"enc:features": 0.0}
+
+
+@pytest.mark.parametrize("dtype", ["float32", "bfloat16"])
+def test_weights_of_another_repository_in_float16_are_read_as_float32(
+    dtype: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("timm")
+    from tysirai.nodes.hub import timm_vit
+
+    config = {**SMALL_VIT, "img_size": 32}
+    half = {k: v.half() for k, v in timm_vit("vit_small_patch16_224", config).state_dict().items()}
+    args = {"file": "enc.safetensors", "arch": "vit_small_patch16_224", "args": config}
+    args["dtype"] = dtype  # of the autocast
+    node = {"type": "histo.HubTimmViT@1", "args": args}
+    folder, _ = hub_model(tmp_path, monkeypatch, half, node)
+    result = export(f"file://{folder}", tmp_path / "out", to="layers")
+    assert result.manifest["weights"]["hub-enc"]["read_as"] == "float32"
+    steps = result.manifest["operations"]
+    assert any(step["op"] == "to" and step["dtype"] == dtype for step in steps) == (
+        dtype != "float32"
+    )
+    assert "blocks.0.mlp.fc1" in {step["from"]["path"] for step in steps}
+    assert result.manifest["check"]["max_abs_diff"] == {"enc:features": 0.0}
+
+
+def test_a_change_at_loading_that_the_node_does_not_describe_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pytest.importorskip("timm")
+    from tysirai.nodes.hub import timm_vit
+    from tysirai.packs.histo.nodes import HubTimmViT
+
+    config = {**SMALL_VIT, "img_size": 32}
+    saved = timm_vit("vit_small_patch16_224", config).state_dict()
+    args = {"file": "enc.safetensors", "arch": "vit_small_patch16_224", "args": config}
+    build = HubTimmViT.build
+
+    def doubled(self: Any, weights: Any) -> torch.nn.Module:
+        net = build(self, weights)
+        with torch.no_grad():
+            net.cls_token.mul_(2)  # type: ignore[operator, union-attr]
+        return net
+
+    monkeypatch.setattr(HubTimmViT, "build", doubled)
+    node = {"type": "histo.HubTimmViT@1", "args": args}
+    folder, _ = hub_model(tmp_path, monkeypatch, saved, node)
+    with pytest.raises(ExportError, match="cls_token is changed at loading"):
+        export(f"file://{folder}", tmp_path / "out", to="layers")

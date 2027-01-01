@@ -20,10 +20,10 @@ The network is built again from the file and the weights alone, and takes the pl
 | `layers` | the version of this format, `layers/1` |
 | `model`, `graph` | the model, and the hash of its graph |
 | `made_with` | the versions of torch and tysirai, and of the libraries that layers come from (`timm`, `transformers`, `diffusers`) |
-| `weights` | the files that hold the weights, each with a short name and its SHA-256; `main` is `model.safetensors` of the model |
+| `weights` | the files that hold the weights, each with a short name and its SHA-256; `main` is `model.safetensors` of the model, `hub-` and the name of a node is a file of another repository (Section 2.1) |
 | `inputs`, `outputs` | the name in this file, the value of the graph it stands for (`node:port`), shape and dtype |
 | `python` | the nodes of the graph `before` and `after` the network |
-| `constants` | numbers of the network that are not in the weights file: up to 64 values in `values`, larger ones in `layers.safetensors` |
+| `constants` | numbers of the network that are not in the weights file: up to 64 values in `values`, a larger tensor of one value as `fill`, others in `layers.safetensors` |
 | `operations` | Section 3, in the order in which they run |
 | `left_out` | operations that change nothing in evaluation mode, such as dropout, with their number. PyTorch writes a dropout in evaluation mode as `clone` |
 | `check` | Section 1 |
@@ -31,6 +31,27 @@ The network is built again from the file and the weights alone, and takes the pl
 A size is a number, `batch`, or a multiple of it such as `26*batch`. When the network fixes the size of the batch, every size is a number.
 
 The file holds for the input size that `inputs` names. A network that takes several sizes has other numbers for another size.
+
+### 2.1 Weights in another repository
+
+A node such as `histo.HubTimmViT@1` reads its weights from a file of another repository. That file is named and never copied:
+
+```json
+"hub-enc": {
+  "file": "hf:owner/name@<commit>/RETFound_mae.pth",
+  "sha256": "...",
+  "key": "model",
+  "read_as": "float32"
+}
+```
+
+1. `key` is the entry of a `.pth` or `.bin` checkpoint that holds the weights. It is left out when the weights are at the top.
+2. `read_as` is given when the file has another type, such as `float16`: its numbers are converted to this type before the first operation.
+3. The names are those of the original file, also when the network renames them: `hub-enc:blocks.0.mlp.w12.weight`. They are found by comparing the values.
+4. When the network computes a weight from the file, such as a position embedding resized to another image size, the steps are operations with `"at_loading": true`. They come first, do not depend on the input, and need to run only once.
+5. A weight that the file does not have and that keeps its first value is in `constants`.
+
+The file can need an accepted license or a login at its repository.
 
 ## 3. An operation
 
@@ -82,6 +103,7 @@ The names are those of PyTorch without their endings. The settings are explained
 | `adaptive_avg_pool2d` | means that give the size `output_size` | input | `torch.nn.functional.adaptive_avg_pool2d` |
 | `upsample_nearest2d` | resizing, nearest value | input | `torch.nn.functional.interpolate` |
 | `upsample_bilinear2d` | resizing, bilinear | input | `torch.nn.functional.interpolate` |
+| `upsample_bicubic2d` | resizing, bicubic | input | `torch.nn.functional.interpolate` |
 | `grid_sample` | values of the input at the points of a grid; `interpolation_mode` 0 is bilinear, 1 nearest, 2 bicubic; `padding_mode` 0 is zeros, 1 border, 2 reflection | input, grid | `torch.nn.functional.grid_sample` |
 | `pad` | values added at the borders | input | `torch.nn.functional.pad` |
 | `add` | `input + alpha * other` | input, other | `torch.add` |
@@ -114,6 +136,7 @@ The names are those of PyTorch without their endings. The settings are explained
 | `unbind` | one output for each index along `dim` | input | `torch.unbind` |
 | `concat` | tensors joined along `dim` | tensors | `torch.cat` |
 | `stack` | tensors joined along a new `dim` | tensors | `torch.stack` |
+| `to` | the same values in the type `dtype` | input | `torch.Tensor.to` |
 | `zeros` | a new tensor of zeros |  | `torch.zeros` |
 | `full` | a new tensor of `fill_value` |  | `torch.full` |
 | `arange` | the numbers from `start` to before `end` with `step` |  | `torch.arange` |
@@ -135,5 +158,6 @@ The weights of `lstm` and `gru` (`params`) are, for each layer and direction: th
 ## 6. What it does not have
 
 1. A network whose steps depend on the image, such as the decoder of PARSeq, is refused by PyTorch. The command gives the reason.
-2. A model whose weights are in another repository, and a model that runs outside PyTorch, are refused: no node has torch weights.
-3. The VLMs, and a translation to another framework.
+2. A model that runs outside PyTorch, and a node that prepares its images itself inside the network (`age.ImageClassifier@1`, `age.MiVOLO@1`), are refused.
+3. A weight of another repository that is changed at loading in a way that the node does not describe is refused with its name.
+4. The VLMs, and a translation to another framework.

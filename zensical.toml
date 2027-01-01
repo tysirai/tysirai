@@ -47,6 +47,7 @@ nav = [
     "reference/environment.md",
     "reference/graph-format.md",
     "reference/model-cards.md",
+    "reference/layers.md",
     "reference/dataset-cards.md",
     "reference/benchmarks.md",
     "reference/protocols.md",

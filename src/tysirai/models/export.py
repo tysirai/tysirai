@@ -45,6 +45,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 import math
 import os
@@ -70,6 +71,8 @@ if TYPE_CHECKING:
     from tysirai.core.model import GraphModel
     from tysirai.hosts.base import Store
     from tysirai.models.fidelity import FidelityReport
+    from tysirai.models.layers import Change
+    from tysirai.nodes.hub import HubEncoder
 
 __all__ = [
     "FORMATS", "MANIFEST", "PRECISIONS", "Cut", "ExportError", "ExportResult", "export",
@@ -281,6 +284,9 @@ def export(
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise ExportError(f"{target} is not an empty folder")
     model.eval()
+    if to == "layers":  # the networks that a node keeps outside the graph are described too
+        for node in _hub_nodes(model).values():
+            node.add_module("network", node.load())
     cut = find_cut(model.graph, model.executor, start, ends)
     _want(model, cut)
     calibration, rows = None, None
@@ -388,7 +394,9 @@ def _layers(
     main = load_file(folder / WEIGHTS_NAME)
     net = _Network(model.executor, cut).eval()
     try:
-        found = layers.describe(net, x.clone(), _saved(net, main), model.executor)
+        saved = {key: f"main:{name}" for key, name in _saved(net, main).items()}
+        files, tensors, changes = _hub_weights(model, cut, saved)
+        found = layers.describe(net, x.clone(), saved, model.executor, changes)
         document: dict[str, Any] = {
             "layers": layers.SCHEMA,
             "model": f"{card.name}@{card.version}",
@@ -398,7 +406,10 @@ def _layers(
                 "tysirai": _tysirai_version(),
                 **found.packages,
             },
-            "weights": {"main": {"file": WEIGHTS_NAME, "sha256": _sha256(folder / WEIGHTS_NAME)}},
+            "weights": {
+                "main": {"file": WEIGHTS_NAME, "sha256": _sha256(folder / WEIGHTS_NAME)},
+                **files,
+            },
             "inputs": [{**one, "value": cut.start} for one in found.inputs],
             "outputs": [
                 {**one, "value": key} for one, key in zip(found.outputs, cut.ends, strict=True)
@@ -414,8 +425,8 @@ def _layers(
         raise ExportError(str(exc)) from exc
 
     def network(batch: np.ndarray) -> list[np.ndarray]:
-        tensors = {"main": main, "constants": found.tensors}
-        return [out.numpy() for out in layers.run(read, tensors, torch.from_numpy(batch))]
+        given = {"main": main, "constants": found.tensors, **tensors}
+        return [out.numpy() for out in layers.run(read, given, torch.from_numpy(batch))]
 
     report, diffs = _passed(model, cut, inputs, expected, network, card, atol, rtol)
     if found.batch:
@@ -434,6 +445,72 @@ def _layers(
     file = target / layers.FILE
     file.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n")
     return ExportResult(target, file, document)
+
+
+def _hub_nodes(model: GraphModel) -> dict[str, HubEncoder]:
+    """The nodes whose weights are a file of another repository."""
+    from tysirai.nodes.hub import HubEncoder
+
+    nodes = {name: model.executor.node(name) for name in model.executor.order}
+    return {name: node for name, node in nodes.items() if isinstance(node, HubEncoder)}
+
+
+def _hub_weights(
+    model: GraphModel, cut: Cut, saved: dict[str, str]
+) -> tuple[dict[str, Any], dict[str, dict[str, torch.Tensor]], dict[str, Change]]:
+    """The weights files of other repositories, their tensors, and what a node changes at
+    loading. The place of each tensor in its file is added to `saved`: it is found by its
+    values, so a name is right whatever the node renames."""
+    from tysirai.models.layers import HUB, Change, LayersError
+
+    files: dict[str, Any] = {}
+    tensors: dict[str, dict[str, torch.Tensor]] = {}
+    changes: dict[str, Change] = {}
+    for name, node in _hub_nodes(model).items():
+        if name not in cut.nodes:
+            continue
+        original, file = node.original(), f"{HUB}{name}"
+        by_shape: dict[Any, list[str]] = {}
+        for key, tensor in original.items():
+            by_shape.setdefault(tensor.shape, []).append(key)
+        made = node.changes(original)
+        used: set[str] = set()
+        for key, held in node.load().state_dict().items():
+            target = f"executor.nodes.{model.executor.keys[name]}.network.{key}"
+            if key in made:
+                source, make = made[key]
+                changes[target] = Change(f"{file}:{source}", original[source].float(), make)
+                used.add(source)
+                continue
+            # the same values can stand under several names: the closest name first
+            alike = sorted(by_shape.get(held.shape, ()), key=lambda k: -_common_end(k, key))
+            found = next((k for k in alike if _equal(original[k], held)), None)
+            if found is not None:
+                saved[target] = f"{file}:{found}"
+                used.add(found)
+            elif held.numel() > 1 and not bool((held == held.flatten()[0]).all()):
+                raise LayersError(f"{name}: {key} is changed at loading, and the node says not how")
+        kinds = {original[k].dtype for k in used if original[k].is_floating_point()}
+        inside = getattr(node, "key", None)
+        files[file] = {
+            "file": f"hf:{node.model_id}@{node.revision}/{node.file}",
+            "sha256": node.sha256,
+            **({"key": inside} if inside else {}),
+            **({"read_as": "float32"} if kinds - {torch.float32} else {}),
+        }
+        tensors[file] = original
+    return files, tensors, changes
+
+
+def _common_end(a: str, b: str) -> int:
+    """How many parts of two names are equal, from the end."""
+    pairs = zip(reversed(a.split(".")), reversed(b.split(".")), strict=False)
+    return sum(1 for _ in itertools.takewhile(lambda p: p[0] == p[1], pairs))
+
+
+def _equal(saved: torch.Tensor, held: torch.Tensor) -> bool:
+    first, second = saved.flatten()[:8].to(held.dtype), held.flatten()[:8].cpu()
+    return torch.equal(first, second) and torch.equal(saved.to(held.dtype), held.cpu())
 
 
 def _saved(net: nn.Module, main: dict[str, torch.Tensor]) -> dict[str, str]:

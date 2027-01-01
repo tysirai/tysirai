@@ -14,6 +14,7 @@ Built on: torch.export.
 
 from __future__ import annotations
 
+import contextlib
 import math
 import re
 from collections import Counter
@@ -25,7 +26,7 @@ import torch
 from torch import fx, nn
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping
 
     from tysirai.core.executor import Executor
 
@@ -43,6 +44,8 @@ __all__ = [
 SCHEMA = "layers/1"
 FILE = "layers.json"
 CONSTANTS = "layers.safetensors"
+HUB = "hub-"
+"""The name of a weights file of another repository is this and the name of the node."""
 SMALL = 64
 """A constant of more values goes to `CONSTANTS`."""
 
@@ -78,6 +81,8 @@ OPERATIONS: dict[str, _Op] = {
     "lstm": _Op("lstm", fixed=_RNN),
     "gru": _Op("gru", fixed=_RNN),
     "attention": _Op("scaled_dot_product_attention", fixed={"dropout_p": 0.0}),
+    "upsample_bicubic2d": _Op("upsample_bicubic2d"),
+    "to": _Op("_to_copy"),
     "grid_sample": _Op("grid_sampler"),
     "vector_norm": _Op("linalg_vector_norm"),
     "split": _Op("split_with_sizes"),
@@ -87,7 +92,7 @@ OPERATIONS: dict[str, _Op] = {
 _RENAMED = {op.aten: name for name, op in OPERATIONS.items()} | {
     "bitwise_and": "and", "_native_batch_norm_legit_no_training": "batch_norm",
     "bmm": "matmul", "clamp_min": "clamp", "clamp_max": "clamp", "expand_as": "expand",
-    "split": "split", "chunk": "split", "numpy_T": "permute", "concat": "concat",
+    "to": "to", "split": "split", "chunk": "split", "numpy_T": "permute", "concat": "concat",
     **dict.fromkeys(("view", "flatten", "unflatten", "_unsafe_view", "view_as"), "reshape"),
     **dict.fromkeys(("zeros_like", "new_zeros"), "zeros"),
     **dict.fromkeys(("full_like", "new_full", "ones", "ones_like", "new_ones"), "full"),
@@ -101,6 +106,16 @@ _UNSEEN = {
     "non_blocking",
 }  # fmt: skip
 """Arguments about where and how a value is computed, not about what it is."""
+
+
+@dataclass(frozen=True)
+class Change:
+    """A tensor that the network does not hold as the weights file has it: `make` computes it
+    from the tensor `source` that `ref` names."""
+
+    ref: str
+    source: torch.Tensor
+    make: Callable[[torch.Tensor], torch.Tensor]
 
 
 @dataclass
@@ -121,12 +136,28 @@ class Description:
 
 
 def describe(
-    net: nn.Module, x: torch.Tensor, saved: Mapping[str, str], executor: Executor
+    net: nn.Module,
+    x: torch.Tensor,
+    saved: Mapping[str, str],
+    executor: Executor,
+    changes: Mapping[str, Change] | None = None,
 ) -> Description:
     """The operations of `net`, a module that takes `x` and gives a tuple of tensors. `saved`
-    gives the name in the weights file of each parameter and buffer that is saved."""
-    program, batch = _program(net, x)
-    return _Writer(program, saved, executor, batch).write()
+    gives the place of each parameter and buffer that is saved, as `file:name`. `changes` has
+    those that are computed at loading: these operations come first."""
+    known: list[Any] = [executor.node(name) for name in executor.keys]
+    nodes = [node for node in known if hasattr(node, "autocast")]
+    half = [node for node in nodes if node.dtype != "float32"]
+    # an autocast of float32 has no effect, and PyTorch loses the modules inside it
+    with _autocast_off([node for node in nodes if node not in half]):
+        program, batch = _program(net, x)
+    if half:
+        with _autocast_off(nodes):
+            _take_places(program, _program(net, x)[0])
+    writer = _Writer(saved, executor, batch)
+    for target, change in (changes or {}).items():
+        writer.change(target, change)
+    return writer.write(program)
 
 
 def _program(net: nn.Module, x: torch.Tensor) -> tuple[torch.export.ExportedProgram, bool]:
@@ -145,15 +176,48 @@ def _program(net: nn.Module, x: torch.Tensor) -> tuple[torch.export.ExportedProg
         return program.run_decompositions({}), batch
 
 
+@contextlib.contextmanager
+def _autocast_off(nodes: list[Any]) -> Iterator[None]:
+    for node in nodes:
+        object.__setattr__(node, "autocast", contextlib.nullcontext)
+    try:
+        yield
+    finally:
+        for node in nodes:
+            del node.__dict__["autocast"]
+
+
+def _take_places(
+    program: torch.export.ExportedProgram, plain: torch.export.ExportedProgram
+) -> None:
+    """Give the operations of `program` the modules of `plain`, the same network without
+    autocast: PyTorch loses them inside an autocast. Without its conversions the operations are
+    the same ones; where they are not, `from` names the node alone."""
+
+    def steps(given: torch.export.ExportedProgram) -> list[fx.Node]:
+        calls = [n for n in given.graph.nodes if n.op == "call_function"]
+        return [n for n in calls if "_to_copy" not in str(n.target)]
+
+    ours, theirs = steps(program), steps(plain)
+    if [str(n.target) for n in ours] != [str(n.target) for n in theirs]:
+        return
+    for node, other in zip(ours, theirs, strict=True):
+        node.meta["nn_module_stack"] = other.meta.get("nn_module_stack")
+    for node in reversed(program.graph.nodes):
+        if "_to_copy" in str(node.target) and node.users:  # a conversion is for what reads it
+            node.meta["nn_module_stack"] = next(iter(node.users)).meta.get("nn_module_stack")
+
+
 class _Writer:
     def __init__(
         self,
-        program: torch.export.ExportedProgram,
         saved: Mapping[str, str],
         executor: Executor,
         batch: bool,
     ) -> None:
-        self.program, self.saved, self.batch = program, saved, batch
+        self.saved, self.batch = dict(saved), batch
+        self.loading: dict[str, Any] | None = None
+        """The place of the tensor that is changed at loading, while its operations are read."""
         self.nodes = {key: name for name, key in executor.keys.items()}
         self.refs: dict[str, str] = {}
         """Name of a node of the program to what the file calls its value."""
@@ -165,28 +229,23 @@ class _Writer:
         self.named: Counter[str] = Counter()
         self.packages: set[str] = set()
 
-    def write(self) -> Description:
-        signature = self.program.graph_signature
-        specs = {s.arg.name: s for s in signature.input_specs if hasattr(s.arg, "name")}
-        inputs, outputs = [], []
-        for node in self.program.graph.nodes:
-            if node.op == "placeholder":
-                spec = specs[node.name]
-                if spec.kind.name == "USER_INPUT":
-                    value = node.meta["val"]
-                    if self.batch:
-                        self.symbol = value.shape[0].node.expr
-                    self.refs[node.name] = node.name
-                    inputs.append({"name": node.name, **self._value(value)})
-                else:
-                    self.refs[node.name] = self._held(spec, node.name)
-            elif node.op == "call_function":
-                self._call(node)
-            elif node.op == "output":
-                for given in node.args[0]:
-                    outputs.append(
-                        {"name": self.refs[given.name], **self._value(given.meta["val"])}
-                    )
+    def change(self, target: str, change: Change) -> None:
+        """The operations that make the tensor `target` of the network at loading."""
+
+        class Make(nn.Module):
+            def forward(self, saved: torch.Tensor) -> tuple[torch.Tensor]:
+                return (change.make(saved),)
+
+        with torch.no_grad():
+            program = torch.export.export(Make(), (change.source,), strict=False)
+            program = program.run_decompositions({})
+        node, _, path = target.removeprefix("executor.nodes.").partition(".network.")
+        self.loading = {"node": self.nodes[node], "path": path, "class": None}
+        _, outputs = self._walk(program, change.ref)
+        self.saved[target], self.loading = outputs[0]["name"], None
+
+    def write(self, program: torch.export.ExportedProgram) -> Description:
+        inputs, outputs = self._walk(program)
         found = {}
         for package in sorted(self.packages):
             try:
@@ -198,11 +257,42 @@ class _Writer:
             self.tensors, self.batch,
         )  # fmt: skip
 
-    def _held(self, spec: Any, name: str) -> str:
+    def _walk(
+        self, program: torch.export.ExportedProgram, source: str | None = None
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        """Read the operations of `program`; its inputs and outputs. `source` is the place of
+        its input, when it is no input of the network."""
+        self.refs = {}
+        signature = program.graph_signature
+        specs = {s.arg.name: s for s in signature.input_specs if hasattr(s.arg, "name")}
+        inputs, outputs = [], []
+        for node in program.graph.nodes:
+            if node.op == "placeholder":
+                spec = specs[node.name]
+                if spec.kind.name == "USER_INPUT" and source is not None:
+                    self.refs[node.name] = source
+                elif spec.kind.name == "USER_INPUT":
+                    value = node.meta["val"]
+                    if self.batch:
+                        self.symbol = value.shape[0].node.expr
+                    self.refs[node.name] = node.name
+                    inputs.append({"name": node.name, **self._value(value)})
+                elif node.users:
+                    self.refs[node.name] = self._held(program, spec, node.name)
+            elif node.op == "call_function":
+                self._call(node)
+            elif node.op == "output":
+                for given in node.args[0]:
+                    outputs.append(
+                        {"name": self.refs[given.name], **self._value(given.meta["val"])}
+                    )
+        return inputs, outputs
+
+    def _held(self, program: torch.export.ExportedProgram, spec: Any, name: str) -> str:
         """The reference of a weight, or of a tensor that the weights file does not have."""
         if spec.target in self.saved:
-            return f"main:{self.saved[spec.target]}"
-        held = {**self.program.constants, **self.program.state_dict}
+            return self.saved[spec.target]
+        held = {**program.constants, **program.state_dict}
         if spec.target not in held:
             raise LayersError(f"{spec.target}: a value of the network that cannot be written")
         return self._constant(name, held[spec.target])
@@ -214,6 +304,8 @@ class _Writer:
         entry: dict[str, Any] = self._value(value)
         if value.numel() <= SMALL:
             entry["values"] = _plain(value.tolist())
+        elif bool((value == value.flatten()[0]).all()):  # the first values of a normalization
+            entry["fill"] = _plain(value.flatten()[0].item())
         else:
             self.tensors[name] = value.clone().contiguous()
         self.constants[name] = entry
@@ -260,7 +352,8 @@ class _Writer:
         if name in _CHECKS:
             return
         args = self._arguments(node, target)
-        if name in _NOTHING:
+        same = name in ("to", "_to_copy") and value.dtype == node.args[0].meta["val"].dtype  # type: ignore
+        if name in _NOTHING or same:
             self.left_out[name] += 1
             self.refs[node.name] = args["input"]
             return
@@ -293,7 +386,8 @@ class _Writer:
             **({"weights": weights} if weights else {}),
             "settings": settings,
             **self._value(value),
-            "from": self._place(node),
+            "from": self.loading or self._place(node),
+            **({"at_loading": True} if self.loading else {}),
         })  # fmt: skip
 
     def _arguments(self, node: fx.Node, target: torch._ops.OpOverload) -> dict[str, Any]:
@@ -329,6 +423,8 @@ class _Writer:
         if op in ("reshape", "expand"):
             key = "shape" if op == "reshape" else "size"
             return {"input": x, key: self._value(value)["shape"]}
+        if op == "to":
+            return {"input": x, "dtype": self._value(value)["dtype"]}
         if op in ("zeros", "full"):
             made = self._value(value)
             fill = {"fill_value": args.get("fill_value", 1)} if op == "full" else {}
@@ -359,8 +455,9 @@ class _Writer:
             package = kind.partition(".")[0]
             if package not in ("torch", "tysirai"):
                 self.packages.add(package)
+            path = (found[2] or "").removeprefix("network").removeprefix(".")
             kind = re.sub(r"^torch\.nn\.modules\.\w+\.", "torch.nn.", kind)
-            return {"node": self.nodes[found[1]], "path": found[2] or "", "class": kind}
+            return {"node": self.nodes[found[1]], "path": path, "class": kind}
         return None
 
 
@@ -371,7 +468,7 @@ class _Ref(str):
 
     @property
     def held(self) -> bool:
-        return self.startswith(("main:", "constants:"))
+        return self.startswith(("main:", "constants:", HUB))
 
 
 def _is_refs(given: Any) -> bool:
@@ -408,6 +505,11 @@ def run(
             dtype = getattr(torch, entry["dtype"])
             given = torch.tensor(_numbers(entry["values"], batch), dtype=dtype)
             values[f"constants:{name}"] = given.reshape(entry["shape"])
+        elif "fill" in entry:
+            dtype = getattr(torch, entry["dtype"])
+            fill = _numbers(entry["fill"], batch)
+            values[f"constants:{name}"] = torch.full(entry["shape"], fill, dtype=dtype)
+    read_as = {k: v.get("read_as") for k, v in document.get("weights", {}).items()}
 
     def tensor(ref: Any) -> Any:
         if isinstance(ref, list):
@@ -415,7 +517,11 @@ def run(
         if ref is None or ref in values:
             return None if ref is None else values[ref]
         file, _, name = ref.partition(":")
-        return weights[file][name] if file in weights else values[file][int(name)]
+        if file not in weights:
+            return values[file][int(name)]
+        given = weights[file][name]
+        wanted = read_as.get(file)
+        return given.to(getattr(torch, wanted)) if wanted and given.is_floating_point() else given
 
     with torch.no_grad():
         for step in document["operations"]:
@@ -433,7 +539,7 @@ def _compute(step: Mapping[str, Any], tensor: Any, batch: int) -> Any:
         function, fixed = getattr(torch.ops.aten, op.aten), op.fixed
     else:
         _, name, overload = step["op"].split(".")
-        if not step["inputs"]:  # an operation that reads no value could read a file
+        if not step["inputs"] and not held:  # an operation that reads no value could read a file
             raise LayersError("an operation outside the table must read a value")
         function, fixed = getattr(getattr(torch.ops.aten, name), overload), {}
     given = {**{k: _numbers(v, batch, k) for k, v in settings.items()},
