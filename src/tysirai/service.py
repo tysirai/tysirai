@@ -638,7 +638,7 @@ def models_check(
     """Run a model on its fidelity set: `name`, `ok`, `results` (one per output), `warnings` and
     `comparison`, what the card records about the original code (None when it says nothing)."""
     from tysirai.hosts import HostError, IntegrityError
-    from tysirai.hosts.names import COMMIT, RefError, parse_ref
+    from tysirai.hosts.names import COMMIT, RefError
     from tysirai.models.cards import CardError
     from tysirai.models.fidelity import FidelityError, check_model
 
@@ -654,7 +654,7 @@ def models_check(
         ValueError,
     )
     with _raised(usage=(RefError,), failed=failed), _warnings(caught):
-        if COMMIT.fullmatch(parse_ref(name).version or ""):
+        if COMMIT.fullmatch(name.rpartition("@")[2]):  # name can also be a plain folder
             raise FidelityError(f"{name}: a model of another library has no fidelity set")
         card, report = check_model(name, trust_code=trust_code, weights=weights, backend=backend)
     made = card.lineage.comparison
