@@ -350,3 +350,42 @@ def test_the_names_of_the_classes_as_the_settings_have_them() -> None:
     assert class_names("transformers", {"id2label": {"0": "LABEL_0", "1": "LABEL_1"}}) is None
     assert class_names("transformers", {}) is None
     assert class_names("timm", {"num_classes": 1000}) is None
+
+
+def test_get_gives_the_files_and_the_pinned_name(hub: FakeHub, tmp_path: Path) -> None:
+    from tysirai import service
+
+    got = service.models_get("lab/Model")
+    assert (got["name"], got["host"], got["revision"]) == (f"lab/Model@{NEW}", "huggingface", NEW)
+    assert (Path(got["folder"]) / "model.safetensors").is_file()
+    assert len(got["warnings"]) == 1 and "has no commit" in got["warnings"][0]
+    assert service.models_get(_address(tmp_path / "vit"))["name"] is None
+    with pytest.raises(service.ServiceError, match="no fidelity set"):
+        service.models_check(f"lab/Model@{NEW}")
+
+
+def test_the_warning_names_the_line_of_the_caller(hub: FakeHub) -> None:
+    with pytest.warns(UnpinnedVersionWarning) as caught:
+        tysirai.load("lab/Model")
+        tysirai.fetch("lab/Model")
+    assert {w.filename for w in caught} == {__file__}
+
+
+def test_a_stack_with_a_model_of_another_library(hub: FakeHub, tmp_path: Path) -> None:
+    name = f"lab/Model@{NEW}"
+    stack = tysirai.build(
+        {
+            "schema": "graph/1",
+            "inputs": {"images": "image"},
+            "nodes": {"vit": {"type": "graph", "source": name, "inputs": {"images": "images"}}},
+            "outputs": {"cls:label": "vit:cls:label", "cls:logits": "vit:cls:logits"},
+        }
+    )
+    with torch.no_grad():
+        wanted = tysirai.load(name)(images=_images())["cls:logits"]
+        assert torch.equal(stack(images=_images())["cls:logits"], wanted)
+    assert stack.components == {"vit": name}
+    stack.save_pretrained(tmp_path / "stack")
+    again = tysirai.load(_address(tmp_path / "stack"))
+    with torch.no_grad():
+        assert torch.equal(again(images=_images())["cls:logits"], wanted)

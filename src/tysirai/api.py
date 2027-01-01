@@ -79,7 +79,7 @@ def fetch(
     `None` for a `file://` address and for a model of another library, which have no version. Of a
     model with several builds, only `backend` is downloaded, by default the one of its card.
     """
-    if (found := _outside(name, hosts, stacklevel=4)) is not None:
+    if (found := find_outside(name, hosts, stacklevel=3)) is not None:
         return found.folder, None
     folder, resolved, _ = _fetch(name, hosts, backend, stacklevel=3)
     return folder, resolved
@@ -113,7 +113,7 @@ def load(
     or `features` (the encoder of a classifier). Without it, the settings of the model decide.
     No code of its repository is run.
     """
-    if (found := _outside(name, hosts, stacklevel=4)) is not None:
+    if (found := find_outside(name, hosts, stacklevel=3)) is not None:
         if overrides or backend is not None:
             raise ValueError(f"{name}: a model of another library has no overrides and no builds")
         return _load_outside(found, task)
@@ -158,7 +158,7 @@ def load(
 
 
 @dataclass(frozen=True)
-class _Found:
+class OutsideModel:
     """The local files of a model of another library."""
 
     folder: Path
@@ -171,7 +171,9 @@ class _Found:
         return {rel: self.about.sha256[rel] for rel in weight_files(self.about, self.folder)}
 
 
-def _outside(name: str, hosts: Sequence[Store] | None, *, stacklevel: int) -> _Found | None:
+def find_outside(
+    name: str, hosts: Sequence[Store] | None = None, *, stacklevel: int = 2
+) -> OutsideModel | None:
     """The files of a model of another library, or None for a name of a TysirAI model."""
     from tysirai.models.outside import is_outside
 
@@ -185,7 +187,7 @@ def _outside(name: str, hosts: Sequence[Store] | None, *, stacklevel: int) -> _F
         about = Outside("folder", folder.name, "", sizes)
         settings_files(about)  # refuses a folder without safe weights
         digests = {rel: sha256_file(folder / rel) for rel in weight_files(about, folder)}
-        return _Found(folder, replace(about, sha256=digests), f"file://{folder}")
+        return OutsideModel(folder, replace(about, sha256=digests), f"file://{folder}")
     commit = ref.version if COMMIT.fullmatch(ref.version or "") else None
     if ref.version is not None and commit is None:
         return None
@@ -215,10 +217,10 @@ def _outside(name: str, hosts: Sequence[Store] | None, *, stacklevel: int) -> _F
             UnpinnedVersionWarning,
             stacklevel=stacklevel,
         )
-    return _Found(folder, about, pinned)
+    return OutsideModel(folder, about, pinned)
 
 
-def _load_outside(found: _Found, task: str | None) -> GraphModel:
+def _load_outside(found: OutsideModel, task: str | None) -> GraphModel:
     """The model of a repository, with its weights outside the graph; that of a local folder has
     them inside, since a graph does not name a folder of this computer."""
     from tysirai.models.outside import OutsideModelError, load_outside
@@ -251,7 +253,7 @@ def read_graph(
     from tysirai.core.schema import load_document
     from tysirai.core.schema.graph import parse_raw
 
-    if (found := _outside(name, hosts, stacklevel=4)) is not None:
+    if (found := find_outside(name, hosts, stacklevel=3)) is not None:
         return _load_outside(found, None).document
     ref = parse_ref(name)
     folder: Path | None = None

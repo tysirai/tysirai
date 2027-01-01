@@ -574,7 +574,7 @@ def models_get(name: str, *, backend: str | None = None) -> dict[str, Any]:
     """Download a model into the local cache and check its files: `folder`, `name` (resolved
     version), `host`, `revision`, and `warnings`. Of a model with several builds, only `backend`
     is downloaded, by default the one of its card."""
-    from tysirai.api import check_model_files, fetch
+    from tysirai.api import check_model_files, fetch, find_outside
     from tysirai.core.model import verify_folder
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
@@ -585,6 +585,15 @@ def models_get(name: str, *, backend: str | None = None) -> dict[str, Any]:
         _raised(usage=(RefError,), failed=(HostError, IntegrityError, OSError, ValueError)),
         _warnings(caught),
     ):
+        if (found := find_outside(name, stacklevel=2)) is not None:  # its files are checked
+            about, local = found.about, found.about.host == "folder"
+            return {
+                "folder": str(found.folder),
+                "name": None if local else found.name,
+                "host": None if local else about.host,
+                "revision": about.commit or None,
+                "warnings": caught,
+            }
         folder, resolved = fetch(name, backend=backend)
         card = folder_card(folder)
         rebuilt = resolved is not None and check_model_files(resolved, card, backend)
@@ -629,7 +638,7 @@ def models_check(
     """Run a model on its fidelity set: `name`, `ok`, `results` (one per output), `warnings` and
     `comparison`, what the card records about the original code (None when it says nothing)."""
     from tysirai.hosts import HostError, IntegrityError
-    from tysirai.hosts.names import RefError
+    from tysirai.hosts.names import COMMIT, RefError, parse_ref
     from tysirai.models.cards import CardError
     from tysirai.models.fidelity import FidelityError, check_model
 
@@ -645,6 +654,8 @@ def models_check(
         ValueError,
     )
     with _raised(usage=(RefError,), failed=failed), _warnings(caught):
+        if COMMIT.fullmatch(parse_ref(name).version or ""):
+            raise FidelityError(f"{name}: a model of another library has no fidelity set")
         card, report = check_model(name, trust_code=trust_code, weights=weights, backend=backend)
     made = card.lineage.comparison
     return {
