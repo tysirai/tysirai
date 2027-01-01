@@ -1507,6 +1507,8 @@ def build_board(
             where[d.name] = part
     if len({tuple(p.protocol.multiclass.classes) for p in parts if p.protocol.multiclass}) > 1:
         raise BoardError(["the protocols have different classes"])  # the board shows one list
+    if pooled := [p.ref for p in parts if p.protocol.folds == "pooled"]:
+        raise BoardError([f"{pooled}: pooled folds, and a board has the mean of its datasets"])
     averaged = [d for p in parts if p.entry.average for d in p.own_averaged]
     weights = {  # the weight of each averaged dataset in the primary value
         d: 1.0 if spec.primary.aggregate == "mean_over_datasets" else 1.0 / len(p.own_averaged)
