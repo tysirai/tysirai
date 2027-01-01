@@ -92,12 +92,16 @@ def test_settings_and_weights_only_and_no_code(
 ) -> None:
     hub = FakeHub(
         **{"modeling.py": b"import os", "pytorch_model.bin": b"pickle", "onnx/model.onnx": b"x",
-           "chat_template.jinja": b"{{ x }}", "merges.txt": b"a b", "tokenizer.model": b"\x00"}
+           "chat_template.jinja": b"{{ x }}", "merges.txt": b"a b", "tokenizer.model": b"\x00",
+           "qwen.tiktoken": b"YQ== 0", "sentencepiece.bpe.model": b"\x01"}
     )  # fmt: skip
     host = _host(hub, cache)
     assert isinstance(host, OutsideReader)
     folder, found = fetch_outside("lab/model", host=host)
-    assert _names(folder) == ["chat_template.jinja", "config.json", "merges.txt", WEIGHTS]
+    assert _names(folder) == [
+        "chat_template.jinja", "config.json", "merges.txt", WEIGHTS, "qwen.tiktoken",
+        "sentencepiece.bpe.model", "tokenizer.model",
+    ]  # fmt: skip
     assert (found.host, found.repo, found.commit) == ("huggingface", "lab/Model", NEW)
     assert found.license == "apache-2.0"
     assert {*_names(folder)} <= {*found.sha256}  # also those that the Hub does not give
