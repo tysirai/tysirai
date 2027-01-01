@@ -212,7 +212,12 @@ def find_outside(
         except (NotFoundError, IntegrityError):
             pass
 
-    def check(settings: Path) -> None:
+    def check(settings: Path, found: Outside) -> None:
+        if resolver.served(org := found.repo.partition("/")[0], stores):  # a renamed repository
+            raise RefError(
+                f"{name} is now {found.repo}, and {org} is an organization of a host of TysirAI, "
+                "whose models are only looked for there"
+            )
         if not is_outside(settings):
             raise OutsideError(
                 f"{name}: its config.json is not one of transformers or timm; for a model of "

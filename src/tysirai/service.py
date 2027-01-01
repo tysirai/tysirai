@@ -673,7 +673,7 @@ def models_check(
         ValueError,
     )
     with _raised(usage=(RefError,), failed=failed), _warnings(caught):
-        if COMMIT.fullmatch(name.rpartition("@")[2]):  # name can also be a plain folder
+        if COMMIT.fullmatch(name.rpartition("@")[2]) and not Path(name).is_dir():
             raise FidelityError(f"{name}: a model of another library has no fidelity set")
         card, report = check_model(name, trust_code=trust_code, weights=weights, backend=backend)
     made = card.lineage.comparison
