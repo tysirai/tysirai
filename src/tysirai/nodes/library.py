@@ -28,6 +28,7 @@ import torch
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
+from tysirai.hosts.outside import PICKLE
 from tysirai.nodes.heads import LinearHead
 from tysirai.nodes.hub import DTYPES
 from tysirai.nodes.images import _outputs
@@ -281,8 +282,17 @@ class _Library(Node):
             if other:
                 raise ValueError(f"the files have weights that this network has not: {other[:4]}")
             return net.float().eval()
-        net, about = self._auto().from_pretrained(
-            str(folder),
+        kind = self._auto()
+        where: dict[str, Any] = {"pretrained_model_name_or_path": str(folder)}
+        if PICKLE in self.source["files"]:  # the library gets the tensors, never the file
+            with torch.device("meta"):  # its class, from the settings: no memory for weights
+                kind = type(self._network())
+            where = {
+                "pretrained_model_name_or_path": None,
+                "state_dict": _tensors(folder, self.source["files"]),
+            }
+        net, about = kind.from_pretrained(
+            **where,
             config=_config(self.settings),
             local_files_only=True,
             use_safetensors=True,
@@ -362,11 +372,11 @@ def _config(settings: Mapping[str, Any]) -> Any:
 
 def _tensors(folder: Path, files: Iterable[str]) -> dict[str, torch.Tensor]:
     """The tensors of the weight `files` of a folder."""
-    from safetensors.torch import load_file
+    from tysirai.models.safety import load_checkpoint  # a pickle file is scanned, and never run
 
     found: dict[str, torch.Tensor] = {}
     for name in files:
-        found.update(load_file(folder / name))
+        found.update(load_checkpoint(folder / name))
     return found
 
 

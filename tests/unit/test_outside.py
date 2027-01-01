@@ -21,7 +21,13 @@ from huggingface_hub.errors import (
 from tysirai.hosts.base import HostError, NotFoundError, OutsideReader
 from tysirai.hosts.config import PublisherError
 from tysirai.hosts.integrity import IntegrityError
-from tysirai.hosts.outside import INDEX, WEIGHTS, HuggingFaceRepositories, fetch_outside
+from tysirai.hosts.outside import (
+    INDEX,
+    PICKLE,
+    WEIGHTS,
+    HuggingFaceRepositories,
+    fetch_outside,
+)
 
 OLD, NEW = "a" * 40, "b" * 40
 CONFIG = b'{"model_type": "vit"}'
@@ -169,6 +175,22 @@ def test_weights_in_parts(cache: Path) -> None:
     assert hub.calls == ["model-2.safetensors"]  # a stopped download goes on
 
 
+def test_a_pickle_file_is_taken_only_without_safe_weights(
+    cache: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    hub = FakeHub()
+    hub.commits[NEW] = {"config.json": CONFIG, PICKLE: b"pickle", "tf_model.h5": b"x"}
+    folder, found = fetch_outside("lab/Model", host=_host(hub, cache))
+    assert _names(folder) == ["config.json", PICKLE]
+    assert found.sha256[PICKLE] == hashlib.sha256(b"pickle").hexdigest()
+    assert "read without running it" in capsys.readouterr().err
+    hub.commits[OLD] = hub.commits[NEW]
+    monkeypatch.setattr("tysirai.models.safety.MAX_PICKLE_BYTES", 5)
+    with pytest.raises(HostError, match="is read up to"):  # before its download
+        fetch_outside("lab/Model", OLD, host=_host(hub, cache))
+    assert hub.calls.count(PICKLE) == 1
+
+
 @pytest.mark.parametrize(
     ("index", "message"),
     [
@@ -189,7 +211,8 @@ def test_a_wrong_index_is_refused(cache: Path, index: bytes, message: str) -> No
 @pytest.mark.parametrize(
     ("files", "message"),
     [
-        ({"config.json": CONFIG, "pytorch_model.bin": b"x"}, r"pytorch_model\.bin.*Pickle"),
+        ({"config.json": CONFIG, "model.pt": b"x", "a.h5": b"x"}, r"it has \['a.h5', 'model.pt'\]"),
+        ({"config.json": CONFIG, "pytorch_model.bin.index.json": b"{}"}, "no weights"),
         ({"adapter_config.json": b"{}", "adapter_model.safetensors": b"x"}, "only an adapter"),
         ({"README.md": b"x"}, "no config.json"),
     ],

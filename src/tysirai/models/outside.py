@@ -14,7 +14,7 @@ import inspect
 import json
 import math
 import typing
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from pathlib import Path
 from typing import Any
 
@@ -40,9 +40,13 @@ def is_outside(folder: Path) -> bool:
     return "nodes" not in settings and ("model_type" in settings or "architecture" in settings)
 
 
-def plan(folder: Path, task: str | None = None) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
+def plan(
+    folder: Path, task: str | None = None, weights: Collection[str] = ()
+) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
     """The library, the task, the settings and the node that prepares the images, from the settings
-    files alone. A model that is not supported is an error here, before its weights are needed."""
+    files and the names of the files with the `weights`. A model that is not supported is an error
+    here, before its weights are needed."""
+    from tysirai.hosts.outside import PICKLE
     from tysirai.nodes.library import check_settings
 
     settings = _read(folder / CONFIG_NAME)
@@ -53,6 +57,10 @@ def plan(folder: Path, task: str | None = None) -> tuple[str, str, dict[str, Any
     library = "timm" if "architecture" in settings else "transformers"
     task = _task(library, settings, task)
     if task == "generation":
+        if PICKLE in weights:
+            raise OutsideModelError(
+                f"its weights are a pickle file ({PICKLE}), which is read for image models only"
+            )
         if not _has_template(folder):
             raise OutsideModelError(
                 "the repository has no chat template, so its prompt is not known: write a graph "
@@ -79,7 +87,7 @@ def load_outside(
     """The model in `folder`. `source` is what its network node records about where it comes from;
     with `inside` the weights become weights of the graph. `texts` has the SHA-256 of the settings
     files, which a vision-language model reads beside its weights."""
-    library, task, settings, images = plan(folder, task)
+    library, task, settings, images = plan(folder, task, source["files"])
     if task == "generation":
         return _generation(folder, source, settings, images, texts or {})
     args: dict[str, Any] = {"library": library, "settings": settings, "source": dict(source)}
@@ -185,6 +193,7 @@ class _Pooler(Exception):
 def _built(
     kind: str, args: dict[str, Any], images: dict[str, Any], folder: Path, inside: bool
 ) -> GraphModel:
+    from tysirai.models.safety import UnsafeCheckpointError
     from tysirai.nodes.library import LibraryEncoder, MissingWeightsError
 
     outputs = {"features": "model:features"}
@@ -211,6 +220,8 @@ def _built(
     except MissingWeightsError as exc:
         if isinstance(node, LibraryEncoder) and all("pooler" in name for name in exc.names):
             raise _Pooler from exc
+        raise OutsideModelError(str(exc)) from exc
+    except UnsafeCheckpointError as exc:
         raise OutsideModelError(str(exc)) from exc
     made.eval()
     if isinstance(node, LibraryEncoder) and not node.has_pool():

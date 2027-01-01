@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -18,14 +19,16 @@ import timm
 import transformers as tf
 from huggingface_hub import constants
 from safetensors.torch import load_file, save_file
-from test_outside import NEW, FakeHub
+from test_outside import NEW, OLD, FakeHub
 
 import tysirai
 from tysirai import api
 from tysirai.api import UnpinnedVersionWarning
+from tysirai.core.model import GraphModel
 from tysirai.hosts import outside
 from tysirai.hosts.base import HostError, NotFoundError
 from tysirai.hosts.names import RefError
+from tysirai.hosts.outside import PICKLE
 from tysirai.models.outside import OutsideModelError, is_outside
 from tysirai.nodes.library import LibraryImages, class_names
 
@@ -340,6 +343,81 @@ def test_the_names_that_are_not_a_model(hub: FakeHub) -> None:
     shutil.rmtree(outside.HuggingFaceRepositories().cache)
     with pytest.raises(HostError, match="not one of transformers or timm"):
         tysirai.load(f"lab/Model@{NEW}")
+
+
+def _pickled(folder: Path, **more: Any) -> Path:
+    """The same model with its weights in `pytorch_model.bin` only."""
+    weights = load_file(folder / "model.safetensors")
+    (folder / "model.safetensors").unlink()
+    torch.save({**weights, **more}, folder / PICKLE)
+    return folder
+
+
+@pytest.mark.parametrize("task", ["classification", "features"])
+@pytest.mark.parametrize("make", [_vit, _resnet, _swin, _timm])
+def test_pickle_weights_give_the_same(tmp_path: Path, make: Any, task: str) -> None:
+    safe = tysirai.load(_address(make(tmp_path / "safe")), task=task)
+    folder = _pickled(make(tmp_path / "pickled"))
+    before = sorted(folder.iterdir())
+    model = tysirai.load(_address(folder), task=task)
+    with torch.no_grad():
+        wanted, found = safe(images=_images()), model(images=_images())
+    assert wanted.keys() == found.keys()
+    assert all(torch.equal(found[k], wanted[k]) for k in wanted)
+    assert sorted(folder.iterdir()) == before  # nothing is written into the folder
+
+
+def test_pickle_weights_of_a_repository(hub: FakeHub, tmp_path: Path) -> None:
+    wanted = tysirai.load(f"lab/Model@{NEW}")
+    folder = _pickled(_vit(tmp_path / "pickled"))
+    hub.commits[OLD] = {p.name: p.read_bytes() for p in folder.iterdir()}
+    model = tysirai.load(f"lab/Model@{OLD}")
+    digest = hashlib.sha256((folder / PICKLE).read_bytes()).hexdigest()
+    assert model.document.nodes["model"].args["source"]["files"] == {PICKLE: digest}
+    again = GraphModel(model.document).eval()  # from the graph alone
+    model.save_pretrained(tmp_path / "full", full=True)
+    full = tysirai.load(_address(tmp_path / "full"))
+    with torch.no_grad():
+        logits = wanted(images=_images())["cls:logits"]
+        for each in (model, again, full):
+            assert torch.equal(each(images=_images())["cls:logits"], logits)
+
+
+class _Runs:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+
+    def __reduce__(self) -> Any:
+        return (Path.touch, (self.path,))
+
+
+def test_a_pickle_file_that_would_run_code_is_refused(hub: FakeHub, tmp_path: Path) -> None:
+    ran = tmp_path / "ran"
+    folder = _pickled(_vit(tmp_path / "bad"), extra=_Runs(ran))
+    with pytest.raises(OutsideModelError, match="imports that are not innocuous"):
+        tysirai.load(_address(folder))
+    hub.commits[NEW] = {p.name: p.read_bytes() for p in folder.iterdir()}
+    with pytest.raises(OutsideModelError, match="imports that are not innocuous"):
+        tysirai.load(f"lab/Model@{NEW}")
+    assert not ran.exists()
+
+
+def test_a_pickle_file_without_all_weights_is_an_error(tmp_path: Path) -> None:
+    folder = _pickled(_vit(tmp_path / "model"))
+    weights = torch.load(folder / PICKLE, weights_only=True)
+    del weights["classifier.bias"]
+    torch.save(weights, folder / PICKLE)
+    with pytest.raises(OutsideModelError, match=r"no weights for \['classifier.bias'\]"):
+        tysirai.load(_address(folder))
+
+
+def test_a_vision_language_model_needs_safe_weights(hub: FakeHub) -> None:
+    hub.commits[NEW] = {
+        "config.json": b'{"model_type": "smolvlm"}', "chat_template.jinja": b"x", PICKLE: b"x",
+    }  # fmt: skip
+    with pytest.raises(OutsideModelError, match="for image models only"):
+        tysirai.load(f"lab/Model@{NEW}")
+    assert PICKLE not in hub.calls
 
 
 @pytest.mark.parametrize(

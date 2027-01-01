@@ -194,7 +194,7 @@ def find_outside(
             return None
         sizes = {p.name: p.stat().st_size for p in folder.iterdir() if p.is_file()}
         about = Outside("folder", folder.name, "", sizes)
-        read = [*settings_files(about), *weight_files(about, folder)]  # refuses pickle weights
+        read = [*settings_files(about), *weight_files(about, folder)]
         digests = {rel: sha256_file(folder / rel) for rel in read}
         return OutsideModel(folder, replace(about, sha256=digests), f"file://{folder}")
     commit = ref.version if COMMIT.fullmatch(ref.version or "") else None
@@ -228,7 +228,7 @@ def find_outside(
                 f"TysirAI write hf://{ref.repo}@v1"
             )
         try:
-            plan(settings, task)
+            plan(settings, task, weight_files(found, settings))
         except OutsideModelError as exc:
             raise OutsideModelError(f"{name}: {exc}") from exc
 

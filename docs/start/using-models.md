@@ -132,15 +132,18 @@ print(names[label] if names else label)
 3. `task` is needed only when the settings of the model do not say what you want. On the
    command line, `tysirai evaluate` has `--task`.
 4. Supported are the image classifiers and image encoders that the installed `transformers` or
-   `timm` knows, with weights in `safetensors`, and vision-language models (see
-   [Vision-language models](../guides/vlm.md), Section 1.1). Refused, with the reason: a model that needs the
-   code of its repository, a quantized model, a model
-   that gives neither classes nor one vector for an image (a detector, for example), a folder with an
-   adapter, and a file without some of
-   the weights.
-5. Names of `tysirai`, and of an organization that one of your hosts serves, are only looked for
+   `timm` knows, and vision-language models with weights in `safetensors` (see
+   [Vision-language models](../guides/vlm.md), Section 1.1). Refused, with the reason: a model that
+   needs the code of its repository, a quantized model, a model that gives neither classes nor one
+   vector for an image (a detector, for example), a folder with an adapter, and a file without some
+   of the weights.
+5. An image model whose only weights are `pytorch_model.bin` loads too. This is a pickle file,
+   which can hold code. It is scanned and read without running it, as in
+   [Converting checkpoints](../guides/converting-checkpoints.md), and a file that does not pass is
+   refused; there is no option to load it anyway. Weights in several pickle files are refused.
+6. Names of `tysirai`, and of an organization that one of your hosts serves, are only looked for
    on those hosts, so a typing error never loads another model.
-6. Most repositories of `timm` name no classes, so `class_names` is None and you have the number of
+7. Most repositories of `timm` name no classes, so `class_names` is None and you have the number of
    the class.
 
 `tysirai models get NAME` downloads the files and prints the name with its commit.

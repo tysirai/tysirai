@@ -4,10 +4,12 @@
 no versions and no manifest of ours. What is taken:
 
 1. the settings: the `.json`, `.txt` and `.jinja` files at the top of the repository;
-2. the weights: `model.safetensors`, or the parts that `model.safetensors.index.json` names.
+2. the weights: `model.safetensors`, or the parts that `model.safetensors.index.json` names;
+   without them `pytorch_model.bin`, a pickle file (#1171).
 
-Nothing else is fetched, so no code of a repository and no pickle is on the disk. The loader
-reads the folder only, and nothing outside `hosts/` asks the host.
+Nothing else is fetched, so no code of a repository is on the disk. A pickle file is only read by
+`tysirai.models.safety`, which runs nothing of it. The loader reads the folder only, and nothing
+outside `hosts/` asks the host.
 
 The cache is `<cache>/outside/<host>/<org>/<name>/<commit>`; the record beside it has the SHA-256
 of each file. With a full commit, a repository that was fetched before needs no network. Weights
@@ -45,6 +47,7 @@ from tysirai.hosts.integrity import (
 from tysirai.hosts.names import COMMIT
 
 __all__ = [
+    "PICKLE",
     "HuggingFaceRepositories",
     "OutsideError",
     "fetch_outside",
@@ -57,6 +60,8 @@ _NAME = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
 _SETTINGS = (".json", ".txt", ".jinja")
 WEIGHTS = "model.safetensors"
 INDEX = "model.safetensors.index.json"
+PICKLE = "pytorch_model.bin"
+"""Taken only when there are no safe weights. Weights in several pickle files are refused."""
 
 
 class OutsideError(HostError):
@@ -84,9 +89,10 @@ def fetch_outside(
     weights = weight_files(found, folder)
     if missing := [rel for rel in weights if not (folder / rel).is_file()]:
         size = sum(found.sizes[rel] for rel in missing)
+        note = f" ({PICKLE} is a pickle file: it is read without running it)"
         print(
             f"{found.repo}@{found.commit} from {found.host}, license {found.license or 'unknown'}: "
-            f"downloading {size / 1e6:,.1f} MB",
+            f"downloading {size / 1e6:,.1f} MB{note if PICKLE in missing else ''}",
             file=sys.stderr,
         )
     folder = host.get(found, weights)
@@ -106,8 +112,8 @@ def fetch_source(source: Mapping[str, Any]) -> Path:
 
 
 def settings_files(found: Outside) -> list[str]:
-    """The settings of a repository that holds a model with safe weights; an error says why
-    another one cannot be used."""
+    """The settings of a repository that holds a model with weights that can be read safely; an
+    error says why another one cannot be used."""
     top = [rel for rel in found.sizes if "/" not in rel]
     if "config.json" not in top:
         if "adapter_config.json" in top:
@@ -116,13 +122,21 @@ def settings_files(found: Outside) -> list[str]:
                 "the two with peft and save the result"
             )
         raise OutsideError(f"{found.repo} has no config.json, so its model is not known")
-    if WEIGHTS not in top and INDEX not in top:
+    if not {WEIGHTS, INDEX, PICKLE} & {*top}:
         other = [rel for rel in top if rel.endswith((".bin", ".safetensors", ".h5", ".pt", ".pth"))]
         raise OutsideError(
-            f"{found.repo} has no {WEIGHTS}; it has {sorted(other)[:5] or 'no weights'}. Pickle "
-            "weights can run code when they are read, so they are not loaded; look for a "
-            "conversion to safetensors, for example in the pull requests of the repository"
+            f"{found.repo} has no {WEIGHTS} and no {PICKLE}; it has "
+            f"{sorted(other)[:5] or 'no weights'}. Look for a conversion to safetensors, for "
+            "example in the pull requests of the repository"
         )
+    if not {WEIGHTS, INDEX} & {*top}:
+        from tysirai.models.safety import MAX_PICKLE_BYTES
+
+        if found.sizes[PICKLE] > MAX_PICKLE_BYTES:
+            raise OutsideError(
+                f"{found.repo}: {PICKLE} has {found.sizes[PICKLE] / 1e9:.1f} GB, and a pickle file "
+                f"is read up to {MAX_PICKLE_BYTES / 1e9:.1f} GB"
+            )
     return sorted(rel for rel in top if rel.endswith(_SETTINGS))
 
 
@@ -130,6 +144,8 @@ def weight_files(found: Outside, folder: Path) -> list[str]:
     """The files with the weights: the one file, or the parts that the index names."""
     if WEIGHTS in found.sizes:
         return [WEIGHTS]
+    if INDEX not in found.sizes:
+        return [PICKLE]
     try:
         parts = set(json.loads((folder / INDEX).read_text(encoding="utf-8"))["weight_map"].values())
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
