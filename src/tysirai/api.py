@@ -34,11 +34,19 @@ from typing import Any
 from urllib.parse import quote
 
 from tysirai.core.model import CONFIG_NAME, META_NAME, WEIGHTS_NAME, GraphModel, IntegrityError
-from tysirai.core.schema import GraphDocument
+from tysirai.core.schema import GraphDocument, load_yaml
 from tysirai.hosts import resolver
-from tysirai.hosts.base import Resolved, Store
+from tysirai.hosts.base import FileReader, Resolved, Store
 from tysirai.hosts.config import cache_dir, check_publisher
 from tysirai.hosts.names import LATEST, Ref, RefError, check_version, parse_ref
+from tysirai.models.cards import (
+    CARD_NAME,
+    ModelCard,
+    Rebuild,
+    build_folder,
+    build_prefix,
+    folder_card,
+)
 
 __all__ = [
     "UnpinnedVersionWarning",
@@ -71,6 +79,7 @@ def load(
     strict: bool = True,
     trust_code: bool = False,
     overrides: Mapping[str, Any] | None = None,
+    backend: str | None = None,
 ) -> GraphModel:
     """Load a model by logical name or address (see the module documentation).
 
@@ -81,12 +90,11 @@ def load(
     node types and plain `torch.nn` classes are allowed (`UntrustedCodeError` otherwise).
     `model.loaded_from` records the resolved name, for example `tysirai/CRNN-STR@v1`, and
     `model.provenance` the host, revision and file checksums. `overrides` changes node
-    arguments, as `{"processing.keep_ratio": True}` (`GraphModel.from_pretrained`). The
-    `file://` address of a checkpoint of `tysirai train` (`<out>/checkpoints/step-<N>`) gives the
-    model at that step.
+    arguments, as `{"processing.keep_ratio": True}` (`GraphModel.from_pretrained`). `backend`
+    names one build of a model that has several (`onnx`); without it, the default of its card
+    is loaded. The `file://` address of a checkpoint of `tysirai train`
+    (`<out>/checkpoints/step-<N>`) gives the model at that step.
     """
-    from tysirai.models.cards import CARD_NAME, ModelCard
-
     folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
     if resolved is None:
         from tysirai.train.progress import is_checkpoint, load_checkpoint_model
@@ -97,19 +105,20 @@ def load(
             model = load_checkpoint_model(folder, trust_code=trust_code)
             model.loaded_from = pinned
             return model
-    card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
-    if resolved is not None:
-        rebuilt = WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
-        check_model_files(resolved, rebuild=rebuilt)
-        if rebuilt:
-            folder = _rebuilt_weights(resolved, pinned, folder, trust_code=trust_code)
+    card = folder_card(folder)
+    prefix = build_prefix(card, backend)
+    source = folder / prefix
+    if resolved is not None and check_model_files(resolved, card, backend):
+        source = _rebuilt_weights(resolved, pinned, folder, backend, trust_code=trust_code)
     model = GraphModel.from_pretrained(
-        folder, strict=strict, trust_code=trust_code, overrides=overrides
+        source, strict=strict, trust_code=trust_code, overrides=overrides
     )
     model.loaded_from = pinned
     model.card = card
-    if (folder / "generation.json").is_file():
-        model.generation = json.loads((folder / "generation.json").read_text(encoding="utf-8"))
+    model.backend = "torch" if card is None else card.backend(backend)
+    if (folder / prefix / "generation.json").is_file():
+        text = (folder / prefix / "generation.json").read_text(encoding="utf-8")
+        model.generation = json.loads(text)
     if resolved is not None:
         model.provenance = {
             "name": pinned,
@@ -118,32 +127,49 @@ def load(
             "files": dict(resolved.files),
         }
         if strict and not overrides:  # a partial or changed load is not the published model
-            model.provenance["weights"] = _published_weights(model, resolved)
+            files = {k: v for k, v in resolved.files.items() if k.startswith(prefix)}
+            model.provenance["weights"] = _published_weights(model, files)
     return model
 
 
-def read_graph(name: str, *, hosts: Sequence[Store] | None = None) -> GraphDocument:
+def read_graph(
+    name: str, *, hosts: Sequence[Store] | None = None, backend: str | None = None
+) -> GraphDocument:
     """The graph of a model by logical name or address, read without its weights (a host that
-    serves whole versions only fetches them)."""
+    serves whole versions only fetches them). `backend` as for `load`."""
     from tysirai.core.schema import load_document
     from tysirai.core.schema.graph import parse_raw
-    from tysirai.hosts.base import FileReader
 
     ref = parse_ref(name)
+    folder: Path | None = None
     if ref.kind == "file":
         assert ref.path is not None
-        data = (Path(ref.path).expanduser() / CONFIG_NAME).read_bytes()
+        folder = Path(ref.path).expanduser()
     else:
         store, resolved = resolve_ref(ref, hosts)
         if isinstance(store, FileReader):
-            data = store.read_file(resolved, CONFIG_NAME)
+            data = read_config(store, resolved, backend)
         else:
-            data = (store.fetch(resolved) / CONFIG_NAME).read_bytes()
+            folder = store.fetch(resolved)
+    if folder is not None:
+        data = (build_folder(folder, folder_card(folder), backend) / CONFIG_NAME).read_bytes()
     return load_document(parse_raw(data, CONFIG_NAME))
 
 
-def _published_weights(model: GraphModel, resolved: Resolved) -> str:
-    """The weights hash (`identity.model.weights` of a run) of the published files as loaded,
+def read_config(store: FileReader, resolved: Resolved, backend: str | None = None) -> bytes:
+    """`config.json` of a build of a published version. The card is read only when the files
+    are not at the root."""
+    if CONFIG_NAME in resolved.files and backend in (None, "torch"):
+        return store.read_file(resolved, CONFIG_NAME)
+    card = None
+    if CARD_NAME in resolved.files:
+        text = store.read_file(resolved, CARD_NAME).decode("utf-8")
+        card = ModelCard.parse(load_yaml(text, CARD_NAME, strict=False), resolved.repo)
+    return store.read_file(resolved, build_prefix(card, backend) + CONFIG_NAME)
+
+
+def _published_weights(model: GraphModel, files: Mapping[str, str]) -> str:
+    """The weights hash (`identity.model.weights` of a run) of the published `files` as loaded,
     so that a board can refuse a run of weights changed after loading (#470). It is computed
     once per set of files and kept in the cache."""
     import hashlib
@@ -153,7 +179,7 @@ def _published_weights(model: GraphModel, resolved: Resolved) -> str:
 
     from tysirai.eval.evaluator import weights_hash
 
-    key = hashlib.sha256(json.dumps(sorted(resolved.files.items())).encode()).hexdigest()
+    key = hashlib.sha256(json.dumps(sorted(files.items())).encode()).hexdigest()
     file = cache_dir() / "weights" / f"{key}.txt"
     if file.is_file():
         return file.read_text(encoding="ascii").strip()
@@ -198,11 +224,11 @@ def build(
     )
 
 
-def rebuilt_folder(resolved: Resolved) -> Path:
+def rebuilt_folder(resolved: Resolved, prefix: str = "") -> Path:
     """Where the weights of a rebuild model version are made: `<cache>/rebuilt/<host>/<org>/
-    <name>/<version>`."""
+    <name>/<version>`, then the `prefix` of its build (`build_prefix`)."""
     host = quote(resolved.host, safe="")  # one folder per host, without collisions
-    return cache_dir() / "rebuilt" / host / resolved.repo / resolved.version
+    return cache_dir() / "rebuilt" / host / resolved.repo / resolved.version / prefix
 
 
 def rebuild_model(
@@ -211,6 +237,7 @@ def rebuild_model(
     *,
     hosts: Sequence[Store] | None = None,
     trust_code: bool = False,
+    backend: str | None = None,
 ) -> Path:
     """Make the weights of a published `rebuild` model from its original files, one per source
     of its card in that order (`models.remap.rebuild`), into `rebuilt_folder`; return the
@@ -218,23 +245,12 @@ def rebuild_model(
     from tysirai.models.remap import rebuild
 
     folder, resolved, _ = _fetch(name, hosts, stacklevel=3)
-    if resolved is None or not _is_rebuild(folder):
+    card = folder_card(folder)
+    if resolved is None or card is None or card.build(backend).kind != "rebuild":
         raise ValueError(f"{name}: not a published rebuild model")
-    out = rebuilt_folder(resolved)
-    rebuild(folder, list(originals), out=out, trust_code=trust_code)
+    out = rebuilt_folder(resolved, build_prefix(card, backend))
+    rebuild(folder, list(originals), out=out, trust_code=trust_code, backend=backend)
     return out
-
-
-def _is_rebuild(folder: Path) -> bool:
-    import yaml
-
-    from tysirai.models.cards import CARD_NAME
-
-    path = folder / CARD_NAME
-    if not path.is_file():
-        return False
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
-    return isinstance(data, dict) and data.get("kind") == "rebuild"
 
 
 _HUB_FILE = re.compile(
@@ -242,13 +258,11 @@ _HUB_FILE = re.compile(
 )
 
 
-def _hub_originals(folder: Path) -> list[Path] | None:
+def _hub_originals(spec: Rebuild | None) -> list[Path] | None:
     """The original files of a rebuild model, downloaded; None unless every source with a url
     is a file of a Hugging Face repository at a commit."""
     from tysirai.hosts.pinned import fetch_hub
-    from tysirai.models.cards import ModelCard
 
-    spec = ModelCard.load(folder).rebuild
     if spec is None or spec.sources is None:
         return None
     sources = [s for s in spec.sources if s.url is not None]
@@ -259,7 +273,12 @@ def _hub_originals(folder: Path) -> list[Path] | None:
 
 
 def _rebuilt_weights(
-    resolved: Resolved, pinned: str, folder: Path, *, trust_code: bool = False
+    resolved: Resolved,
+    pinned: str,
+    folder: Path,
+    backend: str | None = None,
+    *,
+    trust_code: bool = False,
 ) -> Path:
     """The rebuilt folder of `resolved`, when its graph and metadata are the host's files; the
     weights are checked against the metadata by `GraphModel.from_pretrained`. Weights that are
@@ -268,11 +287,20 @@ def _rebuilt_weights(
     from tysirai.models.remap import rebuild
     from tysirai.nodes.hub import MAX_BIN
 
-    out = rebuilt_folder(resolved)
+    card = ModelCard.load(folder)
+    prefix = build_prefix(card, backend)
+    out = rebuilt_folder(resolved, prefix)
     if not (out / WEIGHTS_NAME).is_file():
-        originals = _hub_originals(folder)
+        originals = _hub_originals(card.build(backend).rebuild)
         if originals is not None:
-            rebuild(folder, originals, out=out, trust_code=trust_code, max_bytes=MAX_BIN)
+            rebuild(
+                folder,
+                originals,
+                out=out,
+                trust_code=trust_code,
+                max_bytes=MAX_BIN,
+                backend=backend,
+            )
     if not (out / WEIGHTS_NAME).is_file():
         raise IntegrityError(
             f"{pinned} is a rebuild model: its weights are made on your machine from the "
@@ -281,7 +309,7 @@ def _rebuilt_weights(
         )
     for name in (CONFIG_NAME, META_NAME):
         path = out / name
-        if not path.is_file() or sha256_file(path) != resolved.files[name]:
+        if not path.is_file() or sha256_file(path) != resolved.files[prefix + name]:
             raise IntegrityError(
                 f"{pinned}: the rebuilt {name} in {out} is not the published one; "
                 f"run tysirai models rebuild {pinned} again"
@@ -289,15 +317,24 @@ def _rebuilt_weights(
     return out
 
 
-def check_model_files(resolved: Resolved, *, rebuild: bool = False) -> None:
-    """Require the host manifest to list every file a model reads (host checksums cover them);
-    a `rebuild` model publishes no weights."""
-    needed = {CONFIG_NAME, META_NAME} | (set() if rebuild else {WEIGHTS_NAME})
-    missing = needed - set(resolved.files)
+def check_model_files(
+    resolved: Resolved, card: ModelCard | None = None, backend: str | None = None
+) -> bool:
+    """Require the host manifest to list every file a model reads (host checksums cover them).
+    True for a `rebuild` model, which publishes no weights: they are made on this machine."""
+    prefix = build_prefix(card, backend)
+    rebuilt = (
+        card is not None
+        and prefix + WEIGHTS_NAME not in resolved.files
+        and card.build(backend).kind == "rebuild"
+    )
+    needed = {CONFIG_NAME, META_NAME} | (set() if rebuilt else {WEIGHTS_NAME})
+    missing = {prefix + name for name in needed} - set(resolved.files)
     if missing:
         raise IntegrityError(
             f"{resolved.repo}@{resolved.version}: the host manifest does not list {sorted(missing)}"
         )
+    return rebuilt
 
 
 def resolve_ref(ref: Ref, hosts: Sequence[Store] | None = None) -> tuple[Store, Resolved]:

@@ -1,0 +1,890 @@
+{
+  "$defs": {
+    "Build": {
+      "additionalProperties": false,
+      "description": "One build of a model: the same weights for one framework or format.",
+      "properties": {
+        "kind": {
+          "enum": [
+            "hosted",
+            "rebuild"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "made_from": {
+          "anyOf": [
+            {
+              "enum": [
+                "torch",
+                "jax",
+                "tensorflow",
+                "keras",
+                "onnx",
+                "tflite"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Made From"
+        },
+        "files": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Files",
+          "type": "object"
+        },
+        "rebuild": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Rebuild"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "max_abs_diff": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "propertyNames": {
+                "minLength": 1
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Abs Diff"
+        },
+        "layers": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/NoLayers"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "kind"
+      ],
+      "title": "Build",
+      "type": "object"
+    },
+    "Comparison": {
+      "additionalProperties": false,
+      "description": "The outputs of a port against those of the original code on the same inputs, made once\nbefore the version is published; or `not_compared`, the reason why there is none.",
+      "properties": {
+        "script": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Script"
+        },
+        "commit": {
+          "anyOf": [
+            {
+              "pattern": "^[0-9a-f]{40}$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Commit"
+        },
+        "original": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Original"
+        },
+        "inputs": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Inputs"
+        },
+        "max_difference": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "minimum": 0,
+                "type": "number"
+              },
+              "propertyNames": {
+                "minLength": 1
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Difference"
+        },
+        "not_compared": {
+          "anyOf": [
+            {
+              "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Not Compared"
+        }
+      },
+      "title": "Comparison",
+      "type": "object"
+    },
+    "ExternalModel": {
+      "additionalProperties": false,
+      "description": "A model that an `external` node of the graph loads from its own repository.",
+      "properties": {
+        "repository": {
+          "minLength": 1,
+          "title": "Repository",
+          "type": "string"
+        },
+        "revision": {
+          "pattern": "^[0-9a-f]{40}$",
+          "title": "Revision",
+          "type": "string"
+        },
+        "license": {
+          "minLength": 1,
+          "title": "License",
+          "type": "string"
+        }
+      },
+      "required": [
+        "repository",
+        "revision",
+        "license"
+      ],
+      "title": "ExternalModel",
+      "type": "object"
+    },
+    "Fidelity": {
+      "additionalProperties": false,
+      "description": "Pointer to the fidelity set (inputs and reference outputs) and its tolerances.",
+      "properties": {
+        "set": {
+          "minLength": 1,
+          "title": "Set",
+          "type": "string"
+        },
+        "tolerances": {
+          "additionalProperties": {
+            "$ref": "#/$defs/Tolerance"
+          },
+          "minProperties": 1,
+          "title": "Tolerances",
+          "type": "object"
+        }
+      },
+      "required": [
+        "set",
+        "tolerances"
+      ],
+      "title": "Fidelity",
+      "type": "object"
+    },
+    "Interface": {
+      "additionalProperties": false,
+      "description": "Public inputs, outputs and parameters, as the graph declares them.",
+      "properties": {
+        "inputs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Inputs",
+          "type": "object"
+        },
+        "outputs": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Outputs",
+          "type": "object"
+        },
+        "params": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Params",
+          "type": "object"
+        }
+      },
+      "title": "Interface",
+      "type": "object"
+    },
+    "Licenses": {
+      "additionalProperties": false,
+      "description": "Licenses of the code, the weights and the training data, stated separately.\n\nEvery field is required: use an SPDX identifier, a short name, or `unknown`.",
+      "properties": {
+        "code": {
+          "minLength": 1,
+          "title": "Code",
+          "type": "string"
+        },
+        "weights": {
+          "minLength": 1,
+          "title": "Weights",
+          "type": "string"
+        },
+        "training_data": {
+          "minLength": 1,
+          "title": "Training Data",
+          "type": "string"
+        }
+      },
+      "required": [
+        "code",
+        "weights",
+        "training_data"
+      ],
+      "title": "Licenses",
+      "type": "object"
+    },
+    "Lineage": {
+      "additionalProperties": false,
+      "description": "Where the model comes from. Unknown references stay `[CITATION NEEDED]`.",
+      "properties": {
+        "paper": {
+          "default": "[CITATION NEEDED]",
+          "minLength": 1,
+          "title": "Paper",
+          "type": "string"
+        },
+        "original_code": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Original Code"
+        },
+        "original_weights": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Original Weights"
+        },
+        "comparison": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Comparison"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "training_data": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/TrainingData"
+              },
+              "type": "array"
+            },
+            {
+              "const": "undisclosed",
+              "type": "string"
+            }
+          ],
+          "default": "undisclosed",
+          "title": "Training Data"
+        }
+      },
+      "title": "Lineage",
+      "type": "object"
+    },
+    "NoLayers": {
+      "additionalProperties": false,
+      "description": "Why a build has no list of its layers (`layers.json`).",
+      "properties": {
+        "made": {
+          "const": false,
+          "default": false,
+          "title": "Made",
+          "type": "boolean"
+        },
+        "reason": {
+          "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+          "title": "Reason",
+          "type": "string"
+        }
+      },
+      "required": [
+        "reason"
+      ],
+      "title": "NoLayers",
+      "type": "object"
+    },
+    "Rebuild": {
+      "additionalProperties": false,
+      "description": "How a `rebuild` model produces its weights locally.\n\n`remap`: convert the original checkpoint files `sources` (one or more, in this order) with\nthe weight map `map`, a file of the model folder (`models.remap`). `remake`: train from the\nrecipe `recipe`; declared here, run by the trainer.",
+      "properties": {
+        "method": {
+          "enum": [
+            "remap",
+            "remake"
+          ],
+          "title": "Method",
+          "type": "string"
+        },
+        "sources": {
+          "anyOf": [
+            {
+              "items": {
+                "$ref": "#/$defs/Source"
+              },
+              "minItems": 1,
+              "type": "array"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Sources"
+        },
+        "map": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Map"
+        },
+        "recipe": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Recipe"
+        }
+      },
+      "required": [
+        "method"
+      ],
+      "title": "Rebuild",
+      "type": "object"
+    },
+    "RoleEntry": {
+      "additionalProperties": false,
+      "description": "A node of the graph in one role.",
+      "properties": {
+        "node": {
+          "title": "Node",
+          "type": "string"
+        },
+        "family": {
+          "pattern": "^[a-z][a-z0-9_]*$",
+          "title": "Family",
+          "type": "string"
+        },
+        "method": {
+          "anyOf": [
+            {
+              "pattern": "^[a-z][a-z0-9_]*$",
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Method"
+        }
+      },
+      "required": [
+        "node",
+        "family"
+      ],
+      "title": "RoleEntry",
+      "type": "object"
+    },
+    "Source": {
+      "additionalProperties": false,
+      "description": "One original checkpoint file: its official source, its SHA-256 and a name prefix.",
+      "properties": {
+        "url": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Url"
+        },
+        "file": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "File"
+        },
+        "sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "title": "Sha256",
+          "type": "string"
+        },
+        "prefix": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Prefix"
+        },
+        "module": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Module"
+        }
+      },
+      "required": [
+        "sha256"
+      ],
+      "title": "Source",
+      "type": "object"
+    },
+    "TaxonomyRecord": {
+      "additionalProperties": false,
+      "description": "The place of a model in the taxonomy, derived from its graph.",
+      "properties": {
+        "task": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Task"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        },
+        "roles": {
+          "additionalProperties": {
+            "items": {
+              "$ref": "#/$defs/RoleEntry"
+            },
+            "type": "array"
+          },
+          "title": "Roles",
+          "type": "object"
+        },
+        "blueprint": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Blueprint"
+        },
+        "misfit": {
+          "items": {
+            "type": "string"
+          },
+          "title": "Misfit",
+          "type": "array"
+        }
+      },
+      "title": "TaxonomyRecord",
+      "type": "object"
+    },
+    "Tolerance": {
+      "additionalProperties": false,
+      "description": "Allowed difference between our outputs and the reference outputs.",
+      "properties": {
+        "atol": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Atol",
+          "type": "number"
+        },
+        "rtol": {
+          "default": 0.0,
+          "minimum": 0,
+          "title": "Rtol",
+          "type": "number"
+        }
+      },
+      "title": "Tolerance",
+      "type": "object"
+    },
+    "TrainingData": {
+      "additionalProperties": false,
+      "description": "One dataset used to train the model.",
+      "properties": {
+        "dataset": {
+          "minLength": 1,
+          "title": "Dataset",
+          "type": "string"
+        },
+        "role": {
+          "default": "train",
+          "enum": [
+            "train",
+            "validation",
+            "pretrain",
+            "finetune"
+          ],
+          "title": "Role",
+          "type": "string"
+        },
+        "version": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Version"
+        },
+        "benchmark": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Benchmark"
+        },
+        "part": {
+          "anyOf": [
+            {
+              "minLength": 1,
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Part"
+        },
+        "fold": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fold"
+        }
+      },
+      "required": [
+        "dataset"
+      ],
+      "title": "TrainingData",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "The card of one published model version.",
+  "properties": {
+    "card": {
+      "default": "model-card/3",
+      "enum": [
+        "model-card/3",
+        "model-card/4"
+      ],
+      "title": "Card",
+      "type": "string"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "version": {
+      "minLength": 1,
+      "title": "Version",
+      "type": "string"
+    },
+    "kind": {
+      "anyOf": [
+        {
+          "enum": [
+            "hosted",
+            "rebuild"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Kind"
+    },
+    "default_backend": {
+      "anyOf": [
+        {
+          "enum": [
+            "torch",
+            "jax",
+            "tensorflow",
+            "keras",
+            "onnx",
+            "tflite"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Default Backend"
+    },
+    "backends": {
+      "anyOf": [
+        {
+          "additionalProperties": {
+            "$ref": "#/$defs/Build"
+          },
+          "propertyNames": {
+            "enum": [
+              "torch",
+              "jax",
+              "tensorflow",
+              "keras",
+              "onnx",
+              "tflite"
+            ]
+          },
+          "type": "object"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Backends"
+    },
+    "task": {
+      "minLength": 1,
+      "title": "Task",
+      "type": "string"
+    },
+    "interface": {
+      "$ref": "#/$defs/Interface"
+    },
+    "lineage": {
+      "$ref": "#/$defs/Lineage"
+    },
+    "licenses": {
+      "$ref": "#/$defs/Licenses"
+    },
+    "files": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Files",
+      "type": "object"
+    },
+    "fidelity": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Fidelity"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "taxonomy": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TaxonomyRecord"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "blueprint_note": {
+      "anyOf": [
+        {
+          "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Blueprint Note"
+    },
+    "model_type": {
+      "default": "specialized",
+      "enum": [
+        "classical",
+        "specialized",
+        "foundation",
+        "vlm",
+        "llm",
+        "generalist",
+        "hybrid"
+      ],
+      "title": "Model Type",
+      "type": "string"
+    },
+    "external": {
+      "items": {
+        "$ref": "#/$defs/ExternalModel"
+      },
+      "title": "External",
+      "type": "array"
+    },
+    "rebuild": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Rebuild"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "notes": {
+      "items": {
+        "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+        "type": "string"
+      },
+      "title": "Notes",
+      "type": "array"
+    }
+  },
+  "required": [
+    "name",
+    "version",
+    "task",
+    "interface",
+    "licenses"
+  ],
+  "title": "ModelCard",
+  "type": "object"
+}

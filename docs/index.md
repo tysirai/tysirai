@@ -48,7 +48,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 - [Stability](reference/stability.md): the public API from v0.1.0, frozen node types, the zoo test, deprecation and the release checks.
 - [Environment variables](reference/environment.md): the `TYSIRAI_*` variables and the library variables that TysirAI reads.
 - [Dependencies](reference/dependencies.md): the packages that `pyproject.toml` names and their licenses.
-- JSON Schema of [graph/1](schema/graph-1.json) and of [model-card/3](schema/model-card-3.json).
+- JSON Schema of [graph/1](schema/graph-1.json) and of the model card, [model-card/3](schema/model-card-3.json) and [model-card/4](schema/model-card-4.json).
 
 ## Models and nodes
 

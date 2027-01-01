@@ -573,10 +573,11 @@ def render(
 def models_get(name: str) -> dict[str, Any]:
     """Download a model into the local cache and check its files: `folder`, `name` (resolved
     version), `host`, `revision`, and `warnings`."""
-    from tysirai.api import _is_rebuild, check_model_files, fetch
-    from tysirai.core.model import WEIGHTS_NAME, verify_folder
+    from tysirai.api import check_model_files, fetch
+    from tysirai.core.model import verify_folder
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
+    from tysirai.models.cards import build_folder, folder_card
 
     caught: list[str] = []
     with (
@@ -584,13 +585,11 @@ def models_get(name: str) -> dict[str, Any]:
         _warnings(caught),
     ):
         folder, resolved = fetch(name)
-        rebuilt = (
-            resolved is not None and WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
-        )
-        if resolved is not None:
-            check_model_files(resolved, rebuild=rebuilt)
+        card = folder_card(folder)
+        rebuilt = resolved is not None and check_model_files(resolved, card)
         if not rebuilt:  # a rebuild model has no weights here (tysirai models rebuild)
-            verify_folder(folder)  # the model checksums, without building the model
+            # the model checksums, without building the model
+            verify_folder(build_folder(folder, card))
     record: dict[str, Any] = {"folder": str(folder), "name": None, "host": None, "revision": None}
     if resolved is not None:
         record.update(

@@ -159,7 +159,7 @@ def readme_metadata(card: ModelCard) -> dict[str, Any]:
     """The YAML header of the README for a card."""
     meta: dict[str, Any] = _hub_license(card.licenses.weights)
     meta["library_name"] = "tysirai"
-    meta["tags"] = ["tysirai", card.kind, card.task]
+    meta["tags"] = ["tysirai", card.build().kind, card.task]
     if card.task in HUB_TASKS:
         meta["pipeline_tag"] = HUB_TASKS[card.task]
     if card.model_type != "specialized":
@@ -171,7 +171,7 @@ def readme_metadata(card: ModelCard) -> dict[str, Any]:
     meta["tysirai"] = {
         "name": card.name,
         "version": card.version,
-        "kind": card.kind,
+        "kind": card.build().kind,
         "task": card.task,
         "licenses": card.licenses.model_dump(),
     }
@@ -755,7 +755,8 @@ def _code(value: str) -> str:
 def _body(card: ModelCard, *, call_only: bool = False) -> str:
     lines = [GENERATED, "", f"# {card.name} {card.version}", ""]
     lines += [
-        f"A {_code(card.kind)} model for the task {_code(card.task)}, published by TysirAI.",
+        f"A {_code(card.build().kind)} model for the task {_code(card.task)}, "
+        "published by TysirAI.",
         "",
         *_example(card, call_only=call_only),
         "## Interface",
@@ -873,7 +874,7 @@ def _example(card: ModelCard, *, call_only: bool = False) -> list[str]:
         about.append("This is a software example: the output is not a diagnosis.")
     if about:
         lines += [" ".join(about), ""]
-    if card.rebuild is not None:
+    if card.build().rebuild is not None:
         lines += [_rebuild_note(card), ""]
     return lines
 
@@ -882,7 +883,8 @@ def _rebuild_note(card: ModelCard) -> str:
     """Where the weights of a `rebuild` model come from, by the rule of `tysirai.load`."""
     from tysirai.api import _HUB_FILE  # here: tysirai.api imports the hosts
 
-    urls = [s.url for s in (card.rebuild.sources if card.rebuild else None) or [] if s.url]
+    spec = card.build().rebuild
+    urls = [s.url for s in (spec.sources if spec else None) or [] if s.url]
     if urls and all(_HUB_FILE.fullmatch(url) for url in urls):
         return (
             "This repository has no copy of the original weights: the first load downloads them "

@@ -478,8 +478,8 @@ def _card(
     if (card.name, card.version) != (repo, version):
         raise ValueError(f"{CARD_NAME} describes {card.name}@{card.version}, not {repo}@{version}")
     model_files = {k: v for k, v in files.items() if k not in NOT_MODEL_FILES}
-    if card.files != model_files:
-        changed = sorted(set(card.files.items()) ^ set(model_files.items()))
+    if card.all_files() != model_files:
+        changed = sorted(set(card.all_files().items()) ^ set(model_files.items()))
         raise CardError(
             [f"files: the card does not match the folder for {sorted({k for k, _ in changed})}"],
             str(folder / CARD_NAME),

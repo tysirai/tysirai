@@ -294,7 +294,7 @@ def export(
     if calibrate is not None:  # before the slow part: a refused split stops the export here
         calibration, rows = _calibration(model, cut, calibrate, samples, seed)
     say(f"network of {title}: {cut.start} -> {', '.join(cut.ends)} ({len(cut.nodes)} nodes)")
-    from tysirai.models.cards import _inside
+    from tysirai.models.cards import _inside, build_prefix
 
     if not _inside(folder, card.fidelity.set):  # the card is not checked by load
         raise ExportError(f"fidelity.set: {card.fidelity.set!r} is not a folder of the model")
@@ -307,7 +307,7 @@ def export(
         return _layers(
             model,
             cut,
-            folder,
+            folder / build_prefix(card),
             target,
             inputs,
             expected,
@@ -315,7 +315,7 @@ def export(
             blocks=blocks,
             atol=atol,
             rtol=rtol,
-            rebuilt=folder if resolved is None else rebuilt_folder(resolved),
+            rebuilt=folder if resolved is None else rebuilt_folder(resolved, build_prefix(card)),
         )
     tools = _versions()
     with tempfile.TemporaryDirectory() as tmp:
@@ -555,8 +555,8 @@ def _weights(model: GraphModel, cut: Cut, net: nn.Module, folder: Path, rebuilt:
     out = _Weights()
     nodes = {n: node for n, node in _hub_nodes(model).items() if n in cut.nodes}
     inside = tuple(f"executor.nodes.{model.executor.keys[n]}.network." for n in nodes)
-    spec = None if model.card is None else model.card.rebuild
-    originals = None if (folder / WEIGHTS_NAME).is_file() else _hub_originals(folder)
+    spec = None if model.card is None else model.card.build(model.backend).rebuild
+    originals = None if (folder / WEIGHTS_NAME).is_file() else _hub_originals(spec)
     if originals is None or spec is None or spec.sources is None or spec.map is None:
         file = (folder if (folder / WEIGHTS_NAME).is_file() else rebuilt) / WEIGHTS_NAME
         out.add("main", WEIGHTS_NAME, _sha256(file), load_file(file), None)
