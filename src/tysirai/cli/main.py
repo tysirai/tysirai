@@ -997,6 +997,13 @@ def evaluate_command(
             "by `tysirai sample` with the settings of the protocol are scored."
         ),
     ] = None,
+    task: Annotated[
+        str | None,
+        typer.Option(
+            help="For a model of another library that can do more than one thing: classification "
+            "or features (default: what its settings say)."
+        ),
+    ] = None,
 ) -> None:
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
     say = None if as_json else (lambda message: console.print(escape(message)))
@@ -1021,7 +1028,7 @@ def evaluate_command(
                 name, one, device=device, batch_size=batch_size, limit=limit,
                 trust_code=trust_code, progress=say,
                 datasets=names, overrides=overrides or None, shard=part,
-                allow_withdrawn=allow_withdrawn, samples=samples, backend=backend,
+                allow_withdrawn=allow_withdrawn, samples=samples, backend=backend, task=task,
             )
             for one in targets
         ]  # fmt: skip

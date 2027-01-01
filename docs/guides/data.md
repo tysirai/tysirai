@@ -190,7 +190,7 @@ Python: `tysirai.data.audit.audit("org/A@v1")["findings"]`.
 # catalog: tysirai/catalog@v13    # pins the core catalog; without it, the version the release was built for
 catalogs: [~/my_catalog]          # searched before the core catalog (cards and protocols)
 data_roots: [/data/datasets, ~/datasets]
-publishers: [tysirai, my-lab]     # hf:// addresses of other organizations are refused
+publishers: [tysirai, my-lab]     # models of other organizations are refused
 ```
 
 A catalog is a folder of cards (`<name>/card.yaml`, see [Dataset cards](../reference/dataset-cards.md)). A
@@ -206,7 +206,7 @@ uses a local folder instead, for example a clone of
 [github.com/tysirai/catalog](https://github.com/tysirai/catalog). A file without `hosts` uses the
 default hosts (a local store, then Hugging Face); `hosts: []` uses none.
 
-`publishers` limits the organizations that an `hf://` address may load a model from, for a shared server or for the HTTP API and the MCP server, which load models by name for other programs. Without it, any organization is allowed. `TYSIRAI_PUBLISHERS` (names separated by commas) replaces it, so a server can set it without a file. Names are compared without case, as on the Hub. The list covers `hf://` addresses only: the hosts of `hosts` are yours, and the repositories that a graph names for its weights (pinned to a commit) are not checked.
+`publishers` limits the organizations that a model may come from by an `hf://` address, or by the name of a model of another library, for a shared server or for the HTTP API and the MCP server, which load models by name for other programs. Without it, any organization is allowed. `TYSIRAI_PUBLISHERS` (names separated by commas) replaces it, so a server can set it without a file. Names are compared without case, as on the Hub. The list does not cover the hosts of `hosts`, which are yours, nor the repositories that a graph names for its weights (pinned to a commit).
 
 ```bash
 tysirai catalog status            # the setting, the version in use and the latest version

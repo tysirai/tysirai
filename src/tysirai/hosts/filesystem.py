@@ -75,6 +75,10 @@ class FilesystemHost:
         self.root = path.rstrip("/")
         self.cache = cache if cache is not None else cache_dir() / "hosts" / name
 
+    def serves(self, org: str) -> bool:
+        """Whether the host has a folder of `org`, so its names belong to this host."""
+        return bool(self.fs.isdir(f"{self.root}/{org}"))
+
     def _repo_dir(self, repo: str) -> str:
         org, name = _split_repo(repo)
         return f"{self.root}/{org}/{name}"

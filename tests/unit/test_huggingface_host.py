@@ -238,7 +238,7 @@ def test_not_found_and_namespace(host: HuggingFaceHost, tmp_path: Path) -> None:
         host.resolve("tysirai/none")
     with pytest.raises(NotFoundError, match="serves 'tysirai'"):
         host.resolve("other/toy")
-    with pytest.raises(NotFoundError, match=r"hosts \['hf'\]; 'hf' serves only .*adding-a-model"):
+    with pytest.raises(NotFoundError, match=r"hosts \['hf'\]; 'hf' serves only .*@<full commit>"):
         resolve("microsoft/resnet-18", None, [host])  # the reason survives the resolver (#625)
     host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
     with pytest.raises(NotFoundError, match=r"has \['v1'\]"):
