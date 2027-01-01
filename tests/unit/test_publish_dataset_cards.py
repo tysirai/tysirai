@@ -158,6 +158,7 @@ def test_a_card_of_the_format_3_is_published_with_the_files_it_names(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     files = _format_3(tmp_path / "datasets")
+    (tmp_path / "datasets" / "Toy" / "copies.tsv.gz").write_bytes(gzip.compress(b"group\tpath\n"))
     sent: dict[str, bytes] = {}
 
     class Api:
@@ -173,7 +174,8 @@ def test_a_card_of_the_format_3_is_published_with_the_files_it_names(
     monkeypatch.setattr("sys.argv", ["publish", str(tmp_path / "datasets"), "--apply"])
     publish.main()
     readme = sent.pop("README.md").decode()
-    assert sent == files  # not protocols.yaml, which can change under the same version
+    assert sent == files  # not protocols.yaml and copies.tsv.gz, which can change under a version
+    assert "catalog/blob/main/datasets/Toy/copies.tsv.gz)" in readme
     assert "| `lab/Toy/age@v1` | `facial-age-estimation` | `age` | `all` |" in readme
     assert "age@v2" not in readme  # a draft
     version, listed = publish._earlier_card(files["card.yaml"])
