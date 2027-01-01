@@ -65,7 +65,7 @@ import torch
 from torch import nn
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
     from tysirai.core.executor import Executor
     from tysirai.core.graph import Graph
@@ -136,7 +136,7 @@ def find_cut(
             raise ExportError(f"{weighted[0]} reads {len(bound)} values: give the start")
         start = next(iter(bound.values()))
     _check_key(graph, start, "start")
-    wanted = list(ends) or [_last_tensor(graph, ref) for ref in graph.document.outputs.values()]
+    wanted = list(ends) or _last_tensors(graph, graph.document.outputs.values())
     for key in wanted:
         _check_key(graph, key, "end")
     nodes = _between(graph, start, wanted)
@@ -178,15 +178,16 @@ def _check_key(graph: Graph, key: str, what: str) -> None:
         raise ExportError(f"{what} {key!r}: no node output of that name")
 
 
-def _last_tensor(graph: Graph, ref: str) -> str:
-    """From a public output, step back over the nodes whose output is not a tensor."""
-    while ":" in ref and graph.output_port(ref).kind != "tensor":
-        node = ref.split(":", 1)[0]
-        bound = graph.nodes[node].inputs
-        if len(bound) != 1:
-            raise ExportError(f"{node} gives {ref} from {len(bound)} values: give the ends")
-        ref = next(iter(bound.values()))
-    return ref
+def _last_tensors(graph: Graph, refs: Iterable[str]) -> list[str]:
+    """From the public outputs, step back over the nodes whose output is not a tensor; a node that
+    reads several values gives an end for each."""
+    found: list[str] = []
+    for ref in refs:
+        if ":" in ref and graph.output_port(ref).kind != "tensor":
+            found += _last_tensors(graph, graph.nodes[ref.split(":", 1)[0]].inputs.values())
+        else:
+            found.append(ref)
+    return list(dict.fromkeys(found))
 
 
 def _between(graph: Graph, start: str, ends: Sequence[str]) -> list[str]:
