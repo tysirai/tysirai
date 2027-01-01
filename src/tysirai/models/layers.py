@@ -44,8 +44,9 @@ __all__ = [
 SCHEMA = "layers/1"
 FILE = "layers.json"
 CONSTANTS = "layers.safetensors"
-HUB = "hub-"
-"""The name of a weights file of another repository is this and the name of the node."""
+HUB, ORIGINAL = "hub-", "original-"
+"""The short name of a weights file of another repository: with the name of the node that reads it,
+or with a number for the original files of a rebuild model."""
 SMALL = 64
 """A constant of more values goes to `CONSTANTS`."""
 
@@ -239,8 +240,12 @@ class _Writer:
         with torch.no_grad():
             program = torch.export.export(Make(), (change.source,), strict=False)
             program = program.run_decompositions({})
-        node, _, path = target.removeprefix("executor.nodes.").partition(".network.")
-        self.loading = {"node": self.nodes[node], "path": path, "class": None}
+        node, _, path = target.removeprefix("executor.nodes.").partition(".")
+        self.loading = {
+            "node": self.nodes[node],
+            "path": path.removeprefix("network."),
+            "class": None,
+        }
         _, outputs = self._walk(program, change.ref)
         self.saved[target], self.loading = outputs[0]["name"], None
 
@@ -468,7 +473,7 @@ class _Ref(str):
 
     @property
     def held(self) -> bool:
-        return self.startswith(("main:", "constants:", HUB))
+        return self.startswith(("main:", "constants:", HUB, ORIGINAL))
 
 
 def _is_refs(given: Any) -> bool:

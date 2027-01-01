@@ -20,7 +20,7 @@ The network is built again from the file and the weights alone, and takes the pl
 | `layers` | the version of this format, `layers/1` |
 | `model`, `graph` | the model, and the hash of its graph |
 | `made_with` | the versions of torch and tysirai, and of the libraries that layers come from (`timm`, `transformers`, `diffusers`) |
-| `weights` | the files that hold the weights, each with a short name and its SHA-256; `main` is `model.safetensors` of the model, `hub-` and the name of a node is a file of another repository (Section 2.1) |
+| `weights` | the files that hold the weights, each with a short name and its SHA-256; `main` is `model.safetensors` of the model, `hub-` and the name of a node, or `original-` and a number, is a file of another repository (Section 2.1) |
 | `inputs`, `outputs` | the name in this file, the value of the graph it stands for (`node:port`), shape and dtype |
 | `python` | the nodes of the graph `before` and `after` the network |
 | `constants` | numbers of the network that are not in the weights file: up to 64 values in `values`, a larger tensor of one value as `fill`, others in `layers.safetensors` |
@@ -50,6 +50,8 @@ A node such as `histo.HubTimmViT@1` reads its weights from a file of another rep
 3. The names are those of the original file, also when the network renames them: `hub-enc:blocks.0.mlp.w12.weight`. They are found by comparing the values.
 4. When the network computes a weight from the file, such as a position embedding resized to another image size, the steps are operations with `"at_loading": true`. They come first, do not depend on the input, and need to run only once.
 5. A weight that the file does not have and that keeps its first value is in `constants`.
+
+A [rebuild model](../guides/rebuild.md) publishes no `model.safetensors`, so its weights are named in the same way: `original-1`, `original-2` are the original files of its card, and `main` is the file with the part that its publisher trained, such as `head.safetensors`. A weight that is a part of an original one, such as the query of a joint `qkv`, is cut out by an operation at loading. When an original file is not on Hugging Face, `main` is the `model.safetensors` that `tysirai models rebuild` makes on your computer.
 
 The file can need an accepted license or a login at its repository.
 

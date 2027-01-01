@@ -342,3 +342,64 @@ def test_a_change_at_loading_that_the_node_does_not_describe_is_refused(
     folder, _ = hub_model(tmp_path, monkeypatch, saved, node)
     with pytest.raises(ExportError, match="cls_token is changed at loading"):
         export(f"file://{folder}", tmp_path / "out", to="layers")
+
+
+def test_a_rebuild_model_names_the_weights_of_its_original_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """One original weight is split into two of ours, and the head is a file of the model."""
+    import yaml
+
+    import tysirai.hosts.pinned
+    from tysirai.hosts.filesystem import FilesystemHost
+    from tysirai.hosts.integrity import sha256_file
+
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
+    folder = published(tmp_path)
+    ours = load_file(folder / "model.safetensors")
+    ends = [f"nodes.net.rnn.weight_ih_l0{end}" for end in ("", "_reverse")]
+    joint = torch.cat([ours.pop(name) for name in ends])
+    names = ["nodes.net.first.weight", "nodes.net.second.weight"]  # one weight of ours
+    tied = next(ours.pop(name) for name in names if name in ours)
+    head = {name: tied.clone() for name in names}
+    original = tmp_path / "original.safetensors"
+    renamed = {name.replace("nodes.net.", "old."): value for name, value in ours.items()}
+    save_file({**renamed, "old.joint": joint, "old.unused": torch.zeros(3)}, original)
+    (folder / "model.safetensors").unlink()
+    (folder / "tysirai_card.yaml").unlink()
+    save_file(head, folder / "head.safetensors")
+    rules = [
+        {"drop": {"match": r"old\.unused"}},
+        {"split": {"match": r"old\.joint", "into": ends}},
+        {"rename": {"match": r"old\.(.*)", "to": r"nodes.net.\1"}},
+    ]
+    document = {"schema": "weight-map/1", "rules": rules}
+    (folder / "weight_map.yaml").write_text(yaml.safe_dump(document), encoding="utf-8")
+    url = f"https://huggingface.co/org/encoder/resolve/{'a' * 40}/model.safetensors"
+    sources = [
+        {"url": url, "sha256": sha256_file(original)},
+        {"file": "head.safetensors", "sha256": sha256_file(folder / "head.safetensors")},
+    ]
+    make_card(
+        folder,
+        name="tysirai/hub",
+        version="v1",
+        licenses=LICENSES,
+        rebuild={"method": "remap", "sources": sources, "map": "weight_map.yaml"},
+        fidelity={"set": "fidelity", "tolerances": {"cls:logits": {"atol": 1e-6}}},
+    ).save(folder)
+    monkeypatch.setattr(tysirai.hosts.pinned, "fetch_hub", lambda *_: original)
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "host")
+    host.publish(folder, "tysirai/hub", "v1")
+    result = export("tysirai/hub@v1", tmp_path / "out", to="layers", hosts=[host])
+    found = result.manifest
+    assert found["weights"]["original-1"]["file"] == (
+        f"hf:org/encoder@{'a' * 40}/model.safetensors"
+    )
+    assert found["weights"]["main"]["file"] == "head.safetensors"
+    read = {r for s in found["operations"] for r in re.findall(r'"([\w-]+:[^"]+)"', json.dumps(s))}
+    assert {"original-1:old.joint", "original-1:old.blocks.0.0.weight"} <= read
+    assert read & {f"main:{name}" for name in names} and "original-1:old.unused" not in read
+    parts = [s for s in found["operations"] if s.get("at_loading")]
+    assert [s["settings"]["start"] for s in parts if s["op"] == "slice"] == [0, 16]
+    assert found["check"]["max_abs_diff"] == {"net:logits": 0.0}
