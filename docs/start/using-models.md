@@ -134,7 +134,9 @@ print(names[label] if names else label)
 4. Supported are the image classifiers and image encoders that the installed `transformers` or
    `timm` knows, with weights in `safetensors`, and vision-language models (see
    [Vision-language models](../guides/vlm.md), Section 1.1). Refused, with the reason: a model that needs the
-   code of its repository, a quantized model, a folder with an adapter, and a file without some of
+   code of its repository, a quantized model, a model
+   that gives neither classes nor one vector for an image (a detector, for example), a folder with an
+   adapter, and a file without some of
    the weights.
 5. Names of `tysirai`, and of an organization that one of your hosts serves, are only looked for
    on those hosts, so a typing error never loads another model.

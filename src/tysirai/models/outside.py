@@ -10,8 +10,10 @@ Built on: transformers, timm, torch.
 
 from __future__ import annotations
 
+import inspect
 import json
 import math
+import typing
 from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
@@ -268,15 +270,36 @@ def _tasks(library: str, settings: Mapping[str, Any]) -> list[str]:
     config = CONFIG_MAPPING[kind]
     if config in MODEL_FOR_IMAGE_TEXT_TO_TEXT_MAPPING:
         return ["generation"]
-    fits = ["features"] if config in MODEL_MAPPING else []
+    fits = ["features"] if config in MODEL_MAPPING and _encodes(MODEL_MAPPING[config]) else []
     named = [str(a) for a in settings.get("architectures") or ()]
     if config in MODEL_FOR_IMAGE_CLASSIFICATION_MAPPING and any(
         "ForImageClassification" in name for name in named
     ):
         fits.insert(0, "classification")
     if not fits:
-        raise OutsideModelError(f"models of the type {kind!r} are not supported")
+        raise OutsideModelError(
+            f"models of the type {kind!r} are not supported: this one gives neither classes nor "
+            "one vector of features for an image"
+        )
     return fits
+
+
+def _encodes(made: Any) -> bool:
+    """Whether the class `made` of `transformers` gives one vector for an image alone: its pooled
+    output, or its class token. Read from the class, so that no weights are needed."""
+    net = made[0] if isinstance(made, (list, tuple)) else made
+    given = list(inspect.signature(net.forward).parameters.values())[1:]  # without self
+    needed = {p.name for p in given if p.default is p.empty and p.kind is p.POSITIONAL_OR_KEYWORD}
+    if net.main_input_name != "pixel_values" or needed - {"pixel_values"}:
+        return False
+    if "add_pooling_layer" in inspect.signature(net.__init__).parameters:
+        return True
+    found = typing.get_type_hints(net.forward).get("return")
+    kinds = typing.get_args(found) or (found,)
+    # without a type of the output, only the weights can tell
+    return found is None or any(
+        "pooler_output" in getattr(kind, "__dataclass_fields__", ()) for kind in kinds
+    )
 
 
 def _images(library: str, settings: Mapping[str, Any], folder: Path) -> dict[str, Any]:

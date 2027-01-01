@@ -345,8 +345,18 @@ def test_the_names_that_are_not_a_model(hub: FakeHub) -> None:
 @pytest.mark.parametrize(
     ("config", "task", "reason"),
     [
-        ({"model_type": "bert"}, None, "preparation of the images is not known"),
-        ({"model_type": "llama"}, "classification", "does not fit this model"),
+        ({"model_type": "bert"}, None, "neither classes nor one vector"),
+        ({"model_type": "llama"}, "classification", "neither classes nor one vector"),
+        # no classes in their files, and no single vector for an image alone (#1160)
+        ({"model_type": "detr", "architectures": ["DetrForObjectDetection"]}, None, "neither"),
+        (
+            {"model_type": "segformer", "architectures": ["SegformerForSemanticSegmentation"]},
+            None,
+            "neither",
+        ),
+        ({"model_type": "siglip", "architectures": ["SiglipModel"]}, None, "neither"),
+        ({"model_type": "segformer"}, "features", "neither"),
+        ({"model_type": "vit"}, "classification", "does not fit this model"),
         ({"model_type": "smolvlm"}, None, "no chat template"),
         ({"model_type": "own-net", "auto_map": {}}, None, "code of its repository"),
         ({"model_type": "vit", "quantization_config": {"bits": 4}}, None, "quantized"),
@@ -364,6 +374,28 @@ def test_an_unsupported_model_is_refused_before_its_weights(
         with pytest.raises((HostError, OutsideModelError), match=reason):
             tysirai.load(name, task=task)
     assert "config.json" in hub.calls and "model.safetensors" not in hub.calls
+
+
+@pytest.mark.parametrize(
+    ("kind", "classes", "fits"),
+    [
+        ("vit", False, ["features"]),
+        ("vit", True, ["classification", "features"]),
+        ("resnet", False, ["features"]),
+        ("swin", True, ["classification", "features"]),
+        ("dinov2", False, ["features"]),
+        ("siglip_vision_model", False, ["features"]),
+        ("segformer", True, ["classification"]),
+        ("siglip", True, ["classification"]),
+    ],
+)
+def test_what_a_model_can_do_is_read_from_its_class(
+    kind: str, classes: bool, fits: list[str]
+) -> None:
+    from tysirai.models.outside import _tasks
+
+    named = ["NetForImageClassification" if classes else "NetModel"]
+    assert _tasks("transformers", {"model_type": kind, "architectures": named}) == fits
 
 
 def _change(folder: Path, name: str, **values: Any) -> None:
