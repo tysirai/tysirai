@@ -1765,7 +1765,13 @@ def _array_spec(recipe: Recipe, splits: list[TrainSplit] | None = None) -> Array
     return first
 
 
-def _data(splits: list[TrainSplit], recipe: Recipe, lists: dict[str, bytes]) -> Any:
+def _data(
+    splits: list[TrainSplit],
+    recipe: Recipe,
+    lists: dict[str, bytes],
+    say: Callable[[str], None] | None = None,
+) -> Any:
+    """The rows of `splits`, joined; `say` gets how many rows each `ids` file keeps."""
     from datasets import concatenate_datasets
 
     from tysirai.data.loaders import load_dataset
@@ -1776,7 +1782,11 @@ def _data(splits: list[TrainSplit], recipe: Recipe, lists: dict[str, bytes]) -> 
         rows = load_dataset(s.dataset, s.split, needs=[n for n in needs if n is not None])
         if s.ids is not None:
             text = lists[s.ids].decode("utf-8")
-            rows = _select(rows, str(recipe.data.id), text, Path(s.ids).name)
+            kept = _select(rows, str(recipe.data.id), text, Path(s.ids).name)
+            if say is not None:
+                name = Path(s.ids).name
+                say(f"{name} keeps {len(kept)} of the {len(rows)} rows of {s.dataset} {s.split}")
+            rows = kept
         parts.append(rows)
     return parts[0] if len(parts) == 1 else concatenate_datasets(parts)
 
