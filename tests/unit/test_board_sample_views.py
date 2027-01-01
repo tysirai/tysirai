@@ -28,7 +28,7 @@ class _Run:
 
 def _part(**protocol: Any) -> Any:
     entry = SimpleNamespace(name="test", dataset="lab/Set@v1")
-    protocol = {"multiclass": None, "vqa": None, **protocol}
+    protocol = {"multiclass": None, "vqa": None, "prefix_found": False, **protocol}
     return SimpleNamespace(ref="p", protocol=SimpleNamespace(datasets=[entry], **protocol))
 
 

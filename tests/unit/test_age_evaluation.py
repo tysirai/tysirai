@@ -528,6 +528,71 @@ def test_a_board_on_two_protocols_ranks_the_lowest_error_first(
     assert len(saved.read_text(encoding="utf-8").splitlines()) == 5  # every sample, with c
 
 
+@register_node("agetest.Gender@1")
+class Gender(Node):
+    """Female for a mean pixel value below 50."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, 8, 8, dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"probs": Tensor("B", 2, semantic="cls.probs")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        female = (inputs["images"].float().mean(dim=(1, 2, 3)) < 50).float() * 0.8 + 0.1
+        return {"probs": torch.stack([female, 1 - female], dim=1)}
+
+
+@pytest.mark.parametrize("metric", ["accuracy", "balanced_accuracy", "f1_macro", "brier"])
+def test_a_board_does_not_count_the_images_without_a_face(
+    env: dict[str, Any], tmp_path: Path, metric: str
+) -> None:
+    """One of the five images has no face: 4 of 4 are answered, so the model is ranked."""
+    from tysirai.models.cards import ModelCard
+    from tysirai.runs.leaderboard import BoardSpec, PublishedModel, build_board
+
+    protocol = Protocol.parse(
+        {
+            "protocol": "protocol/2", "name": "toy/gender", "version": "v1", "title": "Toy",
+            "task": "toy/age", "inputs": {"images": "image"}, "target": "gender",
+            "prediction": "out:probs", "preprocessing": "none",
+            "prefix": {"graph": "prefixes/crop.json", "output": "faces", "found": "found"},
+            "metrics": [metric], "primary": metric,
+            "multiclass": {"classes": ["female", "male"]},
+            "groups": {"all": {"title": "All"}},
+            "datasets": [
+                {"name": "all", "dataset": "lab/Faces-Age@v1", "split": ["f0", "f1"],
+                 "group": "all"}
+            ],
+        }
+    )  # fmt: skip
+    node = {"type": "agetest.Gender@1", "inputs": {"images": "images"}}
+    model = GraphModel(MODEL | {"nodes": {"out": node}, "outputs": {"out:probs": "out:probs"}})
+    files = {"config.json": "a" * 64}
+    model.loaded_from = "lab/gender@v1"
+    model.provenance = {"name": "lab/gender@v1", "host": "fs", "revision": "r1", "files": files}
+    run = evaluate(
+        model, protocol, device="cpu", store=env["store"], catalogs=env["catalogs"],
+    )  # fmt: skip
+    card = {
+        "name": "lab/gender", "version": "v1", "kind": "hosted", "task": "toy/age",
+        "interface": {"inputs": {"images": "face"}},
+        "licenses": {"code": "MIT", "weights": "MIT", "training_data": "unknown"},
+    }  # fmt: skip
+    board = {
+        "name": "toy-gender", "title": "Toy", "protocol": "toy/gender@v1",
+        "primary": {"metric": metric}, "models": ["lab/gender@v1"],
+        "statistics": {"resamples": 100},
+    }  # fmt: skip
+    (row,) = build_board(
+        BoardSpec.parse(board),
+        [env["store"]],
+        tmp_path / "board",
+        models=lambda name: PublishedModel(ModelCard.parse(card), files, "r1"),
+        protocol=protocol,
+        cards=lambda ref: find_card(ref, env["catalogs"]).card,
+    ).rows
+    assert row["primary"] == pytest.approx(run.metrics["datasets"]["all"][metric])
+    assert row["coverage"] == {"all": [4, 4]} and row["ranked"] and row["rank"] == 1
+
+
 def test_a_board_spec_names_protocol_or_protocols() -> None:
     from tysirai.runs.leaderboard import BoardError, BoardSpec
 

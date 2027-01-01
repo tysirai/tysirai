@@ -472,3 +472,127 @@ def test_a_stack_with_a_model_of_another_library(hub: FakeHub, tmp_path: Path) -
     again = tysirai.load(_address(tmp_path / "stack"))
     with torch.no_grad():
         assert torch.equal(again(images=_images())["cls:logits"], wanted)
+
+
+def _card(folder: Path) -> dict[str, Any]:
+    import yaml
+
+    text = (folder / "tysirai_card.draft.yaml").read_text(encoding="utf-8")
+    assert text.startswith("# A draft") and not (folder / "tysirai_card.yaml").exists()
+    found: dict[str, Any] = yaml.safe_load(text)
+    return found
+
+
+@pytest.mark.parametrize("task", ["classification", "features"])
+@pytest.mark.parametrize("full", [False, True])
+def test_a_saved_model_gives_the_same(
+    hub: FakeHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, full: bool, task: str
+) -> None:
+    from tysirai.hosts.filesystem import FilesystemHost
+    from tysirai.models.cards import CardError, ModelCard, check_card
+
+    model = tysirai.load(f"lab/Model@{NEW}", task=task)
+    if full:  # what the repository does not say can be given before
+        model.document.task = "image-classification"
+    model.save_pretrained(tmp_path / "out", full=full)
+    size = (tmp_path / "out" / "model.safetensors").stat().st_size
+    assert (size > 1000) is full
+    if full:  # the full form asks nobody
+        monkeypatch.setattr(outside, "HuggingFaceRepositories", lambda: pytest.fail("asked"))
+    again = tysirai.load(_address(tmp_path / "out"))
+    with torch.no_grad():
+        for name, value in model(images=_images()).items():
+            assert torch.equal(again(images=_images())[name], value)
+    card = _card(tmp_path / "out")
+    assert card["licenses"] == {
+        "code": "unknown", "weights": "apache-2.0", "training_data": "unknown",
+    }  # fmt: skip
+    assert card["lineage"]["original_weights"] == f"lab/Model at {NEW} (huggingface)"
+    named = [{"repository": "lab/Model", "revision": NEW, "license": "apache-2.0"}]
+    assert card.get("external", []) == ([] if full else named)
+    store = FilesystemHost("disk", str(tmp_path / "store"), cache=tmp_path / "disk")
+    with pytest.raises(ValueError, match="draft card"):
+        store.publish(tmp_path / "out", "unknown/Model", "v1")
+    (tmp_path / "out" / "tysirai_card.draft.yaml").unlink()
+    ModelCard.parse(card, source="draft").save(tmp_path / "out")
+    if full:
+        assert check_card(tmp_path / "out").task == "image-classification"
+        return
+    with pytest.raises(CardError) as caught:  # nothing else is wrong
+        check_card(tmp_path / "out")
+    assert caught.value.errors == ["task: card says 'unknown', graph says None"]
+
+
+def test_a_saved_model_refuses_changed_weights(hub: FakeHub, tmp_path: Path) -> None:
+    from tysirai.core.model import IntegrityError as Changed
+    from tysirai.hosts.integrity import IntegrityError
+
+    model = tysirai.load(f"lab/Model@{NEW}")
+    model.save_pretrained(tmp_path / "light")
+    model.save_pretrained(tmp_path / "full", full=True)
+    weights = tmp_path / "full" / "model.safetensors"
+    weights.write_bytes(weights.read_bytes()[:-1] + b"x")
+    with pytest.raises(Changed):
+        tysirai.load(_address(tmp_path / "full"))
+    config = tmp_path / "light" / "config.json"
+    digest = model.document.nodes["model"].args["source"]["files"]["model.safetensors"]
+    graph = json.loads(config.read_text(encoding="utf-8").replace(digest, "0" * 64))
+    from tysirai.core.model import GraphModel
+
+    with pytest.raises(Exception, match="is not the file of this graph") as caught:
+        GraphModel(graph)(images=_images())
+    assert isinstance(caught.value.__cause__, IntegrityError)
+
+
+def test_a_model_of_a_folder_is_saved_with_its_weights(tmp_path: Path) -> None:
+    for name, make in (("vit", _vit), ("timm", _timm)):
+        model = tysirai.load(_address(make(tmp_path / name)))
+        out = model.save_pretrained(tmp_path / f"{name}-out")
+        shutil.rmtree(tmp_path / name)
+        again = tysirai.load(_address(out))
+        with torch.no_grad():
+            wanted = model(images=_images())["cls:logits"]
+            assert torch.equal(again(images=_images())["cls:logits"], wanted)
+        assert _card(out)["licenses"]["weights"] == "unknown"
+        assert str(tmp_path.name) not in (out / "config.json").read_text(encoding="utf-8")
+
+
+def test_other_names_of_the_weights_name_the_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.nodes import library
+
+    monkeypatch.setattr(library, "installed", lambda name: f"{name} 4.0")
+    out = tysirai.load(_address(_vit(tmp_path / "vit"))).save_pretrained(tmp_path / "out")
+    monkeypatch.undo()
+    tensors = load_file(out / "model.safetensors")
+    tensors["nodes.model.net.other"] = tensors.pop(next(k for k in tensors if "classifier" in k))
+    save_file(tensors, str(out / "model.safetensors"))
+    import hashlib
+
+    meta = json.loads((out / "tysirai.json").read_text(encoding="utf-8"))
+    digest = hashlib.sha256((out / "model.safetensors").read_bytes()).hexdigest()
+    meta["files"]["model.safetensors"] = digest
+    (out / "tysirai.json").write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(RuntimeError, match=r"saved with transformers 4\.0, and transformers"):
+        tysirai.load(_address(out))
+
+
+def test_the_save_command(hub: FakeHub, tmp_path: Path) -> None:
+    from typer.testing import CliRunner
+
+    from tysirai.cli.main import app
+
+    run = ["models", "save", f"lab/Model@{NEW}", str(tmp_path / "out"), "--task", "features"]
+    done = CliRunner().invoke(app, [*run, "--full"])
+    assert done.exit_code == 0, done.output
+    assert "features" in tysirai.load(_address(tmp_path / "out")).document.outputs
+    again = CliRunner().invoke(app, run)
+    assert again.exit_code != 0 and "not an empty folder" in " ".join(again.output.split())
+
+
+def test_a_node_that_cannot_hold_its_weights() -> None:
+    from tysirai.core.node import Node
+
+    with pytest.raises(ValueError, match="save without full=True"):
+        Node().with_weights()

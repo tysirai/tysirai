@@ -254,6 +254,8 @@ def _load_outside(found: OutsideModel, task: str | None) -> GraphModel:
     except OutsideModelError as exc:
         raise OutsideModelError(f"{found.name}: {exc}") from exc
     model.loaded_from = found.name
+    model.outside = {k: source.get(k) for k in ("host", "repository", "commit")}
+    model.outside["license"] = about.license
     if not local:
         model.provenance = {
             "name": found.name,

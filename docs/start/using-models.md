@@ -142,6 +142,21 @@ print(names[label] if names else label)
 
 `tysirai models get NAME` downloads the files and prints the name with its commit.
 
+To keep such a model as a TysirAI folder, save it:
+
+```python
+model.save_pretrained("vit")  # the graph; the weights stay in their repository
+model.save_pretrained("vit-full", full=True)  # with the weights: loads without network
+again = tysirai.load("file://vit-full")
+```
+
+The command is `tysirai models save NAME FOLDER`, with `--full` and `--task`. Both forms check the
+SHA-256 of the weights when they load. A model from a local folder is always saved with its weights.
+The folder has a draft card, `tysirai_card.draft.yaml`, with the repository, the commit and the
+license, and `unknown` for the rest. A folder with a draft cannot be published: complete the card
+(the task is that of the graph, `model.document.task`, set before you save) and rename it to
+`tysirai_card.yaml`.
+
 ## Next
 
 - [Training](../guides/training.md): train a model from a recipe.

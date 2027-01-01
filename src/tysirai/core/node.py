@@ -112,6 +112,11 @@ class Node(nn.Module):
         """Read the files that `save_files` wrote, after the weights. Their checksums are checked
         before. Read them whole: the folder can be a temporary one."""
 
+    def with_weights(self) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
+        """For a node that `fetches`: the arguments to change so that its weights are in the model
+        folder, and its state with them. A node that cannot do it is an error."""
+        raise ValueError("this node reads its files from their repository: save without full=True")
+
     def forward(self, **inputs: Any) -> dict[str, Any]:  # pragma: no cover - abstract
         raise NotImplementedError
 

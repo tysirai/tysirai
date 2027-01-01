@@ -46,7 +46,8 @@ WEIGHTS_NAME = "model.safetensors"
 META_NAME = "tysirai.json"
 OUR_FILES = frozenset(
     {CONFIG_NAME, WEIGHTS_NAME, META_NAME, "generation.json", "layers.json", "license",
-     "manifest.json", "readme.md", "training.json", "tysirai_card.yaml"}
+     "manifest.json", "readme.md", "training.json", "tysirai_card.yaml",
+     "tysirai_card.draft.yaml"}
 )  # fmt: skip
 """Names in a model folder that no node can take, in lower case."""
 _TORCH_CLASS = re.compile(r"torch\.nn\.[A-Z][A-Za-z0-9]*")
@@ -106,6 +107,9 @@ class GraphModel(nn.Module):
         """The build of the model (`torch`, `onnx`, ...), set by `tysirai.load`."""
         self.generation: dict[str, Any] | None = None
         """`generation.json` of a generative model, for `tysirai.sample`; set by `tysirai.load`."""
+        self.outside: dict[str, Any] | None = None
+        """For a model of another library: its `host`, `repository`, `commit` and `license`, for the
+        draft card of a saved folder; set by `tysirai.load`."""
 
     @property
     def document(self) -> GraphDocument:
@@ -136,14 +140,38 @@ class GraphModel(nn.Module):
                 doc.nodes[name].type = bound.node_type.name
         return doc.to_json()
 
-    def save_pretrained(self, path: str | Path) -> Path:
+    def _with_weights(self) -> GraphModel:
+        """This model with the weights that its nodes read from a repository inside the graph."""
+        doc, states = self.document.model_copy(deep=True), {}
+        for name in self.executor.keys:
+            node = self.executor.node(name)
+            states[name] = node.state_dict()
+            if getattr(node, "fetches", False):
+                try:
+                    changed, states[name] = node.with_weights()
+                except ValueError as exc:
+                    raise ValueError(f"nodes.{name}: {exc}") from exc
+                doc.nodes[name].args |= changed
+        made = GraphModel(doc)
+        for name, state in states.items():
+            made.executor.node(name).load_state_dict(state)
+        return made
+
+    def save_pretrained(self, path: str | Path, *, full: bool = False) -> Path:
         """Write `config.json`, `model.safetensors`, the files of the nodes and `tysirai.json`
-        into `path`."""
+        into `path`.
+
+        A model of another library is saved with its repository, its commit and the SHA-256 of its
+        files, and reads its weights from there. With `full`, the weights are in the folder too, so
+        it loads without network. Both get a draft card, `tysirai_card.draft.yaml`."""
+        if self.outside is not None and self.outside["repository"] is None:
+            full = True  # from a local folder, which another computer does not have
+        source = self._with_weights() if full else self
         folder = Path(path)
         folder.mkdir(parents=True, exist_ok=True)
         extra = self._save_node_files(folder)
-        (folder / CONFIG_NAME).write_text(self._pinned_json(), encoding="utf-8", newline="\n")
-        save_model(self.executor, str(folder / WEIGHTS_NAME))
+        (folder / CONFIG_NAME).write_text(source._pinned_json(), encoding="utf-8", newline="\n")
+        save_model(source.executor, str(folder / WEIGHTS_NAME))
         meta = {
             "framework": "tysirai",
             "framework_version": _framework_version(),
@@ -154,6 +182,10 @@ class GraphModel(nn.Module):
         (folder / META_NAME).write_text(
             json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
+        if self.outside is not None:
+            from tysirai.models.outside import write_draft
+
+            write_draft(folder, self.outside)
         return folder
 
     def _save_node_files(self, folder: Path) -> list[str]:
@@ -239,7 +271,14 @@ class GraphModel(nn.Module):
             raise IntegrityError(
                 f"node types {resolved} do not match the types recorded at save time {recorded}"
             )
-        load_model(model.executor, str(folder / WEIGHTS_NAME), strict=strict)
+        try:
+            load_model(model.executor, str(folder / WEIGHTS_NAME), strict=strict)
+        except RuntimeError as exc:
+            nodes = [model.executor.node(name) for name in model.executor.keys]
+            hints = [h for n in nodes if (h := getattr(n, "version_hint", None))]
+            if not hints:
+                raise
+            raise RuntimeError(f"{exc}\n{'; '.join(hints)}") from exc
         for name in model.executor.keys:
             model.executor.node(name).load_files(folder)
         model.overrides = dict(overrides or {})
