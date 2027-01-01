@@ -16,11 +16,18 @@ The user gives a mapping when the names differ, or `same-order` when the model h
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Final, Literal
+from importlib.metadata import version
+from typing import TYPE_CHECKING, Any, Final, Literal
 
-__all__ = ["SAME_ORDER", "ClassesError", "Match", "match_classes"]
+if TYPE_CHECKING:
+    from tysirai.core.model import GraphModel
+    from tysirai.eval.protocol import Protocol
+
+__all__ = ["SAME_ORDER", "ClassesError", "Match", "match_classes", "match_model", "source_of"]
+
+Given = Mapping[str, str | int] | str
 
 SAME_ORDER: Final = "same-order"
 SHOWN = 10
@@ -42,6 +49,20 @@ class Match:
     """Classes of the protocol whose name did not decide."""
     left_out: int = 0
     """Classes of the model that the protocol does not have."""
+
+    @property
+    def size(self) -> int:
+        """The number of classes of the model."""
+        return len(self.order) + self.left_out
+
+    def record(self, given: Given | None) -> dict[str, Any]:
+        """What a run records, with the mapping as the user gave it."""
+        return {
+            "matched": self.matched,
+            "by_number": list(self.by_number),
+            "left_out": self.left_out,
+            **({"mapping": dict(given)} if isinstance(given, Mapping) else {}),
+        }
 
 
 def _plain(name: str) -> str:
@@ -103,7 +124,7 @@ def match_classes(
     classes: Sequence[str],
     names: Sequence[str] | None,
     size: int,
-    given: Mapping[str, str | int] | str | None = None,
+    given: Given | None = None,
 ) -> Match:
     """Match the `classes` of a protocol with a model that gives `size` scores, with its `names`
     in their order if it has any. `given` is the mapping of the user, from the class of the
@@ -171,3 +192,52 @@ def _same_order(classes: Sequence[str], names: Sequence[str] | None, size: int) 
             f"{SAME_ORDER}: the names of the model show another order, for {_listed(other)}"
         )
     return Match(tuple(range(size)), SAME_ORDER)
+
+
+def source_of(model: GraphModel) -> dict[str, Any] | None:
+    """Where the network of a model of another library comes from, with the library and its
+    installed version; None for a model of TysirAI."""
+    for key in model.executor.keys:
+        node = model.executor.node(key)
+        source, library = getattr(node, "source", None), getattr(node, "library", None)
+        if isinstance(source, dict) and isinstance(library, str):
+            return {**source, "library": library, "version": version(library)}
+    return None
+
+
+def match_model(
+    model: GraphModel, protocol: Protocol, given: Given | None, say: Callable[[str], None]
+) -> Match | None:
+    """Match the classes of a model of another library with those of the protocol, before the
+    first image. None for other models, whose graph has the order of the protocol."""
+    named = [k for k in model.executor.keys if hasattr(model.executor.node(k), "class_names")]
+    scores = str(model.document.outputs.get(protocol.prediction, "")).partition(":")[0]
+    if scores not in named:
+        if given is not None:
+            raise ClassesError(
+                "classes: only for a model of another library whose own classes are scored"
+            )
+        if named:
+            say(f"note: the classes of {', '.join(named)} are not compared with the protocol")
+        return None
+    section = protocol.multiclass or protocol.multilabel
+    if section is None:
+        raise ClassesError(
+            f"{protocol.ref}: a classifier of another library is scored on single-label and "
+            f"multi-label protocols, and this one is {protocol.family}"
+        )
+    node: Any = model.executor.node(scores)
+    names = node.class_names
+    size = node.resolve_sizes(model.document.nodes[scores].args).get("C")
+    if size is None:
+        raise ClassesError("the settings of the model do not say how many classes it has")
+    found = match_classes(section.classes, names, size, given)
+    if found.matched == SAME_ORDER:
+        say("the classes of the model have the order of the protocol, as given by `classes`")
+    elif found.order != tuple(range(size)):
+        say("the classes of the model are matched by name and put in the order of the protocol")
+    if found.by_number:
+        say(f"classes with one name, told apart by their number: {_listed(found.by_number)}")
+    if found.left_out:
+        say(f"{found.left_out} classes of the model are left out; no other score changes")
+    return found

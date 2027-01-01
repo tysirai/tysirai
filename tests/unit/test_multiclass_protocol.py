@@ -24,6 +24,7 @@ from tysirai.eval.metrics.multiclass import (
     fill_missing,
     multiclass_scores,
     score_multiclass,
+    whole_softmax,
 )
 from tysirai.eval.protocol import Protocol, ProtocolError
 from tysirai.hosts.integrity import sha256_file
@@ -135,6 +136,10 @@ def test_two_classes_use_the_column_of_class_1(monkeypatch: pytest.MonkeyPatch) 
 def test_scores_refuse_logits_and_skip_failures() -> None:
     with pytest.raises(ValueError, match="not probabilities"):
         multiclass_scores(np.array([[2.0, -1.0], [0.5, 0.1]]), np.array([0, 1]))
+    part = np.array([[0.5, 0.1], [0.2, 0.4]])  # a model with more classes than the protocol (#1162)
+    assert multiclass_scores(part, np.array([0, 1]), ["accuracy"]) == {"accuracy": 1.0}
+    with pytest.raises(ValueError, match="not probabilities"):  # but no model gives this itself
+        whole_softmax([None, [float("nan"), 0.0], *part.tolist()])
     with pytest.raises(ValueError, match="class numbers 0 to 1"):
         multiclass_scores(np.array([[0.5, 0.5]]), np.array([2]))
     with pytest.raises(ValueError, match="not fractions"):
@@ -411,6 +416,10 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     bad.write_text('{"dataset": [], "sample_id": "x", "prediction": null}\n'
                    '{"sample_id": "x", "prediction": "cat"}\n', encoding="utf-8")  # fmt: skip
     with pytest.raises(FileScoringError, match=r"dataset must be a text; line 2: prediction must"):
+        score_file(bad, spec, store=files_store, catalogs=[catalog])
+    bad.write_text("".join(json.dumps({"sample_id": r["sample_id"], "prediction": [0.1, 0.2, 0.3]})
+                           + "\n" for r in rows), encoding="utf-8")  # fmt: skip
+    with pytest.raises(ValueError, match="not probabilities"):
         score_file(bad, spec, store=files_store, catalogs=[catalog])
     bad.write_text("not json\n" * 30, encoding="utf-8")
     with pytest.raises(FileScoringError) as many:
