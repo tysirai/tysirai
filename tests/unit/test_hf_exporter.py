@@ -632,6 +632,9 @@ def test_a_training_record_adds_a_training_section(card: ModelCard) -> None:
     assert "momentum" not in body.split("## Training")[1].split("```json")[0]  # not used
     assert "300,000, batch 192" in body and "0.0693" in body and "`4608ae0`" in body
     assert "blob/4608ae041c5e27805eecda2375f3b9eb8e746e01/src/tysirai/packs/str/recipes/" in body
+    early = {"step": 1200, "of": 300000, "reason": "patience"}
+    ended = export_readme(card, None, {**record, "stopped_early": early})
+    assert "1,200 of 300,000 (stopped early: patience), batch 192" in ended
     record = _training_record(card)
     assert check_readme(text, card, record) == []
     assert check_readme(text.replace("\n", "\r\n"), card, record) == []  # CRLF as well
@@ -697,6 +700,8 @@ def test_an_epoch_recipe_and_its_sample_lists(card: ModelCard) -> None:
         {"code_commit": "4608ae0"},
         {"loss": {"final": 0.1}},
         {"schema": "training-record/0"},
+        {"stopped_early": {"step": "<b>", "of": 9, "reason": "patience"}},
+        {"stopped_early": {"step": 3, "of": 9, "reason": "a signal"}},
         {"recipe_file": "../outside.yaml"},
         {"loss": {"final": "low", "mean_last_1000": 0.1}},
         {"loss": [0.1]},

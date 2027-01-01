@@ -290,7 +290,7 @@ def test_the_runtime_section_of_a_stack_names_the_inlined_nodes(
     doc["nodes"]["drop"] = {"type": "torch.nn.Dropout", "args": {"p": 0.0},
                             "inputs": {"x": "head:age:score"}}  # fmt: skip
     doc["runtime"] = {"edges": {"drop:missing": {}}}  # an ordinary node, an unknown port
-    with pytest.raises(GraphError, match=r"runtime\.edges\.drop:missing.*not a graph input"):
+    with pytest.raises(GraphError, match=r"runtime\.edges\.drop:missing: node 'drop' has no"):
         compose(doc, slots={"detector": parts["det2"], "head": parts["head"]})
     doc["runtime"] = {"edges": {"det:nope": {}}, "nodes": {"head": {"p": 1}}}
     with pytest.raises(GraphError) as error:

@@ -33,7 +33,7 @@ Unknown fields are errors. Names of inputs and nodes use letters, digits and `_`
 | `text` | `Text(B)`, tag `text` |
 | `time` | `Tensor(B)`: one time per row, of a generative model |
 
-Packages can add types with `tysirai.core.graph.register_input_type`.
+Packages can add types with `tysirai.core.graph.register_input_type(name, port, unit=None)`. A name that is taken by another type is refused.
 
 ## 3. Node entries
 
@@ -66,8 +66,9 @@ Node classes declare their ports; the document only binds them.
 - Two ports can be bound when the kinds match, the ranks match (`...` matches any rank),
   dimensions known on both sides are equal, dtypes agree, and the tag required by the consumer
   is the tag of the producer.
-- `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`. Units
-  must match on every binding; only `split` and `merge` nodes change them. A node that declares
+- `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`, and the
+  units that a package adds with `tysirai.core.types.register_unit(name)`, before the node
+  classes and input types that use them. Units must match on every binding; only `split` and `merge` nodes change them. A node that declares
   no unit takes the unit of its inputs, and the inputs of every node must have the same unit:
   a per-face value cannot feed a per-image input. A node that reads child rows beside inputs
   of their parent items names those in `item_inputs` (`face.ByteTrack@1` reads the faces and
@@ -113,7 +114,8 @@ Node classes declare their ports; the document only binds them.
 It describes how a graph is served (devices, placement, link policies `FIFO`, `LIFO`,
 `CONSTANT`, `BATCH`, `BROADCAST`, taps). It never changes what the graph computes. Of it, the
 executors apply `placement` (Section 7.2) and the stream executor the link policies; the rest
-is read by later modes.
+is read by later modes. The names in `edges`, `taps`, `nodes` and `placement` are checked when
+the graph is built: an unknown node, component or port is an error.
 
 ### 7.1 The `stream` mode
 
@@ -194,8 +196,9 @@ recognition model on another:
 1. A key is a node, or a component of a stack: a component names all its inlined nodes
    (`<component>__<node>`, Section 9). The longest matching key wins.
 2. `Executor.place(placement, default)` moves each node to its device, and the nodes not named
-   to `default`. Before a placed node runs, its inputs are moved to its device (the transfer at
-   the link, also inside lists and dicts), in eager and stream mode alike. So the outputs are
+   to `default`. From then on the inputs of a placed node, and of every node with weights or
+   buffers, are moved to its device before it runs (the transfer at the link, also inside lists
+   and dicts), in eager and stream mode alike. So the outputs are
    those of one device, up to the numerics of each device.
 3. `tysirai run` applies the placement of the pipeline file and `--place NAME=DEVICE`, which
    overrides it; the other nodes run on `--device` ([pipelines](../guides/pipelines.md)).
@@ -330,7 +333,7 @@ run = tysirai.evaluate(model, protocol)  # the true boxes of the samples in plac
 ```
 
 1. Only a slot value asks for an oracle: a graph node whose own `source` starts with `oracle:` is opened as any other source.
-2. The outputs of the oracle have the port types of the same outputs of the default component of the slot, which is opened for them; the rest of the stack is checked as before. Every output of the component that the stack reads must be given a field.
+2. The outputs of the oracle have the port types of the same outputs of the default component of the slot. Only the graph of that component is read, not its weights. The rest of the stack is checked as before. Every output of the component that the stack reads must be given a field.
 3. The values are the fields of the evaluation samples (`box` above), which the dataset card declares as layers. The evaluator gives each model call the fields of its samples; a protocol with a dataset without a field the oracles read is refused before any dataset is scored. The values go to the thread that selected them: a call of the same model instance from another thread during the evaluation fails instead of taking them.
 4. Out of an evaluation an oracle has no values, and the run fails. Verification protocols do not support oracles yet.
 5. Only the caller chooses an oracle: `compose` records the nodes its slots replaced (`GraphModel.oracle_nodes`), and the evaluator refuses a graph with any other oracle node (a published graph cannot ask for the ground truth). An oracle reads no input, so it cannot replace an output that has a unit (per face, for example). The run records the fields it gave (`oracles`), and leaderboards never rank such a run.

@@ -7,8 +7,10 @@ from typing import ClassVar
 import pytest
 
 from tysirai.core.graph import Graph, GraphError, validate
+from tysirai.core.model import override_args
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
+from tysirai.core.schema import load_document
 from tysirai.core.types import Port, Tensor
 
 
@@ -196,3 +198,39 @@ def test_an_input_type_of_a_pack_is_known_in_a_fresh_process() -> None:
     )
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"
+
+
+def test_a_missing_argument_is_found_before_the_build(classifier_doc: dict) -> None:
+    del classifier_doc["nodes"]["proj"]["args"]["in_features"]
+    (problem,) = validate(classifier_doc)
+    assert problem.startswith("nodes.proj.args: ") and "'in_features'" in problem
+
+
+def test_the_names_of_the_runtime_section_are_checked(classifier_doc: dict) -> None:
+    classifier_doc["runtime"] = {
+        "placement": {"proj": "cpu"},
+        "edges": {"x": {}, "proj:out": {}},
+        "nodes": {"proj": {}},
+        "taps": ["proj:out"],
+    }
+    assert validate(classifier_doc) == []
+    classifier_doc["runtime"] = {
+        "placement": {"pro": "cpu"},
+        "edges": {"y": {}, "proj:nope": {}},
+        "nodes": {"nope": {}},
+        "taps": ["nope:out"],
+    }
+    problems = validate(classifier_doc)
+    assert [p.partition(": ")[0] for p in problems] == [
+        "runtime.edges.y", "runtime.edges.proj:nope", "runtime.taps.0", "runtime.nodes.nope",
+        "runtime.placement.pro",
+    ]  # fmt: skip
+
+
+def test_an_override_must_be_json(classifier_doc: dict) -> None:
+    doc = load_document(classifier_doc)
+    assert override_args(doc, {"proj.bias": False}).nodes["proj"].args["bias"] is False
+    with pytest.raises(ValueError, match=r"override 'proj\.bias'.*cannot be saved as JSON"):
+        override_args(doc, {"proj.bias": {1, 2}})
+    with pytest.raises(ValueError, match=r"override .*cannot be saved as JSON"):
+        override_args(doc, {"proj.bias": [float("nan")]})

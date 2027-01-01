@@ -471,6 +471,14 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
         used += f"; {', '.join(map(_code, g.nodes))}: lr x {g.lr_scale}{layers}"
     data = ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in recipe.data.train)
     length = f"{recipe.steps:,}" if recipe.steps else f"{recipe.epochs} epochs"
+    if (early := record.get("stopped_early")) is not None:
+        if (
+            not isinstance(early, dict)
+            or not all(type(early.get(k)) is int for k in ("step", "of"))
+            or early.get("reason") not in ("patience", "target")
+        ):
+            raise ValueError(f"{TRAINING_NAME}: stopped_early needs step, of and a known reason")
+        length = f"{early['step']:,} of {early['of']:,} (stopped early: {early['reason']})"
     size = recipe.data.resize
     targets = "only those the decoder can read" if recipe.data.filter_targets else "all"
     if recipe.objective is not None:

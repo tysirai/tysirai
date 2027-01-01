@@ -45,8 +45,15 @@ _INPUT_TYPES: dict[str, tuple[Port, str | None]] = {
 
 
 def register_input_type(name: str, port: Port, unit: str | None = None) -> None:
-    """Add a graph input type, usable in the `inputs` section of a document."""
+    """Add a graph input type, usable in the `inputs` section of a document. A name that is
+    taken by another type is refused; the same type can be registered again."""
     check_unit(unit)
+    known = _INPUT_TYPES.get(name)
+    if known is not None and known != (port, unit):
+        raise ValueError(
+            f"the input type {name!r} is registered as {known[0].describe()} with the unit "
+            f"{known[1]!r}, and not as {port.describe()} with the unit {unit!r}"
+        )
     _INPUT_TYPES[name] = (port, unit)
 
 
@@ -320,13 +327,15 @@ class _Builder:
                 hint = f"; did you mean {close[0]!r}?" if close else ""
                 self.err(
                     f"inputs.{name}: unknown input type {kind!r}{hint}; "
-                    f"known: {sorted(_INPUT_TYPES)}"
+                    f"known: {sorted(_INPUT_TYPES)}; a type of another package is known when "
+                    "that package is installed"
                 )
         self._resolve_nodes()
         order = self._order()
         consumers = self._bind(order)
         self._check_outputs()
         self._check_params()
+        self._check_runtime()
         if self.errors:
             raise GraphError(self.errors)
         return Graph(self.doc, self.nodes, order, consumers, dict(self.units))
@@ -345,7 +354,7 @@ class _Builder:
                 self.err(f"nodes.{name}.type: {exc}")
                 continue
             try:  # the arguments must fit the constructor; nothing is built here
-                inspect.signature(ntype.target).bind_partial(**spec.args)
+                inspect.signature(ntype.target).bind(**spec.args)
             except TypeError as exc:
                 self.err(f"nodes.{name}.args: {exc}")
                 continue
@@ -361,6 +370,23 @@ class _Builder:
                 self.err(f"nodes.{name}.args: {exc}")
                 continue
             self.nodes[name] = bound
+
+    def _check_runtime(self) -> None:
+        """The names in `runtime`: `edges` and `taps` have producer keys, `nodes` has nodes, and
+        `placement` has nodes or components of a stack (`<component>__<node>`)."""
+        runtime = self.doc.runtime
+        if runtime is None:
+            return
+        for key in runtime.edges:
+            self._source(key, f"runtime.edges.{key}")
+        for i, key in enumerate(runtime.taps):
+            self._source(key, f"runtime.taps.{i}")
+        for name in runtime.nodes:
+            if name not in self.doc.nodes:
+                self.err(f"runtime.nodes.{name}: unknown node {name!r}")
+        for name in runtime.placement:
+            if not any(n == name or n.startswith(f"{name}__") for n in self.doc.nodes):
+                self.err(f"runtime.placement.{name}: no node or component named {name!r}")
 
     def _source(self, ref: str, where: str) -> tuple[Port, str | None, dict[str, int]] | None:
         if ":" not in ref:
