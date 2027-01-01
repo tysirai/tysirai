@@ -27,8 +27,8 @@ class ExportedNetwork(Node):
     """A network in a file: one tensor in, one or more out, on the CPU.
 
     `file` is its path in the model folder and `input` the name of its input. `outputs` gives for
-    each output port the `name` in the file, and the `dims` after the batch, the `dtype` and the
-    `semantic` tag of the port that it stands for.
+    each output port the `name` in the file, and the `dims` after the batch, the `dtype`, the
+    `semantic` tag and `optional` of the port that it stands for.
     """
 
     inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", ELLIPSIS)}
@@ -49,7 +49,11 @@ class ExportedNetwork(Node):
         ports: dict[str, Port] = {}
         for port, o in given.items():
             ports[port] = Tensor(
-                "B", *o.get("dims", ()), dtype=o.get("dtype"), semantic=o.get("semantic")
+                "B",
+                *o.get("dims", ()),
+                dtype=o.get("dtype"),
+                semantic=o.get("semantic"),
+                optional=o.get("optional", False),
             )
         return ports
 

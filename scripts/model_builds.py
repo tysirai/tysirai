@@ -55,7 +55,10 @@ def converted(model: GraphModel, made: ExportResult, kind: str) -> GraphModel:
         node, _, port = out["from"].partition(":")
         port = port if port not in ports else f"{node}_{port}"
         was = model.graph.output_port(out["from"])  # the same port, so the same interface
-        about_port = {"dims": list(was.dims[1:]), "dtype": was.dtype, "semantic": was.semantic}
+        about_port = {
+            "dims": list(was.dims[1:]), "dtype": was.dtype, "semantic": was.semantic,
+            "optional": was.optional,
+        }  # fmt: skip
         ports[port] = {"name": out["name"], **{k: v for k, v in about_port.items() if v}}
         renamed[out["from"]] = f"{name}:{port}"
     for spec in nodes.values():
