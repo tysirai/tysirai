@@ -8,7 +8,7 @@ generated from it.
 
 | Field | Content |
 |---|---|
-| `card` | Card schema version, `model-card/3`. A `model-card/2` card (without `taxonomy`) is read as `/3`, and `check_card` derives its record from the graph, so published models are not published again. A `model-card/1` card (without `model_type` and `external` either) is read the same way, with their defaults. |
+| `card` | Card schema version: `model-card/3`, or `model-card/4` for a model with several builds (Section 2.1). A `model-card/2` card (without `taxonomy`) is read as `/3`, and `check_card` derives its record from the graph, so published models are not published again. A `model-card/1` card (without `model_type` and `external` either) is read the same way, with their defaults. |
 | `name`, `version` | Logical name `org/name` and frozen version `v1`, `v2`, ... |
 | `kind` | `hosted` (the weights are in the repository) or `rebuild` (they are produced locally). |
 | `task` | Task of the graph, for example `str/recognition`. |
@@ -87,6 +87,55 @@ taxonomy:
   roles: {}
 ```
 
+### 2.1 A model with several builds
+
+A model can have one folder per framework or format, with the same weights:
+
+```text
+CRNN-STR/
+├── tysirai_card.yaml
+├── fidelity/          # shared by all builds
+└── backends/
+    ├── torch/         # config.json, model.safetensors, tysirai.json
+    └── onnx/
+```
+
+Its card has the format `model-card/4`:
+
+```yaml
+card: model-card/4
+name: tysirai/toy
+version: v2
+default_backend: torch
+backends:
+  torch:
+    kind: hosted
+    files:
+      config.json: <sha256>
+      model.safetensors: <sha256>
+      tysirai.json: <sha256>
+  onnx:
+    kind: hosted
+    made_from: torch
+    files:
+      config.json: <sha256>
+      model.safetensors: <sha256>
+      model.onnx: <sha256>
+      tysirai.json: <sha256>
+    max_abs_diff:
+      head:logits: 3.1e-07
+files:                 # shared by all builds
+  fidelity/inputs.safetensors: <sha256>
+```
+
+1. The names are `torch`, `jax`, `tensorflow`, `keras`, `onnx` and `tflite`. `kind`, `files` and `rebuild` are given per build, and the paths in them start at the folder of the build.
+2. `made_from` is the build that a converted one comes from, and `max_abs_diff` the largest difference of each output of its network on the fidelity set.
+3. Every build has the task, the inputs and the outputs of the card, and passes the same fidelity set.
+4. `layers: {made: false, reason: ...}` says why a build has no list of its layers.
+5. `tysirai.load(name)` takes the build of `default_backend`, and `tysirai.load(name, backend="onnx")` another one. On the command line, `tysirai models get`, `models check`, `evaluate` and `run` have `--backend`. Only the build that is used is downloaded; a run of another build than `torch` is a run of its own.
+6. A card of the format 3 is read as one PyTorch build with its files at the root. Published models do not change, and a model with one build at the root is still written in this format.
+7. TysirAI 0.1.9 and older cannot read the format 4.
+
 ## 3. Make and check a card
 
 ```python
@@ -154,6 +203,11 @@ at a fixed tag, or texts. `EXAMPLES` in `tysirai.hosts.exporters.huggingface` na
 and name of the model, and `EXAMPLE_LOADERS` gives the code that reads a file by the type of the
 input. A model without an entry gets the call alone. `scripts/example_pages.py` puts the example on
 pages that are already published.
+
+A page can show what a run of its example gave, in a section `### Output` after the example, with
+the version of `tysirai`. `scripts/example_pages.py --outputs FOLDER` puts it there. A page that is
+generated again keeps the section while its example stays the same, and loses it with a new model
+version, which has to be run again.
 
 An input whose name is not a Python identifier is passed as `**{"name": x0}`. Then the body
 lists the interface, the lineage, the licenses, the notes (a `## Notes` section, when the card

@@ -111,9 +111,33 @@ function groupTitle(group) {
   return (space().groupTitles || {})[group] || group;
 }
 
+/** The median probability that the counted answers of a VLM hold, per dataset (`answer_mass`);
+ * null: the run did not record it. */
+function masses(row) {
+  return Object.values(row.answer_mass || {}).map((m) => (m ? m.median : null));
+}
+
+function lowMass(row) {
+  return masses(row).some((m) => m !== null && m < 0.5);
+}
+
+function massCell(row) {
+  const known = masses(row).filter((m) => m !== null);
+  if (!known.length) return { text: row.answer_mass ? "not recorded" : "" };
+  const low = Math.min(...known);  // of several datasets, the lowest
+  return { text: low < 0.001 ? "< 0.1" : (100 * low).toFixed(1), value: low };
+}
+
 function modelCell(row) {
-  const mark = row.test_overlap ? " \u2020" : "";  // dagger: may be trained on test images
+  const mark = (row.test_overlap ? " \u2020" : "")  // dagger: may be trained on test images
+    + (lowMass(row) ? " \u2021" : "");  // double dagger: seldom starts with a counted answer
   return { text: row.model.split("/").pop() + mark, href: `${HUB}/${row.model}` };
+}
+
+/** What the encoder of a row sees of an image (`input`, read from its graph). */
+function inputCell(row) {
+  if (!row.input) return { text: "" };
+  return { text: `${row.input.pixels} px, ${row.input.view}`, value: row.input.pixels };
 }
 
 /** The training datasets of a row (`training` of board rows built since #318), and that TysirAI
@@ -293,14 +317,16 @@ function table(board, rows, everyDataset) {
   const typed = rows.some((r) => r.type !== undefined);
   const trained = rows.some((r) => r.training !== undefined);
   const made = rows.some((r) => r.made_with !== undefined);
-  const { metric, primaryTitle, averageColumns } = space();
+  const asked = rows.some((r) => r.answer_mass !== undefined);
+  const { metric, primaryTitle, averageColumns, showInput } = space();
+  const sized = showInput && rows.some((r) => r.input);
   const headers = [
-    "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []), primaryTitle,
-    ...(ci ? [ci] : []),
+    "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []),
+    ...(sized ? ["Input"] : []), primaryTitle, ...(ci ? [ci] : []),
     ...groups.map(groupTitle), ...datasets,
     ...averageColumns.map((c) => c.title), "Parameters (M)", "GFLOPs", "Size (MB)", "Year",
     "Paper", "License", ...(trained ? ["Training data"] : []),
-    ...(made ? ["Made with"] : []),
+    ...(asked ? ["Counted answers (%)"] : []), ...(made ? ["Made with"] : []),
   ];
   const cells = rows.map((r) => {
     const c = r.complexity || {};
@@ -310,6 +336,7 @@ function table(board, rows, everyDataset) {
       ...(ci ? [{ text: group === null ? "" : String(group), value: group ?? undefined }] : []),
       modelCell(r),
       ...(typed ? [{ text: typeTitle(typeOf(r)) }] : []),
+      ...(sized ? [inputCell(r)] : []),
       num(asShown(r.primary)),
       ...(ci ? [ciCell(r)] : []),
       ...groups.map((g) => num(asShown((r.groups[g] || {})[metric]))),
@@ -322,6 +349,7 @@ function table(board, rows, everyDataset) {
       paperCell(r),
       { text: (r.licenses || {}).weights || "" },
       ...(trained ? [trainingCell(r)] : []),
+      ...(asked ? [massCell(r)] : []),
       ...(made ? [madeWithCell(r)] : []),
     ];
   });
@@ -398,6 +426,37 @@ function groupTable(rows, dataset, grouping) {
   const layer = grouping === AGE_GROUPS ? null : grouping.slice("layer:".length);
   const shown = (space().layerValueNames || {})[layer] || {};
   return { headers: ["Model", ...names.map((g) => shown[g] || g)], rows: cells };
+}
+
+/** The colors of the error curves (style.css): more could not be told apart. */
+const CURVE_COLORS = 8;
+
+/** The error of the models on the 5%, 10%, ... 100% of a test set that they are surest of
+ * (`error_at_coverage`, #965), in percent, for the `rows` that have it. `slot` is the color: 1 to
+ * 8 for the first rows of `all`, the whole board, so a filter changes no color; 0 for the rest. */
+function errorCurves(all, rows, dataset) {
+  const errors = (r) => (r.datasets[dataset] || {}).error_at_coverage || [];
+  const colored = all.filter((r) => errors(r).length).slice(0, CURVE_COLORS);
+  return rows.filter((r) => errors(r).length).map((r) => ({
+    model: modelCell(r).text,
+    cell: modelCell(r),
+    slot: colored.indexOf(r) + 1,
+    points: errors(r).map((e, i, own) => ({ x: Math.round((100 * (i + 1)) / own.length), y: pct(e) })),
+  }));
+}
+
+/** Every second value of the curves (10%, 20%, ...), a row per model. */
+function curveTable(curves) {
+  const kept = (c) => c.points.filter((_, i) => i % 2 === 1);
+  return {
+    headers: ["Model", ...(curves.length ? kept(curves[0]).map((p) => `${p.x}%`) : [])],
+    rows: curves.map((c) => [c.cell, ...kept(c).map((p) => num(p.y))]),
+  };
+}
+
+/** The step of an axis from 0 to `max` percent with at most five steps. */
+function tickStep(max) {
+  return [1, 2, 5, 10].find((s) => max / s <= 5) || 20;
 }
 
 const X_AXES = {
@@ -531,7 +590,8 @@ const ASCENDING = ["Rank", "Group", "Board rank", "Read right by", "Answered rig
 const Board = {
   space, LIVE, ALL, X_AXES, AGE_GROUPS, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
-  families, regimes, filterRows, table, datasetTable, groupings, groupTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
+  families, regimes, filterRows, table, datasetTable, groupings, groupTable,
+  errorCurves, curveTable, tickStep, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
   datasetsTable, protocolRefs, asShown, readByTable, hardestTable, sampleTable, errorsTable, confusionTable,
 };
 

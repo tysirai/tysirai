@@ -37,6 +37,7 @@ ENDPOINTS = {
     "search": "GET /api/search",
     "literature": "GET /api/literature",
     "data list": "GET /api/datasets",
+    "data show": "GET /api/datasets/{name:path}",
     "runs list": "GET /api/runs",
     "catalog status": "GET /api/catalog",
 }
@@ -44,13 +45,23 @@ JOBS = {  # long commands: jobs (POST /api/jobs/{kind})
     "evaluate": "evaluate", "benchmark-latency": "benchmark_latency", "export": "export",
     "train": "train", "sample": "sample", "run": "run", "doctor": "doctor",
     "models get": "models_get",
-    "models rebuild": "models_rebuild", "models check": "models_check", "data scan": "data_scan",
+    "models rebuild": "models_rebuild", "models save": "models_save",
+    "models check": "models_check", "data scan": "data_scan",
     "data make": "data_make", "data overlap": "data_overlap",
-    "runs merge": "runs_merge", "runs score": "runs_score", "catalog refresh": "catalog_refresh",
+    "data audit": "data_audit",
+    "data download": "data_download", "data extract": "data_extract",
+    "data prepare": "data_prepare", "data init": "data_init", "data folds": "data_folds",
+    "runs folds": "runs_folds", "evaluate-suite": "evaluate_suite",
+    "protocol check": "protocol_check",
+    "protocol export": "protocol_export", "protocol import": "protocol_import",
+    "runs merge": "runs_merge", "runs score": "runs_score",
+    "runs combine": "runs_combine", "catalog refresh": "catalog_refresh",
     "leaderboard build": "leaderboard_build", "report": "report", "compare": "compare",
     "score": "score_file", "sweep": "sweep", "evaluate-checkpoints": "evaluate_checkpoints",
 }  # fmt: skip
 LAUNCHERS = {"mcp", "runs show", "api", "ui"}
+BY_HAND = {"data publish"}
+"""What sends data to others is only for a person at the command line."""
 
 
 @pytest.fixture
@@ -68,7 +79,7 @@ def commands(group: typer.Typer, prefix: str = "") -> set[str]:
 
 def test_every_command_has_its_place() -> None:
     every = commands(cli)
-    placed = set(ENDPOINTS) | set(JOBS) | LAUNCHERS
+    placed = set(ENDPOINTS) | set(JOBS) | LAUNCHERS | BY_HAND
     assert every - placed == set(), "a command without an endpoint, a job or a launcher"
     assert placed - every == set(), "a place for a command that is gone"
 
@@ -133,11 +144,52 @@ def test_the_page_link_sets_a_cookie(client: TestClient) -> None:
     assert bare.get("/api/runs").status_code == 200  # the cookie stands for the header
 
 
+@pytest.mark.parametrize(
+    ("origin", "status"),
+    [
+        ("http://testserver", 200),
+        (None, 403),
+        ("null", 403),
+        ("http://testserver:9000", 403),
+        ("http://127.0.0.1", 403),
+        ("http://testserver.example.org", 403),
+        ("http://[", 403),
+    ],
+)
+def test_the_cookie_is_for_the_page_of_the_server(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, origin: str | None, status: int
+) -> None:
+    from tysirai import jobs
+
+    calls: list[str] = []
+    monkeypatch.setattr(jobs, "cancel", lambda job: calls.append(job) or {})
+    bare = TestClient(client.app, cookies={COOKIE: TOKEN})
+    headers = {} if origin is None else {"Origin": origin}
+    assert bare.delete("/api/jobs/one", headers=headers).status_code == status
+    assert calls == ["one"] * (status == 200)
+    answer = bare.post("/api/jobs/none", headers=headers)  # no body and no type
+    assert (answer.status_code == 403) is (status == 403)
+    assert bare.get("/api/runs", headers=headers).status_code == 200  # changes nothing
+    program = TestClient(client.app, headers={"Authorization": f"Bearer {TOKEN}"})
+    assert program.delete("/api/jobs/two", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize("kind", [None, "text/plain", "application/x-www-form-urlencoded"])
+def test_a_body_is_json(client: TestClient, kind: str | None) -> None:
+    headers = {} if kind is None else {"Content-Type": kind}
+    answer = client.post("/api/jobs/doctor", content=b"{}", headers=headers)
+    assert answer.status_code == 415 and "application/json" in answer.json()["error"]
+    headers = {"Content-Type": "Application/JSON; charset=utf-8"}
+    assert client.post("/api/jobs/none", content=b"{}", headers=headers).status_code != 415
+
+
 def test_answers_equal_the_service_functions(client: TestClient) -> None:
     assert client.get("/api/runs").json() == service.runs_list()
     filtered = client.get("/api/runs", params={"dataset": "lab/Absent", "outdated": "true"})
     assert filtered.status_code == 200 and all("error" in r for r in filtered.json())
     assert client.get("/api/datasets").json() == service.data_list()
+    dataset = service.data_list()[0]["name"]
+    assert client.get(f"/api/datasets/{dataset}").json() == service.data_show(dataset)
     assert client.get("/api/search", params={"kind": "board"}).json() == service.search(
         kind="board"
     )
@@ -153,6 +205,7 @@ def test_errors_have_their_status(client: TestClient) -> None:
     assert client.get("/api/runs/0123456789abcdef").status_code == 404
     assert client.get("/api/boards/no-such-board").status_code == 404
     assert client.get("/api/items/no/such@v1").status_code == 404
+    assert client.get("/api/datasets/no/such@v1").status_code == 404
     assert client.get("/api/boards/..%2Fsecret.yaml").status_code in (400, 404)
     named = client.get("/api/boards/str.yaml")  # a file name, not a catalog name
     assert named.status_code == 400 and "catalog name" in named.json()["error"]

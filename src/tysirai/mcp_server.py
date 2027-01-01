@@ -170,16 +170,20 @@ class Tools:
             return {**item, "notice": _CARD_NOTICE}
         folder, pinned = self._model_folder(name)
         from tysirai.core.schema.graph import load_document
-        from tysirai.models.cards import CARD_NAME, ModelCard
+        from tysirai.models.cards import build_folder, folder_card
 
-        card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
-        slots = graph_slots(_trusted_graph(load_document(folder / CONFIG_NAME)))
+        card = folder_card(folder)
+        config = build_folder(folder, card) / CONFIG_NAME
+        slots = graph_slots(_trusted_graph(load_document(config)))
         return {
             "kind": "model",
             "name": pinned,
             "card": None
             if card is None
-            else card.model_dump(mode="json", exclude={"files", "fidelity"}),
+            else card.model_dump(
+                mode="json",
+                exclude={"files": True, "fidelity": True, "backends": {"__all__": {"files"}}},
+            ),
             "ports": [asdict(s) for s in slots],
             "notice": _CARD_NOTICE,
         }
@@ -201,12 +205,13 @@ class Tools:
 
     # --- run -------------------------------------------------------------------------------
 
-    def run(self, model: str, files: list[str]) -> dict[str, Any]:
-        """Run a pinned model on image files; one result per file, and the provenance."""
+    def run(self, model: str, files: list[str], backend: str | None = None) -> dict[str, Any]:
+        """Run a pinned model, or its build `backend`, on image files; one result per file, and
+        the provenance."""
         if not files:
             raise ToolError("files: give at least one image file")
         paths = [self._file(f) for f in files]
-        graph_model, card, pinned, lock = self._model(model)
+        graph_model, card, pinned, lock = self._model(model, backend)
         inputs = [s for s in graph_slots(graph_model.graph) if s.kind == "In"]
         if len(inputs) != 1 or inputs[0].type != "image":
             ports = ", ".join(f"{s.name}: {s.type}" for s in inputs)
@@ -257,7 +262,7 @@ class Tools:
         document, with `slots` filled by pinned models or model folders under the roots. A
         valid stack is kept as `stack:<server>-N` for `run`; its ports and its components (with
         their licenses) are returned. An invalid one gives its errors."""
-        from tysirai.api import load
+        from tysirai.api import load, read_graph
         from tysirai.core.compose import ORACLE, compose
         from tysirai.core.graph import GraphError
         from tysirai.core.model import IntegrityError, UntrustedCodeError, untrusted_types
@@ -284,6 +289,9 @@ class Tools:
                 else "not stated: the model has no card"
             )
             return loaded
+
+        def read(name: str) -> Any:  # of a component that an oracle replaces
+            return read_graph(self._model_folder(name)[1])
 
         def check(ref: str) -> None:
             if ref.startswith("file://"):
@@ -324,7 +332,7 @@ class Tools:
                     f"nodes that fetch their own weights go in a pinned model: {fetching}"
                 )
             with self._loading:  # one cache fill at a time, as for run
-                model = compose(doc, open_model, slots=slots).eval()
+                model = compose(doc, open_model, slots=slots, open_document=read).eval()
         except (SchemaError, GraphError) as exc:
             return {"valid": False, "errors": list(exc.errors)}
         except (
@@ -586,24 +594,25 @@ class Tools:
         """Refuse a component whose graph names code outside the registered types, or holds
         nodes that fetch files by themselves without a card (as compose does). Its graph and
         file list are read, not its weights."""
-        from tysirai.api import resolve_ref
+        from tysirai.api import read_config, resolve_ref
         from tysirai.core.model import IntegrityError, untrusted_types
         from tysirai.core.schema import SchemaError, load_document
         from tysirai.hosts.base import FileReader, HostError
         from tysirai.hosts.names import RefError, parse_ref
-        from tysirai.models.cards import CARD_NAME
+        from tysirai.models.cards import CARD_NAME, build_folder, folder_card
 
         try:
             ref = parse_ref(name)
             if ref.kind == "file":
                 assert ref.path is not None
                 folder = Path(ref.path).expanduser().resolve()
-                data, carded = (folder / CONFIG_NAME).read_bytes(), (folder / CARD_NAME).is_file()
+                card = folder_card(folder)
+                data, carded = (build_folder(folder, card) / CONFIG_NAME).read_bytes(), bool(card)
             else:
                 store, resolved = resolve_ref(ref)  # the host the run loads it from
                 if not isinstance(store, FileReader):
                     return  # read whole at the run; such a host serves published models only
-                data, carded = store.read_file(resolved, CONFIG_NAME), CARD_NAME in resolved.files
+                data, carded = read_config(store, resolved), CARD_NAME in resolved.files
             raw = json.loads(data)
             if not isinstance(raw, dict):  # a string would be read as a path
                 raise ValueError("not a graph")
@@ -660,6 +669,7 @@ class Tools:
         protocol: str,
         limit: int | None = None,
         datasets: list[str] | None = None,
+        backend: str | None = None,
     ) -> dict[str, Any]:
         """Start the evaluation of a pinned model on a protocol in the background; return the
         job id that `run_status` reads.
@@ -676,12 +686,12 @@ class Tools:
         # by run_status and the agent gets its job id at once
         pinned = self._model_folder(model)[1] if model.startswith("file://") else _pinned(model)
         state = self._admit({"model": pinned, "protocol": protocol})
-        self._start(state, self._evaluate, (state, pinned, protocol, limit, datasets))
+        self._start(state, self._evaluate, (state, pinned, protocol, limit, datasets, backend))
         return {"job": state["job"], "state": "queued"}
 
     def export(self, model: str, to: str = "onnx") -> dict[str, Any]:
-        """Start the export of the network of a pinned model (`onnx` or `tflite`) in the
-        background, checked on its fidelity set, into `exports/<job>/` under the first root;
+        """Start the export of the network of a pinned model (`onnx`, `tflite` or `layers`) in
+        the background, checked on its fidelity set, into `exports/<job>/` under the first root;
         return the job id that `run_status` reads."""
         from tysirai.models.export import FORMATS
 
@@ -745,6 +755,7 @@ class Tools:
         protocol: str,
         limit: int | None,
         datasets: list[str] | None,
+        backend: str | None,
     ) -> None:
         from tysirai.models.cards import CARD_NAME, ModelCard
 
@@ -752,13 +763,14 @@ class Tools:
             state["state"] = "running"
             try:
                 # the card first: a fetch that fails after the run would fail a finished job
-                folder, _ = self._model_folder(pinned)
+                folder, _ = self._model_folder(pinned, backend)
                 card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
                 run = service.evaluate(
                     pinned,
                     protocol,
                     limit=limit,
                     datasets=datasets,
+                    backend=backend,
                     trust_code=False,
                     progress=state["progress"].append,
                 )
@@ -788,9 +800,9 @@ class Tools:
             except Exception as exc:  # the agent reads the failure through run_status
                 self._failed(state, exc)
                 return
-            state.update(
-                state="done", path=str(folder), file=result["file"], manifest=result["manifest"]
-            )
+            # the operations of `layers.json` stay in the file: there are hundreds of them
+            manifest = {k: v for k, v in result["manifest"].items() if k != "operations"}
+            state.update(state="done", path=str(folder), file=result["file"], manifest=manifest)
 
     # --- checks ----------------------------------------------------------------------------
 
@@ -806,7 +818,7 @@ class Tools:
             raise ToolError(f"{given}: no such file")
         return path
 
-    def _model_folder(self, name: str) -> tuple[Path, str]:
+    def _model_folder(self, name: str, backend: str | None = None) -> tuple[Path, str]:
         """The folder of a pinned model, fetched through the hosts, and its pinned name."""
         from tysirai.api import fetch
         from tysirai.hosts.names import LATEST, RefError, parse_ref
@@ -824,42 +836,48 @@ class Tools:
             return folder, f"file://{folder.as_posix()}"
         if ref.version is None or ref.version == LATEST:
             raise ToolError(f"{name}: give a pinned version, for example {ref.repo}@v1")
-        folder, _ = fetch(name)
+        folder, _ = fetch(name, backend=backend)
         return folder, name
 
-    def _model(self, name: str) -> tuple[GraphModel, Any, str, threading.Lock]:
-        """A loaded model (one of the last `MAX_MODELS` used), its card if it has one, its pinned
-        name, and the lock that its calls hold. A pinned version does not change; a local folder
-        can, and is loaded again when its files did."""
+    def _model(
+        self, name: str, backend: str | None = None
+    ) -> tuple[GraphModel, Any, str, threading.Lock]:
+        """A loaded model, or its build `backend` (one of the last `MAX_MODELS` used), its card
+        if it has one, its pinned name, and the lock that its calls hold. A pinned version
+        does not change; a local folder can, and is loaded again when its files did."""
         from tysirai.api import load
-        from tysirai.models.cards import CARD_NAME, ModelCard
+        from tysirai.models.cards import build_folder, folder_card
 
         def state() -> tuple[Any, ...]:
             return _state(self._model_folder(name)[0]) if name.startswith("file://") else ()
 
+        if backend is not None and name in self._stacks:
+            raise ToolError(f"{name}: a stack has no builds")
+        key = name if backend is None else f"{name}#{backend}"
         now = state()
-        found = self._models.get(name)  # one read: a model may be evicted meanwhile
+        found = self._models.get(key)  # one read: a model may be evicted meanwhile
         # a loaded model does not wait for another one to load
-        if found is not None and self._files.get(name, ()) == now:
-            self._used[name] = next(self._uses)
+        if found is not None and self._files.get(key, ()) == now:
+            self._used[key] = next(self._uses)
             return found
         with self._loading:
             now = state()
-            if name not in self._models or self._files.get(name, ()) != now:
-                self._models.pop(name, None)  # freed before the new one takes its memory
-                self._files.pop(name, None)
-                folder, pinned = self._model_folder(name)
+            if key not in self._models or self._files.get(key, ()) != now:
+                self._models.pop(key, None)  # freed before the new one takes its memory
+                self._files.pop(key, None)
+                folder, pinned = self._model_folder(name, backend)
                 # trust_code stays false: a graph that names foreign code is refused (7.7, 6.1)
-                model = load(pinned, trust_code=False).eval()
-                card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
+                model = load(pinned, trust_code=False, backend=backend).eval()
+                card = folder_card(folder)
                 if state() != now:
                     raise ToolError(f"{name}: its files changed while it was loaded; try again")
-                if now and (folder / META_NAME).is_file():  # tells two saves of a folder apart
-                    model.provenance = {"metadata_sha256": sha256_file(folder / META_NAME)}
-                self._files[name] = now
-                self._models[name] = (model, card, pinned, threading.Lock())
-            self._used[name] = next(self._uses)
-            found = self._models[name]
+                meta = build_folder(folder, card, backend) / META_NAME
+                if now and meta.is_file():  # tells two saves of a folder apart
+                    model.provenance = {"metadata_sha256": sha256_file(meta)}
+                self._files[key] = now
+                self._models[key] = (model, card, pinned, threading.Lock())
+            self._used[key] = next(self._uses)
+            found = self._models[key]
             kept = [n for n in self._models if n not in self._stacks and n not in self.exposed]
             for old in sorted(kept, key=lambda n: self._used.get(n, 0))[:-MAX_MODELS]:
                 for table in (self._models, self._files, self._used):
@@ -870,14 +888,15 @@ class Tools:
 def _state(folder: Path) -> tuple[Any, ...]:
     """What changes when a model folder is saved again: the size and time of its files, and the
     content of the two small ones that name the rest (a time alone can be too coarse)."""
-    from tysirai.models.cards import CARD_NAME
+    from tysirai.models.cards import BACKENDS, CARD_NAME
 
     if not folder.is_dir():  # the load gives the error
         return ()
-    files = sorted(f for f in folder.iterdir() if f.is_file())
+    found = [*folder.iterdir(), *(folder / BACKENDS).rglob("*")]
+    files = sorted(f for f in found if f.is_file())
     return tuple(
         (
-            f.name,
+            f.relative_to(folder).as_posix(),
             s.st_size,
             s.st_mtime_ns,
             sha256_file(f) if f.name in (META_NAME, CARD_NAME) else "",
@@ -991,11 +1010,12 @@ def build_server(
         return answer(lambda: tools.describe(name))
 
     @server.tool()
-    def run(model: str, files: list[str]) -> dict:
+    def run(model: str, files: list[str], backend: str | None = None) -> dict:
         """Run a pinned model (org/name@v1), or a stack built by compose (stack:<server>-N), on
         image files under the server's roots. Returns the outputs of each file and the provenance
-        (version, licenses, training data; for a stack, those of each component)."""
-        return answer(lambda: tools.run(model, files))
+        (version, licenses, training data; for a stack, those of each component). `backend`: a
+        build of a model with several, such as onnx."""
+        return answer(lambda: tools.run(model, files, backend))
 
     @server.tool()
     def validate(path: str | None = None, document: dict | None = None) -> dict:
@@ -1048,9 +1068,9 @@ def build_server(
 
         @server.tool()
         def export(model: str, to: str = "onnx") -> dict:
-            """Start the export of the network of a pinned model (org/name@v1) to onnx or tflite,
-            checked on the model's fidelity set; files go to exports/<job>/ under the first
-            root. Returns a job id for run_status."""
+            """Start the export of the network of a pinned model (org/name@v1) to onnx, tflite
+            or layers (every operation, in layers.json), checked on the model's fidelity set;
+            files go to exports/<job>/ under the first root. Returns a job id for run_status."""
             return answer(lambda: tools.export(model, to))
 
     if allow_evaluate:
@@ -1058,12 +1078,17 @@ def build_server(
 
         @server.tool()
         def evaluate(
-            model: str, protocol: str, limit: int | None = None, datasets: list[str] | None = None
+            model: str,
+            protocol: str,
+            limit: int | None = None,
+            datasets: list[str] | None = None,
+            backend: str | None = None,
         ) -> dict:
             """Start the evaluation of a pinned model (org/name@v1) on a protocol (pack/name@v1),
             on the datasets of the local registry; `limit`: the first samples of each dataset;
-            `datasets`: a subset of the protocol's datasets. Returns a job id for run_status."""
-            return answer(lambda: tools.evaluate(model, protocol, limit, datasets))
+            `datasets`: a subset of the protocol's datasets; `backend`: a build of a model with
+            several, such as onnx. Returns a job id for run_status."""
+            return answer(lambda: tools.evaluate(model, protocol, limit, datasets, backend))
 
     if allow_stream:
         taken |= {"stream_start", "stream_read", "stream_command", "stream_stop"}

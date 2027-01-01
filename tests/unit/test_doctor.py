@@ -159,7 +159,9 @@ def test_an_unknown_device_type_is_a_failed_check() -> None:
 def test_the_placement_of_the_stack_is_applied() -> None:
     placed = stack()
     placed["runtime"] = {"placement": {"nope": "cpu"}}
-    checks = doctor.diagnose(placed, device="cpu", repeats=1)
+    checks = doctor.diagnose(placed, device="cpu", repeats=1)  # a wrong name in the graph
+    assert checks[-1].area == "graph" and "no node or component" in checks[-1].detail
+    checks = doctor.diagnose(stack(), device="cpu", repeats=1, place={"nope": "cpu"})
     assert checks[-1].area == "resources" and "no node or component" in checks[-1].detail
 
 

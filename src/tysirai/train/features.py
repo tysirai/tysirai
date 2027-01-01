@@ -64,6 +64,7 @@ def feature_key(identity: dict[str, str], output: str, data: dict[str, Any]) -> 
 def _runner(model: Any, output: str) -> tuple[Any, dict[str, str]]:
     """An executor that gives `output` with the weights of `model`, and what identifies both."""
     from tysirai.core.executor import Executor
+    from tysirai.core.node import copy_node
     from tysirai.eval.evaluator import model_identity
     from tysirai.runs.store import canonical_hash
 
@@ -78,7 +79,7 @@ def _runner(model: Any, output: str) -> tuple[Any, dict[str, str]]:
             "read an output of the public graph"
         )
     for name in runner.keys:  # by graph node name, as the module keys can differ
-        runner.node(name).load_state_dict(model.executor.node(name).state_dict())
+        copy_node(model.executor.node(name), runner.node(name))
     return runner, {  # the node types as resolved now: an unversioned type can change
         **model_identity(model),
         "types": canonical_hash({n: b.node_type.name for n, b in model.graph.nodes.items()}),
@@ -193,11 +194,13 @@ def split_features(
     from torchvision.transforms.functional import pil_to_tensor
 
     from tysirai.catalog.scanner import Registry
-    from tysirai.data.arrays import array_meaning, read_array
+    from tysirai.data.arrays import read_array, read_rows
+    from tysirai.data.broken import Place, raise_named
     from tysirai.data.images import rgb
     from tysirai.data.loaders import read_split, resolve_split
     from tysirai.eval.evaluator import _run_prefix, check_arrays, model_identity
     from tysirai.hosts.config import cache_dir
+    from tysirai.nodes.lidar import check_sensors, model_meaning
     from tysirai.runs.store import canonical_hash
 
     (input_name,) = model.document.inputs  # one image input
@@ -218,7 +221,8 @@ def split_features(
     meaning = None
     if array is not None:
         check_arrays(model, source_name, media, array, partial(warnings.warn, stacklevel=2))
-        meaning = array_meaning(array)
+        check_sensors(model.document, array, f"{media!r} of {source_name}")
+        meaning = model_meaning(model.document, array)
     rows = read_split(source, registry)  # checks the copy, even when the features are cached
     for column in (media, target):
         if column not in rows.column_names:
@@ -233,6 +237,12 @@ def split_features(
             "types": canonical_hash({n: b.node_type.name for n, b in before.graph.nodes.items()}),
             "output": protocol.prefix.output,
             "found": protocol.prefix.found,
+            **({"not_found": "image"} if protocol.prefix.not_found == "image" else {}),
+            **(
+                {"then": [s.content() for s in protocol.prefix.then]}
+                if protocol.prefix.then
+                else {}
+            ),
         }
         before.to(device).eval()
     key = feature_key(identity, output, data_id)
@@ -244,7 +254,11 @@ def split_features(
     chunks = []
     with torch.inference_mode():
         for start in range(0, len(rows), batch_size):
-            batch = rows[start : start + batch_size]
+            at = slice(start, start + batch_size)
+            try:
+                batch = rows[at] if array is None else read_rows(rows, at, media)
+            except Exception as exc:
+                raise_named(exc, rows, range(len(rows))[at], Place.of(source.card, source.split))
             tensors = [
                 pil_to_tensor(rgb(v, str(i))) if array is None else read_array(v, array, str(i))
                 for v, i in zip(batch[media], batch["sample_id"], strict=True)
@@ -256,7 +270,7 @@ def split_features(
                 )
                 tensors = list(images)
             block = _run(runner, model, input_name, output, tensors, device)
-            if flags is not None:
+            if flags is not None and protocol is not None and protocol.prefix_found:
                 block[~np.asarray(flags)] = np.nan
             chunks.append(block)
     found = SplitFeatures(
@@ -274,16 +288,11 @@ def split_features(
 
 
 def _prefix(name: str) -> tuple[Any, Any]:
-    """The protocol `name` and its prefix graph; only registered node types are built."""
-    from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
-    from tysirai.core.schema.graph import load_document
+    """The protocol `name` and its prefix; only registered node types are built."""
+    from tysirai.eval.prefix import load_prefix
     from tysirai.eval.protocol import load_protocol
 
     protocol = load_protocol(name)
-    path = protocol.prefix_path()
-    if path is None:
+    if protocol.prefix is None:
         raise ValueError(f"the protocol {name} has no prefix")
-    document = load_document(path)
-    if risky := untrusted_types(document):
-        raise UntrustedCodeError(f"the prefix graph {path.name} names code: {risky}")
-    return protocol, GraphModel(document)
+    return protocol, load_prefix(protocol.prefix, protocol.prefix_path()).model

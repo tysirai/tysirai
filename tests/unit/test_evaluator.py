@@ -1259,6 +1259,15 @@ def test_the_check_of_an_evaluation_that_can_run(
     assert found["one batch"].status == "ok" and "not in the store" in found["run"].detail
     assert found["training data"].status == "not checked"  # the model has no card
     assert not (env["tmp"] / "runs").exists()
+    said = iter(["selected", "unknown"])  # of the two datasets
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            "tysirai.eval.evaluator._leak_check",
+            lambda *a: {"status": next(said), "reasons": ["why"]},
+        )
+        chosen = check()["training data"]
+    assert chosen.status == "warn" and "not a test score" in (chosen.fix or "")
+    assert chosen.detail == "selected for A (why), unknown for B (why)"
     made = run(env)
     assert found["run"].detail.startswith(f"run {made.id} ")  # the id that evaluate gives
     assert "is in the store" in check()["run"].detail
@@ -1476,8 +1485,7 @@ def test_a_label_mask_outside_its_copy_is_refused(tmp_path: Path) -> None:
 
     copy = tmp_path / "copy"
     copy.mkdir()
-    card = SimpleNamespace(splits={"test": SimpleNamespace(size=1)})
-    src: Any = SimpleNamespace(copy=SimpleNamespace(root=str(copy)), card=card, split="test")
+    src: Any = SimpleNamespace(copy=SimpleNamespace(root=str(copy)), card=None, size=1)
     entry = SimpleNamespace(name="seg")
     with pytest.raises(EvaluationError, match="is not in its copy"):
         _check_masks(entry, [src], [tmp_path / "elsewhere.png"], None)  # type: ignore[arg-type]

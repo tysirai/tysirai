@@ -1,0 +1,22 @@
+metric: metric/1
+name: augrc
+title: Area under the generalized risk-coverage curve
+definition: Area under the errors among the answered samples, as a share of all samples, over the share of answered samples, answered by their highest probability. Samples with one probability are taken together; a sample without a prediction comes last and is wrong.
+formula: '\mathrm{AUGRC} = \frac{1}{N^2} \sum_{n=1}^{N} \frac{E_{n-1} + E_n}{2}'
+symbols:
+  'N': 'number of samples'
+  'E_{n-1}': 'the same as E_n for one sample less; 0 for none'
+  'E_n': 'errors among the n samples with the highest probability of the predicted class; samples with one probability each count for the mean error of them all'
+families:
+- multiclass
+direction: lower
+unit: share
+range:
+- 0
+- 0.5
+aggregate: curve
+missing: worst
+built_on: numpy
+reference: Traub et al. 2024, Overcoming Common Flaws in the Evaluation of Selective Classification Systems; papers print it times 1000
+aliases:
+- AUGRC

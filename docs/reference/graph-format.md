@@ -32,8 +32,9 @@ Unknown fields are errors. Names of inputs and nodes use letters, digits and `_`
 | `tokens` | `Tensor(B, T)`, `int64` |
 | `text` | `Text(B)`, tag `text` |
 | `time` | `Tensor(B)`: one time per row, of a generative model |
+| `class` | `Tensor(B)`, `int64`: one class number per row, a condition of a generative model |
 
-Packages can add types with `tysirai.core.graph.register_input_type`.
+Packages can add types with `tysirai.core.graph.register_input_type(name, port, unit=None)`. A name that is taken by another type is refused.
 
 ## 3. Node entries
 
@@ -47,11 +48,11 @@ Packages can add types with `tysirai.core.graph.register_input_type`.
 ```
 
 1. `type` is one of:
-   - a registered node type with its version, `namespace.Name@version`;
-   - a dotted path to a `torch.nn.Module` class or a factory function, for example
+    - a registered node type with its version, `namespace.Name@version`;
+    - a dotted path to a `torch.nn.Module` class or a factory function, for example
      `torch.nn.Linear` or `timm.create_model` (with `"build": "factory"`). Plain modules get
      the default signature: one input `x`, one output `out`;
-   - `graph`, with a `source`, for a published component (Section 9) or a
+    - `graph`, with a `source`, for a published component (Section 9) or a
      module of this machine (Section 9.2).
 2. `args` are the constructor arguments. Their names must be parameters of the constructor, and a value must have the type of its parameter when the type is a plain one (`int`, `float`, `bool`, `str`, or one of them or `null`): `"16"`, `3.5` and `true` are refused for an `int`, and an integer is taken for a `float`. A value that the constructor still refuses stops the build with the name of the node (`nodes.drop (torch.nn.Dropout): cannot be built: ...`).
 3. `inputs` binds each input port of the node to a graph input name or to `node:port`.
@@ -66,8 +67,9 @@ Node classes declare their ports; the document only binds them.
 - Two ports can be bound when the kinds match, the ranks match (`...` matches any rank),
   dimensions known on both sides are equal, dtypes agree, and the tag required by the consumer
   is the tag of the producer.
-- `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`. Units
-  must match on every binding; only `split` and `merge` nodes change them. A node that declares
+- `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`, and the
+  units that a package adds with `tysirai.core.types.register_unit(name)`, before the node
+  classes and input types that use them. Units must match on every binding; only `split` and `merge` nodes change them. A node that declares
   no unit takes the unit of its inputs, and the inputs of every node must have the same unit:
   a per-face value cannot feed a per-image input. A node that reads child rows beside inputs
   of their parent items names those in `item_inputs` (`face.ByteTrack@1` reads the faces and
@@ -105,15 +107,21 @@ Node classes declare their ports; the document only binds them.
 ```json
 "runtime": {
   "edges": {"act:out": {"policy": "BATCH", "max": 64, "timeout_ms": 5}},
-  "taps": ["head:probs"],
-  "deterministic": false
+  "placement": {"head": "cpu"}
 }
 ```
 
 It describes how a graph is served (devices, placement, link policies `FIFO`, `LIFO`,
-`CONSTANT`, `BATCH`, `BROADCAST`, taps). It never changes what the graph computes. Of it, the
-executors apply `placement` (Section 7.2) and the stream executor the link policies; the rest
-is read by later modes.
+`CONSTANT`, `BATCH`, `BROADCAST`, taps). It never changes what the graph computes.
+
+| Setting | Today |
+|---|---|
+| `placement` | Works: `tysirai run` and the server put the nodes on these devices (Section 7.2). |
+| `edges` | Works in the stream mode and in the server (Sections 7.1 and 7.3). |
+| `taps`, `nodes`, `devices`, `deterministic` | No effect yet. They are checked and kept in the file, and a run that has one of them gives a warning with its name. |
+
+The names in `edges`, `taps`, `nodes` and `placement` are checked when the graph is built: an
+unknown node, component or port is an error.
 
 ### 7.1 The `stream` mode
 
@@ -194,8 +202,9 @@ recognition model on another:
 1. A key is a node, or a component of a stack: a component names all its inlined nodes
    (`<component>__<node>`, Section 9). The longest matching key wins.
 2. `Executor.place(placement, default)` moves each node to its device, and the nodes not named
-   to `default`. Before a placed node runs, its inputs are moved to its device (the transfer at
-   the link, also inside lists and dicts), in eager and stream mode alike. So the outputs are
+   to `default`. From then on the inputs of a placed node, and of every node with weights or
+   buffers, are moved to its device before it runs (the transfer at the link, also inside lists
+   and dicts), in eager and stream mode alike. So the outputs are
    those of one device, up to the numerics of each device.
 3. `tysirai run` applies the placement of the pipeline file and `--place NAME=DEVICE`, which
    overrides it; the other nodes run on `--device` ([pipelines](../guides/pipelines.md)).
@@ -282,11 +291,23 @@ with Server(model, device="cuda", edges=batch) as server:
 |---|---|
 | `config.json` | the graph document, current schema version |
 | `model.safetensors` | the weights |
-| `tysirai.json` | framework version, schema version, node types used, SHA-256 of `config.json` and `model.safetensors` |
+| files of nodes | what a node writes with `save_files`, for example a network in the format of another framework |
+| `tysirai.json` | framework version, schema version, node types used, SHA-256 of the other files |
 
 `GraphModel.from_pretrained(folder)` checks every checksum before reading, and never loads
 pickle files. Like `tysirai.load`, it allows only registered node types and plain `torch.nn`
-classes unless `trust_code=True`.
+classes unless `trust_code=True`. So do `tysirai.core.graph.validate`,
+`tysirai.core.compose.check_stack` and `tysirai.core.shapes.preview`. `Graph.build(document)` and
+`GraphModel(document)` do not check it: they import what the graph names, so use them only for a
+graph that you trust.
+
+A node class can keep files of its own in the folder with two methods: `save_files(folder)`
+writes them and returns their names, and `load_files(folder)` reads them after the weights. A
+name is a path inside the folder (`params/weights.npz`): an absolute path, `..`, a backslash, a
+link that leads outside and the names of our own files (the table above, `tysirai_card.yaml`,
+`training.json`, `generation.json`, `layers.json`, `manifest.json`, `README.md`, `LICENSE`) are
+refused, and so is a file that two nodes write. A stack and a probe copy these files with the weights. A recipe cannot train a model
+with such a node yet, because a checkpoint holds tensors only.
 
 ## 9. Stacks
 
@@ -327,7 +348,7 @@ run = tysirai.evaluate(model, protocol)  # the true boxes of the samples in plac
 ```
 
 1. Only a slot value asks for an oracle: a graph node whose own `source` starts with `oracle:` is opened as any other source.
-2. The outputs of the oracle have the port types of the same outputs of the default component of the slot, which is opened for them; the rest of the stack is checked as before. Every output of the component that the stack reads must be given a field.
+2. The outputs of the oracle have the port types of the same outputs of the default component of the slot. Only the graph of that component is read, not its weights. The rest of the stack is checked as before. Every output of the component that the stack reads must be given a field.
 3. The values are the fields of the evaluation samples (`box` above), which the dataset card declares as layers. The evaluator gives each model call the fields of its samples; a protocol with a dataset without a field the oracles read is refused before any dataset is scored. The values go to the thread that selected them: a call of the same model instance from another thread during the evaluation fails instead of taking them.
 4. Out of an evaluation an oracle has no values, and the run fails. Verification protocols do not support oracles yet.
 5. Only the caller chooses an oracle: `compose` records the nodes its slots replaced (`GraphModel.oracle_nodes`), and the evaluator refuses a graph with any other oracle node (a published graph cannot ask for the ground truth). An oracle reads no input, so it cannot replace an output that has a unit (per face, for example). The run records the fields it gave (`oracles`), and leaderboards never rank such a run.
@@ -343,8 +364,9 @@ A module is a part of a graph without weights, saved on this machine by the Desi
 ```
 
 1. The file is `<home>/modules/<name>/v<N>.json` (`TYSIRAI_HOME`, default `~/.tysirai`), schema `module/1`: `name`, `version`, `doc`, `settings` and `graph`, a `graph/1` document. A setting names one or more arguments (`"width": ["conv.out_channels", "norm.num_features"]`), and its default is their value in the graph.
-2. `tysirai validate`, `tysirai.build` and the Design tab inline the modules first: the nodes of `one` become `one__<node>`. Each use gets its own new weights. A saved model is the flat graph, so it does not need the module files.
+2. `tysirai validate`, `tysirai.build`, `tysirai train` and the Design tab inline the modules first: the nodes of `one` become `one__<node>`. Each use gets its own new weights. A saved model is the flat graph, so it does not need the module files.
 3. The outputs of a module may have no semantic tag; those of the whole graph need one.
 4. A module may use other modules and published components, but not itself.
 5. A version is never changed. A graph names the exact version; there is no `latest`.
-6. The trainer and the MCP server do not read modules. The Design tab gives the trainer the flat graph.
+6. A recipe names the nodes of a module by their new names: `loss.logits: one__conv:out`. `train.json` records the modules of the graph (`modules`), and the saved model is the flat graph.
+7. The MCP server and the linear probes do not read modules.

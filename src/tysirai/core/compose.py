@@ -32,7 +32,15 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.core.graph import Graph, GraphError
-from tysirai.core.model import GraphModel, UntrustedCodeError, override_args, untrusted_types
+from tysirai.core.model import (
+    CONFIG_NAME,
+    GraphModel,
+    UntrustedCodeError,
+    override_args,
+    untrusted_errors,
+    untrusted_types,
+)
+from tysirai.core.node import copy_node
 from tysirai.core.schema import GraphDocument, load_document
 from tysirai.core.schema.nodes import NodeSpec
 from tysirai.core.types import PortTypeError, Tensor, check_compatible
@@ -56,6 +64,7 @@ def compose(
     *,
     slots: Mapping[str, str] | None = None,
     trust_code: bool = False,
+    open_document: Callable[[str], GraphDocument] | None = None,
 ) -> GraphModel:
     """Build a stack: open each component with `open_model`, inline it, copy its weights.
 
@@ -64,8 +73,12 @@ def compose(
     name only registered node types and plain `torch.nn` classes (`UntrustedCodeError`,
     before any component is opened). Without `open_model`, components are local folders
     opened by `open_local` with the same `trust_code`.
+
+    An oracle needs only the graph of the component it replaces, not its weights:
+    `open_document` gives it. Without it, `open_model` opens the whole component.
     """
     if open_model is None:
+        open_document = open_document or _local_document
         open_model = functools.partial(open_local, trust_code=trust_code)
     doc = source if isinstance(source, GraphDocument) else load_document(source)
     risky = [] if trust_code else untrusted_types(doc)
@@ -80,18 +93,17 @@ def compose(
         opened[name] = open_model(given)
         return opened[name].graph
 
-    stack = _inline(doc, open_graph, slots)
+    ports = None if open_document is None else _graph_opener(open_document, trust_code)
+    stack = _inline(doc, open_graph, slots, ports)
     doc, components = stack.document, {n: opened[n] for n in stack.parts}
     model = GraphModel(stack.flat)
     _check_inputs(doc, stack.parts, model.graph)
-    _check_runtime(model.graph)
     for name, component in components.items():
         for inner in component.executor.keys:
             outer = f"{name}{SEP}{inner}"
             if outer in model.executor.keys:  # a node the stack does not use is not built
-                state = component.executor.node(inner).state_dict()
                 try:
-                    model.executor.node(outer).load_state_dict(state)
+                    copy_node(component.executor.node(inner), model.executor.node(outer))
                 except RuntimeError as exc:
                     if not doc.nodes[name].args:
                         raise
@@ -107,6 +119,9 @@ def compose(
         for name, component in components.items()
         if component.provenance is not None  # a local folder has none
     }
+    other = {n: c.backend for n, c in components.items() if c.backend != "torch"}
+    if other:  # part of the identity of a run
+        model.backend = ", ".join(f"{name}={other[name]}" for name in sorted(other))
     return model.eval() if components else model  # trained weights: ready to predict
 
 
@@ -120,7 +135,29 @@ def check_stack(
     """The checks of `compose` on the graphs alone: no node is built and no weight is read.
     `open_document` gives the graph of a component by its name. Raises `GraphError`, whose
     messages name the nodes of the stack; the flat graph is returned. `part` as in
-    `Graph.build`."""
+    `Graph.build`. Unless `trust_code=True`, the stack and its components may name only
+    registered node types and plain `torch.nn` classes."""
+    if not trust_code and (refused := untrusted_errors(doc)):
+        raise GraphError(refused)
+
+    stack = _inline(doc, _graph_opener(open_document, trust_code), None)
+    try:
+        flat = Graph.build(stack.flat, part=part)
+    except GraphError as exc:
+        raise GraphError([_outer_name(e, stack.parts) for e in exc.errors]) from None
+    _check_inputs(stack.document, stack.parts, flat)
+    return flat
+
+
+def _local_document(source: str) -> GraphDocument:
+    """The graph of a component in a local folder, without its weights."""
+    return load_document(Path(source.removeprefix("file://")).expanduser() / CONFIG_NAME)
+
+
+def _graph_opener(
+    open_document: Callable[[str], GraphDocument], trust_code: bool
+) -> Callable[[str, str], Graph]:
+    """Builds the graph of a component (by node name and source) from its document."""
 
     def open_graph(name: str, given: str) -> Graph:
         opened = open_document(given)
@@ -134,14 +171,7 @@ def check_stack(
         except GraphError as exc:
             raise GraphError([f"nodes.{name}.source: {given}: {e}" for e in exc.errors]) from None
 
-    stack = _inline(doc, open_graph, None)
-    try:
-        flat = Graph.build(stack.flat, part=part)
-    except GraphError as exc:
-        raise GraphError([_outer_name(e, stack.parts) for e in exc.errors]) from None
-    _check_inputs(stack.document, stack.parts, flat)
-    _check_runtime(flat)
-    return flat
+    return open_graph
 
 
 def _outer_name(error: str, parts: Mapping[str, Graph]) -> str:
@@ -174,10 +204,13 @@ class _Stack:
 
 
 def _inline(
-    doc: GraphDocument, open_graph: Callable[[str, str], Graph], slots: Mapping[str, str] | None
+    doc: GraphDocument,
+    open_graph: Callable[[str, str], Graph],
+    slots: Mapping[str, str] | None,
+    open_ports: Callable[[str, str], Graph] | None = None,
 ) -> _Stack:
     """Fill the slots, open the graph of each component (by node name and source) and inline
-    them."""
+    them. `open_ports` opens a component whose place an oracle takes; `open_graph` without it."""
     filled = {**doc.slots, **(slots or {})}
     unknown = set(slots or {}) - set(doc.slots)
     if unknown:
@@ -212,7 +245,8 @@ def _inline(
                 )
                 continue
         try:
-            part = _with_args(name, spec, open_graph(name, opened))
+            open_part = open_ports if oracle and open_ports is not None else open_graph
+            part = _with_args(name, spec, open_part(name, opened))
         except GraphError as exc:
             errors += exc.errors
             continue
@@ -280,26 +314,6 @@ def _oracle(value: str, component: Graph) -> NodeSpec:
             "semantic": port.semantic,
         }
     return NodeSpec(type="eval.Oracle@1", args={"outputs": outputs})
-
-
-def _check_runtime(graph: Graph) -> None:
-    """Each producer key of `runtime.edges` and `runtime.taps` must be a graph input or an
-    output of a node of the flat graph."""
-    runtime = graph.document.runtime
-    if runtime is None:
-        return
-    errors = []
-    keys = [(f"runtime.edges.{k}", k) for k in runtime.edges]
-    keys += [(f"runtime.taps.{i}", t) for i, t in enumerate(runtime.taps)]
-    for where, key in keys:
-        node, sep, port = key.partition(":")
-        if key in graph.document.inputs or (
-            sep and node in graph.nodes and port in graph.nodes[node].outputs
-        ):
-            continue
-        errors.append(f"{where}: {key!r} is not a graph input or an output of a node")
-    if errors:
-        raise GraphError(errors)
 
 
 def _check_inputs(doc: GraphDocument, components: Mapping[str, Graph], graph: Graph) -> None:

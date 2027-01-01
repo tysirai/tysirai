@@ -32,7 +32,7 @@ import os
 import re
 import shutil
 import uuid
-from collections.abc import Iterator
+from collections.abc import Collection, Iterator
 from contextlib import contextmanager, suppress
 from datetime import UTC, datetime
 from pathlib import Path, PurePosixPath
@@ -48,13 +48,18 @@ from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import (
     HOST_MANIFEST,
     IntegrityError,
+    absent_files,
     check_bytes,
     check_files,
     check_relative,
+    chosen,
     commit_folder,
     manifest,
+    refuse_draft,
+    remove_damaged,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
+from tysirai.hosts.pinned import refuse_offline
 
 MANIFEST = HOST_MANIFEST
 logger = logging.getLogger(__name__)
@@ -71,6 +76,10 @@ class FilesystemHost:
         self.fs: AbstractFileSystem = fs
         self.root = path.rstrip("/")
         self.cache = cache if cache is not None else cache_dir() / "hosts" / name
+
+    def serves(self, org: str) -> bool:
+        """Whether the host has a folder of `org`, so its names belong to this host."""
+        return bool(self.fs.isdir(f"{self.root}/{org}"))
 
     def _repo_dir(self, repo: str) -> str:
         org, name = _split_repo(repo)
@@ -118,8 +127,9 @@ class FilesystemHost:
         assert data is not None  # listed versions have a manifest
         return Resolved(repo, version, self.name, None, dict(data["files"]))
 
-    def fetch(self, resolved: Resolved) -> Path:
-        """Copy a version into the local cache (once) and check every checksum.
+    def fetch(self, resolved: Resolved, files: Collection[str] | None = None) -> Path:
+        """Copy a version, or only its `files`, into the local cache (once) and check every
+        checksum.
 
         Every path of the manifest is checked before anything is written: absolute paths,
         `..` and paths that leave the cache folder are rejected.
@@ -127,36 +137,54 @@ class FilesystemHost:
         for rel in resolved.files:
             check_relative(rel)
         target = self.cache / resolved.repo / resolved.version
+        wanted = chosen(resolved.files, files)
         if target.is_dir():
             try:
-                check_files(target, resolved.files)
-                return target
+                absent = absent_files(target, wanted)
             except IntegrityError:
-                shutil.rmtree(target)  # a damaged cache entry is fetched again
+                self._copies(resolved)
+                remove_damaged(target, wanted)  # fetched again
+                absent = absent_files(target, wanted)
+            if not absent:
+                return target
+            wanted = absent
+        self._copies(resolved)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.parent / f".tmp-{uuid.uuid4().hex}"
         tmp.mkdir()
         try:
             root = tmp.resolve()
             src = f"{self._repo_dir(resolved.repo)}/{resolved.version}"
-            for rel in resolved.files:
+            for rel in wanted:
                 dest = (tmp / rel).resolve()
                 if root not in dest.parents:
                     raise IntegrityError(f"{rel!r} leaves the cache folder")
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 self.fs.get_file(f"{src}/{rel}", str(dest))
-            check_files(tmp, resolved.files)
-            commit_folder(tmp, target, resolved.files)
+            check_files(tmp, wanted)
+            commit_folder(tmp, target, wanted)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
         return target
+
+    def _copies(self, resolved: Resolved) -> None:
+        """Refuse to copy from a remote host while nothing may be downloaded."""
+        if not isinstance(self.fs, LocalFileSystem):
+            refuse_offline(f"{resolved.repo}@{resolved.version} of {self.name!r}")
 
     def read_file(self, resolved: Resolved, rel: str) -> bytes:
         """One file of a version, read from the host and checked against its checksum."""
         check_relative(rel)
         if rel not in resolved.files:
             raise IntegrityError(f"{rel} is not a file of the version")
+        try:
+            self._copies(resolved)
+        except HostError:
+            cached = self.cache / resolved.repo / resolved.version / rel
+            if not cached.is_file():
+                raise
+            return check_bytes(rel, cached.read_bytes(), resolved.files)
         src = f"{self._repo_dir(resolved.repo)}/{resolved.version}/{rel}"
         return check_bytes(rel, self.fs.cat_file(src), resolved.files)
 
@@ -167,6 +195,7 @@ class FilesystemHost:
         if not folder.is_dir():
             raise NotFoundError(f"{folder} is not a folder")
         files = manifest(folder)
+        refuse_draft(files)
         if not files:
             raise ValueError(f"{folder} has no files to publish")
         if MANIFEST in files:

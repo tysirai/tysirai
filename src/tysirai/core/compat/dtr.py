@@ -32,6 +32,7 @@ from typing import Any
 
 from torch import nn
 
+from tysirai.core.executor import module_keys
 from tysirai.core.node import ModuleNode
 from tysirai.core.registry import REGISTRY, NodeType, Registry, RegistryError
 from tysirai.core.schema import GraphDocument, SchemaError, parse_document
@@ -230,4 +231,8 @@ def weight_map(document: GraphDocument) -> dict[str, Any]:
                 }
             }
         )
+    for name, key in module_keys(list(document.nodes)).items():
+        if key != name:  # a name that is reserved, such as `training`
+            match, to = rf"nodes\.{re.escape(name)}\.(.*)", rf"nodes.{key}.\1"
+            rules.append({"rename": {"match": match, "to": to, "optional": True}})
     return {"schema": "weight-map/1", "rules": rules}

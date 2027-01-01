@@ -16,6 +16,7 @@ from tysirai.eval.metrics.card import (
     per_sample_of,
 )
 from tysirai.eval.metrics.classification import BINARY_METRICS
+from tysirai.eval.metrics.coco import METRICS as COCO_METRICS
 from tysirai.eval.metrics.multiclass import CALIBRATION_METRICS, MULTICLASS_METRICS
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS
 from tysirai.eval.metrics.vqa import VQA_METRICS
@@ -26,7 +27,14 @@ NAMES = {
     "text": ("word_accuracy", "one_minus_ned"),
     "number": ("mae", "epsilon_error", *CLASS_METRICS, "cs@5"),
     "binary": BINARY_METRICS,
-    "multiclass": (*MULTICLASS_METRICS, *CALIBRATION_METRICS),
+    "multiclass": (
+        *MULTICLASS_METRICS,
+        *CALIBRATION_METRICS,
+        "aurc",
+        "augrc",
+        "accuracy@cov80",
+        "coverage@err5",
+    ),
     "multilabel": (
         "auroc_mean",
         "auroc_edema",
@@ -35,7 +43,7 @@ NAMES = {
         "brier_mean",
         "brier_edema",
     ),
-    "detection": ("ap", "ap@hard"),
+    "detection": ("ap", "ap@hard", *COCO_METRICS),
     "verification": ("eer", "eer_roc", "tar@far1", "tar@far0.01", "min_dcf@0.01"),
     "segmentation": SEGMENTATION_METRICS,
     "vqa": VQA_METRICS,

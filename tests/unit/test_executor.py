@@ -2,18 +2,25 @@
 
 from __future__ import annotations
 
+import json
+import warnings
 import weakref
+from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 import torch
 
-from tysirai.core.executor import ExecutionError, Executor
+from tysirai.core import executor
+from tysirai.core.compat.dtr import weight_map
+from tysirai.core.executor import RESERVED, ExecutionError, Executor, _check_values
 from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
+from tysirai.core.schema import load_document
 from tysirai.core.types import Port, Tensor
+from tysirai.runtime.stream import StreamExecutor
 
 CALLS = {"double": 0, "half": 0}
 
@@ -273,3 +280,95 @@ def test_the_port_check_names_the_node_and_the_port() -> None:
     model.executor.check_ports = True
     with pytest.raises(ExecutionError, match=r"node 's' \(test.Scale@1\): input 'x'"):
         model(x=torch.zeros(2, 4, 4))
+
+
+def test_the_inputs_go_to_the_device_of_what_a_node_holds() -> None:
+    # `meta` stands for a second device: the test needs no GPU
+    norm = {"type": "torch.nn.BatchNorm1d", "args": {"num_features": 2, "affine": False}}
+    ex = Executor(
+        Graph.build(doc({"y": "n:out"}, {"n": {**norm, "inputs": {"x": "x"}}}), part=True)
+    )
+    ex.place({"n": "cpu"})
+    ex.to("meta")  # buffers and no parameters
+    assert ex(x=torch.ones(3, 2))["y"].device.type == "meta"
+
+    nodes = {
+        "act": {"type": "torch.nn.ReLU", "inputs": {"x": "x"}},
+        "proj": {"type": "torch.nn.Linear", "args": {"in_features": 2, "out_features": 2},
+                 "inputs": {"x": "act:out"}},
+    }  # fmt: skip
+    ex = Executor(Graph.build(doc({"y": "proj:out"}, nodes), part=True))
+    ex.to("meta")
+    ex.place({"act": "cpu"})  # a placed node before one that is not placed, and no default
+    assert ex(x=torch.ones(3, 2))["y"].device.type == "meta"
+
+
+def test_uint8_is_no_index() -> None:
+    port = {"p": Tensor("B", dtype="int64")}
+    for dtype in (torch.int64, torch.int32):
+        _check_values("n", "test", "input", port, {"p": torch.zeros(2, dtype=dtype)})
+    with pytest.raises(ExecutionError, match="uint8"):
+        _check_values("n", "test", "input", port, {"p": torch.zeros(2, dtype=torch.uint8)})
+    half = {"p": torch.zeros(2, dtype=torch.float16)}
+    _check_values("n", "test", "input", {"p": Tensor("B", dtype="float32")}, half)
+
+
+def test_the_names_of_the_weights_do_not_depend_on_torch(
+    tmp_path: Path, classifier_doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    x = torch.randn(2, 16)
+    plain = GraphModel(classifier_doc).eval()
+    wanted, names = plain(x=x), set(plain.state_dict())
+    assert any(n.startswith("executor.nodes.proj.") for n in names)
+    old = plain.save_pretrained(tmp_path / "old")
+
+    # a newer torch that has an attribute with the name of a node
+    monkeypatch.setattr(torch.nn.ModuleDict, "proj", lambda self: None, raising=False)
+    newer = GraphModel.from_pretrained(old).eval()
+    assert set(newer.state_dict()) == names
+    assert all(torch.equal(v, wanted[k]) for k, v in newer(x=x).items())
+
+    # a file with the other form of the key, in both directions
+    monkeypatch.setattr(executor, "RESERVED", RESERVED | {"proj"})
+    suffixed = GraphModel.from_pretrained(old).eval()
+    assert any(n.startswith("executor.nodes.proj_node.") for n in suffixed.state_dict())
+    assert all(torch.equal(v, wanted[k]) for k, v in suffixed(x=x).items())
+    other = suffixed.save_pretrained(tmp_path / "other")
+    monkeypatch.setattr(executor, "RESERVED", RESERVED)
+    back = GraphModel.from_pretrained(other).eval()
+    assert set(back.state_dict()) == names
+    assert all(torch.equal(v, wanted[k]) for k, v in back(x=x).items())
+
+
+def test_a_reserved_name_keeps_its_suffix(classifier_doc: dict[str, Any]) -> None:
+    text = load_document(classifier_doc).to_json().replace('"proj', '"training')
+    doc = load_document(json.loads(text))
+    names = set(Executor(Graph.build(doc)).state_dict())
+    assert any(n.startswith("nodes.training_node.") for n in names)
+    rules = [r["rename"]["to"] for r in weight_map(doc)["rules"]]
+    assert r"nodes.training_node.\1" in rules
+
+
+def test_the_runtime_settings_without_an_effect_are_named_once(classifier_doc: dict) -> None:
+    classifier_doc["runtime"] = {
+        "devices": {"all": [0]},
+        "nodes": {"proj": {"bias": False}},
+        "taps": ["proj:out"],
+        "deterministic": True,
+        "placement": {"proj": "cpu"},
+        "edges": {"proj:out": {"max": 2}},
+    }
+    with pytest.warns(UserWarning) as caught:
+        model = GraphModel(classifier_doc)
+        model(x=torch.ones(1, 16))
+        StreamExecutor(model.executor)
+    (message,) = [str(w.message) for w in caught]
+    assert "deterministic, devices, nodes, taps" in message and "no effect" in message
+    assert "placement" not in message and "edges" not in message
+
+
+def test_runtime_settings_at_their_defaults_give_no_warning(classifier_doc: dict) -> None:
+    classifier_doc["runtime"] = {"deterministic": False, "taps": [], "edges": {"x": {"max": 2}}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        GraphModel(classifier_doc)

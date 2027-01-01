@@ -69,6 +69,25 @@ def _published(args: argparse.Namespace, name: str) -> Path:
     )
 
 
+EMPTY_IMAGES = ("images_without_face", "predictions_without_face")
+"""Counts of a detection dataset that rows published before them do not have (#964)."""
+
+
+def _known(new: dict[str, Any], old: dict[str, Any]) -> dict[str, Any]:
+    """The rebuilt row without the `EMPTY_IMAGES` counts that the published row lacks."""
+    if "datasets" not in new:
+        return new
+    datasets = {
+        name: {
+            k: v
+            for k, v in scores.items()
+            if k not in EMPTY_IMAGES or k in old.get("datasets", {}).get(name, {})
+        }
+        for name, scores in new["datasets"].items()
+    }
+    return {**new, "datasets": datasets}
+
+
 def _same(a: Any, b: Any) -> bool:
     if isinstance(a, float) or isinstance(b, float):
         return (
@@ -81,6 +100,17 @@ def _same(a: Any, b: Any) -> bool:
     if isinstance(a, list) and isinstance(b, list):
         return len(a) == len(b) and all(_same(x, y) for x, y in zip(a, b, strict=True))
     return bool(a == b)
+
+
+def _as_published(new: dict[str, Any], old: dict[str, Any]) -> dict[str, Any]:
+    """The rebuilt `datasets` of a row without the curve `error_at_coverage` where the published
+    row has none: it was published before the curve was added (#965)."""
+    return {
+        name: {
+            k: v for k, v in scores.items() if k != "error_at_coverage" or k in old.get(name, {})
+        }
+        for name, scores in new.items()
+    }
 
 
 def compare(
@@ -96,12 +126,14 @@ def compare(
     `statistics` is false when the published board has no statistics (`board-results/1`); then
     `ci` and `rank_group` are not compared. Otherwise every row must have them. `groups` is
     false when it was built with another rule for `rank_group`, which is then not compared, and
-    `intervals` the same for `ci`.
+    `intervals` the same for `ci`. The curve of a dataset is not compared when the published row
+    does not have it.
     """
     problems = [f"{m}: not on the published board" for m in sorted(set(rebuilt) - set(published))]
     problems += [f"{m}: not rebuilt" for m in sorted(set(published) - set(rebuilt))]
     for model in sorted(set(rebuilt) & set(published)):
-        new, old = rebuilt[model], published[model]
+        old = published[model]
+        new = _known(rebuilt[model], old)
         for key in COMPARED:
             if (key == "rank_group" and not groups) or (key == "ci" and not intervals):
                 continue
@@ -109,7 +141,9 @@ def compare(
                 if key in ("ci", "rank_group") and not statistics:
                     continue
                 problems.append(f"{model}: {key} missing")
-            elif not _same(new[key], old[key]):
+            elif not _same(
+                _as_published(new[key], old[key]) if key == "datasets" else new[key], old[key]
+            ):
                 problems.append(f"{model}: {key} changed: {old[key]!r} -> {new[key]!r}")
     return problems
 

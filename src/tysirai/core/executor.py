@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import warnings
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from typing import Any, cast
@@ -25,6 +26,9 @@ from tysirai.core.types import ELLIPSIS, Port, Tensor
 RUNNABLE = frozenset({"module", "external", "split", "merge"})
 """Node kinds the reference executor runs (a split or a merge runs on the whole batch, as a
 module); `loop` and `graph` come later."""
+
+UNUSED_SETTINGS = ("deterministic", "devices", "nodes", "taps")
+"""The settings of the `runtime` section that no executor reads yet."""
 
 
 class ExecutionError(RuntimeError):
@@ -67,16 +71,26 @@ class Executor(nn.Module):
                 f"the reference executor runs {sorted(RUNNABLE)} nodes only in this version; "
                 f"got {kinds}"
             )
+        runtime = graph.document.runtime
+        if unused := [k for k in UNUSED_SETTINGS if runtime is not None and getattr(runtime, k)]:
+            # of this line (`stacklevel=1`): a graph that is built twice in a run gives it once
+            name = f" {graph.document.task!r}" if graph.document.task else ""  # a stack has several
+            warnings.warn(
+                f"the runtime settings {', '.join(unused)} of the graph{name} have no effect: this "
+                "version checks them, but does not use them",
+                UserWarning,
+                stacklevel=1,
+            )
         self.nodes = nn.ModuleDict()
         self.devices: dict[str, torch.device] = {}
+        """Node to the device its inputs are moved to before it runs (set by `place`)."""
         self.check_ports = False
         """Check the rank and the dtype of each tensor that goes into or out of a node against
         its declared port (`evaluate` turns it on)."""
-        """Node to the device its inputs are moved to before it runs (set by `place`)."""
         self.stand_ins: dict[str, Callable[[dict[str, Any]], None]] = {}
         """Node to what `step` calls on the values in its place: an exported network
         (`tysirai.models.export.load_export`)."""
-        self.keys = _module_keys(self.order)
+        self.keys = module_keys(self.order)
         """Graph node name to its key in `nodes` (the same name unless it clashes)."""
         with torch.device(device) if device is not None else nullcontext():
             for name in self.order:
@@ -91,7 +105,9 @@ class Executor(nn.Module):
                     exc.add_note(f"while building node {name!r} ({bound.node_type.name})")
                     raise
                 module.wanted = wanted[name]
-                self.nodes[self.keys[name]] = module
+                # not `self.nodes[key] = module`, which refuses a name that a newer torch gives to
+                # an attribute of its own: the names of the weights would then change with torch
+                self.nodes._modules[self.keys[name]] = module
         self.release = self._release()
         """Node to the values `run` drops after it: those it reads last, and its outputs
         that nothing reads."""
@@ -115,6 +131,18 @@ class Executor(nn.Module):
                 release[name].append(ref)
         return release
 
+    def _load_from_state_dict(self, state_dict: dict[str, Any], prefix: str, *args: Any) -> None:
+        """Read also the weights of a node under the other form of its key: until v0.1.9 the
+        reserved names were those of the installed torch."""
+        for name, key in self.keys.items():
+            other = f"{name}_node" if key == name else name
+            old, new = f"{prefix}nodes.{other}.", f"{prefix}nodes.{key}."
+            if other in self.keys.values() or any(k.startswith(new) for k in state_dict):
+                continue
+            for k in [k for k in state_dict if k.startswith(old)]:
+                state_dict[new + k.removeprefix(old)] = state_dict.pop(k)
+        super()._load_from_state_dict(state_dict, prefix, *args)
+
     def node(self, name: str) -> Node:
         """The built module of a graph node, by its name in the graph."""
         return cast(Node, self.nodes[self.keys[name]])
@@ -124,8 +152,9 @@ class Executor(nn.Module):
     ) -> None:
         """Put nodes on devices (`runtime.placement`): each key is a node, or a component of
         a stack, whose inlined nodes are named `<component>__<node>`; the longest matching key
-        wins, and the other nodes go to `default` when it is given. A placed node gets its
-        inputs moved to its device before it runs, in eager and stream mode alike."""
+        wins, and the other nodes go to `default` when it is given. From then on the inputs
+        of a placed node, and of every node with weights or buffers, are moved to its device
+        before it runs, in eager and stream mode alike."""
 
         def keys(name: str) -> list[str]:
             return [k for k in placement if name == k or name.startswith(f"{k}__")]
@@ -147,9 +176,8 @@ class Executor(nn.Module):
                 if target is None:
                     continue
                 node = self.node(name)
-                held = next(itertools.chain(node.parameters(), node.buffers()), None)
                 # recorded before the move: a failed move can leave part of the node moved
-                moved.append((name, self.devices.get(name), None if held is None else held.device))
+                moved.append((name, self.devices.get(name), _held_on(node)))
                 device = torch.device(target)
                 node.to(device)
                 self.devices[name] = device
@@ -193,10 +221,10 @@ class Executor(nn.Module):
         node = self.node(name)
         bound = self.graph.nodes[name]
         kwargs = {port: values[ref] for port, ref in bound.inputs.items()}
-        if name in self.devices:  # a transfer at the link into a placed node
-            weight = next(node.parameters(), None)  # its weights win after a later `.to()`
-            device = weight.device if weight is not None else self.devices[name]
-            kwargs = {port: _moved(value, device) for port, value in kwargs.items()}
+        if self.devices:  # a transfer at the link; what a node holds wins after a later `.to()`
+            device = _held_on(node) or self.devices.get(name)
+            if device is not None:
+                kwargs = {port: _moved(value, device) for port, value in kwargs.items()}
         if self.check_ports:
             _check_values(name, bound.node_type.name, "input", bound.cls.inputs, kwargs)
         try:
@@ -217,12 +245,20 @@ class Executor(nn.Module):
             values[f"{name}:{port}"] = value
 
 
+def _held_on(node: nn.Module) -> torch.device | None:
+    """The device of the weights of a node, or of its buffers; `None` for a node without them."""
+    held = next(itertools.chain(node.parameters(), node.buffers()), None)
+    return None if held is None else held.device
+
+
 def _family(dtype: torch.dtype | str) -> str:
-    """float, int (also uint8), bool or complex: a port declares its family, not its width, so
-    a half precision or an autocast run fits a float32 port."""
+    """float, int, uint8, bool or complex: a port declares its family, not its width, so a half
+    precision or an autocast run fits a float32 port. `uint8` holds pixels, not indexes."""
     dtype = getattr(torch, dtype) if isinstance(dtype, str) else dtype
     if dtype == torch.bool:
         return "bool"
+    if dtype == torch.uint8:
+        return "uint8"
     if dtype.is_complex:
         return "complex"
     return "float" if dtype.is_floating_point else "int"
@@ -259,15 +295,41 @@ def _moved(value: Any, device: torch.device) -> Any:
     return value
 
 
-def _module_keys(names: list[str]) -> dict[str, str]:
-    """Keys for `nn.ModuleDict`: the node name, unless it clashes with a module attribute
-    (`training`, `forward`, ...); clashing names get a `_node` suffix that is kept unique."""
-    reserved = set(dir(nn.ModuleDict()))
+RESERVED = frozenset(
+    """
+    T_destination _apply _backward_hooks _backward_pre_hooks _buffers _call_impl
+    _compiled_call_impl _forward_hooks _forward_hooks_always_called _forward_hooks_with_kwargs
+    _forward_pre_hooks _forward_pre_hooks_with_kwargs _get_backward_hooks
+    _get_backward_pre_hooks _get_name _is_full_backward_hook _load_from_state_dict
+    _load_state_dict_post_hooks _load_state_dict_pre_hooks _maybe_warn_non_full_backward_hook
+    _modules _named_members _non_persistent_buffers_set _parameters
+    _register_load_state_dict_pre_hook _register_state_dict_hook _replicate_for_data_parallel
+    _save_to_state_dict _slow_forward _state_dict_hooks _state_dict_pre_hooks _version
+    _wrapped_call_impl add_module apply bfloat16 buffers call_super_init children clear
+    compile cpu cuda double dump_patches eval extra_repr float forward get_buffer
+    get_extra_state get_parameter get_submodule half ipu items keys load_state_dict modules
+    mtia named_buffers named_children named_modules named_parameters parameters pop
+    register_backward_hook register_buffer register_forward_hook register_forward_pre_hook
+    register_full_backward_hook register_full_backward_pre_hook
+    register_load_state_dict_post_hook register_load_state_dict_pre_hook register_module
+    register_parameter register_state_dict_post_hook register_state_dict_pre_hook
+    requires_grad_ set_extra_state set_submodule share_memory state_dict to to_empty train
+    training type update values xpu zero_grad
+    """.split()  # noqa: SIM905  (one name per line would take 90 lines)
+)
+"""The attributes of `nn.ModuleDict` in torch 2.9. The list is fixed, since the names of the weights
+in `model.safetensors` depend on it: a new version of torch must not change them."""
+
+
+def module_keys(names: list[str]) -> dict[str, str]:
+    """The key of each node in the names of the weights (`nodes.<key>.*`): the node name, unless
+    it is `RESERVED` (`training`, `forward`, ...); these get a `_node` suffix that is kept
+    unique."""
     keys: dict[str, str] = {}
     used = set(names)
     for name in names:
         key = name
-        while key in reserved or (key != name and key in used):
+        while key in RESERVED or (key != name and key in used):
             key += "_node"
         keys[name] = key
         used.add(key)

@@ -36,14 +36,16 @@ and protocol; its rows hold the scores of every dataset of every protocol, `run`
 protocol to its run, and `groups` maps each protocol name to the mean of its averaged datasets.
 An error metric (MAE) ranks the rows lowest first; its per-sample value is the absolute error,
 and a sample without a prediction (no face found, no number given) has none.
-A multi-label board (AUROC) resamples the images and computes AUROC again on each resample.
-A single-label board (`accuracy`, `balanced_accuracy`, `auroc`, `quadratic_kappa` of a
-protocol with a `multiclass` section) resamples the samples and computes its metric again
-on each resample.
+A multi-label board (AUROC, ECE, Brier score) resamples the images and computes its metric again
+on each resample. So does a board with a metric of a `multiclass` section. A sample that the
+prefix dropped (`not_found: drop`) is not scored, as in the run.
 A VQA board (`exact_match`, `token_recall`, and their `_closed` and `_open` parts) takes the
 value of each question; a question outside the part of the metric has none. When the primary
 metric is a VQA metric, the runs must have read the same data (card, variant and files), so
 that the rows pair the same questions.
+
+The scores of a single-label dataset have `error_at_coverage`, the error on the 5%, 10%, ... 100%
+of the samples with the highest confidence, which the page of the board draws.
 
 Each row lists the training datasets of its card (`training`) and flags a training dataset
 that is a test dataset of the board without a declared benchmark part (`test_overlap`).
@@ -77,19 +79,21 @@ from filelock import FileLock
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
+from tysirai.catalog.benchmarks import BenchmarkError, find_benchmark
 from tysirai.catalog.cards import Cluster, ClusterList, DatasetCard
 from tysirai.catalog.names import load_names
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
+from tysirai.eval.metrics import coco
 from tysirai.eval.metrics.card import card_for, in_family, pack_values, per_sample_of
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
 from tysirai.eval.metrics.multiclass import fill_missing as fill_multiclass
-from tysirai.eval.metrics.multiclass import quadratic_kappa
+from tysirai.eval.metrics.multiclass import quadratic_kappa, score_multiclass
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
 from tysirai.eval.metrics.multilabel import fill_missing as fill_multilabel
+from tysirai.eval.metrics.selective import SELECTIVE, selective
 from tysirai.eval.protocol import Protocol, load_protocol, pack_card
 from tysirai.eval.stats import (
     NoCommonSamples,
@@ -101,7 +105,7 @@ from tysirai.eval.stats import (
     resampled_ci,
     resampled_rank_groups,
 )
-from tysirai.models.cards import ModelCard
+from tysirai.models.cards import ModelCard, build_folder, build_prefix
 from tysirai.runs.leaderboard.spec import BoardError, BoardProtocol, BoardSpec
 from tysirai.runs.provenance import run_codes, run_parts
 from tysirai.runs.renamed import current_data, protocol_hashes
@@ -123,15 +127,15 @@ BUILT_SCHEMAS = frozenset({"board-results/1", BOARD_RESULTS})
 """Schemas of earlier builds that a new build may replace."""
 STATISTICS_METHOD = "percentile bootstrap, samples resampled within each dataset"
 DETECTION_METHOD = (
-    "percentile bootstrap, images resampled within each dataset and AP computed again on each "
-    "resample"
+    "percentile bootstrap, images resampled within each dataset and the metric computed again "
+    "on each resample"
 )
 MULTILABEL_METHOD = (
     "percentile bootstrap, images resampled within each dataset and AUROC computed again on "
     "each resample"
 )
 
-MULTICLASS_METHOD = (
+MULTICLASS_METHOD = (  # also of the multi-label metrics other than an AUROC
     "percentile bootstrap, samples resampled within each dataset and the metric computed again "
     "on each resample"
 )
@@ -169,6 +173,8 @@ class PublishedModel:
     revision: str | None = None
     seeds: list[int] | None = None
     """The seeds that TysirAI trained the version with; None when no training record says so."""
+    input: dict[str, Any] | None = None
+    """What the encoder sees of an image (`_input_of`)."""
 
 
 def published_model(name: str) -> PublishedModel:
@@ -179,9 +185,33 @@ def published_model(name: str) -> PublishedModel:
     if resolved is None:
         raise BoardError([f"{name}: not a published model"])
     card = ModelCard.load(folder)
+    build = build_folder(folder, card)  # the default build, which the board ranks
     if card.taxonomy is None:  # a model-card/2 card: the record is derived from its graph
-        card = card.model_copy(update={"taxonomy": _derived_record(folder)})
-    return PublishedModel(card, dict(resolved.files), resolved.revision, _seeds(name, card))
+        card = card.model_copy(update={"taxonomy": _derived_record(build)})
+    return PublishedModel(
+        card, dict(resolved.files), resolved.revision, _seeds(name, card), _input_of(build)
+    )
+
+
+_INPUTS = {
+    "retina.FLAIRPreprocess@1": ("size", "full frame"),
+    "histo.Preprocess@2": ("crop", "center crop"),
+}
+"""Preprocessing node to its argument with the pixels of a side, and the part of the image."""
+
+
+def _input_of(folder: Path) -> dict[str, Any] | None:
+    """The input of the encoder, from the graph (#789): `{"pixels": 512, "view": "full frame"}`.
+    None when the graph does not have exactly one node of `_INPUTS`."""
+    try:
+        nodes = load_document(folder / CONFIG_NAME).nodes.values()
+    except SchemaError:
+        return None
+    found = [n for n in nodes if n.type in _INPUTS]
+    if len(found) != 1:
+        return None
+    argument, view = _INPUTS[found[0].type]
+    return {"pixels": found[0].args[argument], "view": view}
 
 
 def _seeds(name: str, card: ModelCard) -> list[int] | None:
@@ -446,6 +476,10 @@ def _choose(
             why.append(f"{r.id} gave {name} the ground truth {r.record['oracles']} (an oracle)")
         elif r.record.get("scored_from_file"):  # #705: shown apart until a model reproduces it
             why.append(f"{r.id} was scored from a prediction file; no model ran")
+        elif r.record.get("combined"):  # #961
+            why.append(f"{r.id} combines the predictions of several runs; no model ran")
+        elif r.record.get("folds"):
+            why.append(f"{r.id} joins the folds of several models; a board names each model")
         elif identity.get("limit"):
             why.append(f"{r.id} is limited to {identity['limit']} samples")
         elif any(c.get("commit") and c.get("dirty") is not False for c in run_codes(r.record)):
@@ -454,6 +488,13 @@ def _choose(
             why.append(f"{r.id} was made by a checkout with changed source files")
         elif overrides:
             why.append(f"{r.id} changed node arguments of {name}: {sorted(overrides)}")
+        elif (
+            made := (identity.get("model") or {}).get("backend", "torch")
+        ) != model.card.backend():
+            why.append(
+                f"{r.id} ran the build {made!r} of {name}; the board ranks its default, "
+                f"{model.card.backend()!r}"
+            )
         elif (identity.get("protocol") or {}).get("sha256") not in protocol_shas:
             why.append(f"{r.id} was made with another content of {ref}")
         elif provenance.get("files") != model.files:
@@ -496,7 +537,10 @@ def _row(
         missing = sorted(d.name for d in part.protocol.datasets if d.name not in scores)
         if missing:
             raise BoardError([f"{name}: run {run.id} has no scores for {missing}"])
-        datasets |= {d.name: scores[d.name] for d in part.protocol.datasets}
+        datasets |= {
+            d.name: _with_curve(run, part.protocol, d.name, scores[d.name])
+            for d in part.protocol.datasets
+        }
     ranked = [p for p in parts if p.entry.average]
     metrics = [
         m for m in ranked[0].protocol.metrics if all(m in p.protocol.metrics for p in ranked)
@@ -529,6 +573,14 @@ def _row(
         training = _training(card, parts, list(runs.values()))
     complexity = first.record.get("complexity") or {}
     seeds = [m.seeds for _, m in models.values()]
+    # a VLM scored without generation: what its counted answers hold, None when not recorded (#953)
+    mass = {
+        d.name: (runs[p.ref].metrics.get("answer_mass") or {}).get(d.name)
+        for p in parts
+        if p.protocol.family in ("multilabel", "multiclass")
+        and models[p.ref][1].card.model_type == "vlm"
+        for d in p.protocol.datasets
+    }
     org_name, version = name.rsplit("@", 1)
     return {
         "model": org_name,
@@ -542,6 +594,7 @@ def _row(
         "average": average,
         "groups": groups,
         "datasets": datasets,
+        **({"answer_mass": mass} if mass else {}),
         # 0 is "not counted" (torch cannot see inside an ONNX or OpenCV network): unknown, not 0
         "complexity": {
             k: complexity.get(k) or None
@@ -561,7 +614,30 @@ def _row(
         "regime": next((k for k, names_ in (spec.regimes or {}).items() if name in names_), None),
         # None: not trained by TysirAI, or without a record
         "seeds": None if None in seeds else sorted({s for own in seeds for s in own or []}),
+        **({"input": model.input} if model.input else {}),
     }
+
+
+def _with_curve(
+    run: Run, protocol: Protocol, dataset: str, scores: dict[str, Any]
+) -> dict[str, Any]:
+    """The `scores` of a single-label dataset with `error_at_coverage`, computed from the
+    predictions for a run whose protocol has no metric that saves it (#965). It counts the
+    samples that the scores count: not those that the prefix dropped."""
+    if protocol.multiclass is None or "error_at_coverage" in scores:
+        return scores
+    records = [
+        r for r in run.predictions(dataset) if not protocol.prefix_found or r.get("found", True)
+    ]
+    found = score_multiclass(
+        [r["prediction"] for r in records],
+        [int(r["label"]) for r in records],
+        k=len(protocol.multiclass.classes),
+        metrics=["aurc"],
+        primary="aurc",
+        resamples=0,
+    )
+    return {**scores, "error_at_coverage": found.curve} if found.curve else scores
 
 
 def _made_with(runs: Sequence[Run]) -> dict[str, list[str | None]]:
@@ -623,7 +699,7 @@ def _training(card: ModelCard, parts: list[_Part], runs: Sequence[Run] = ()) -> 
         if "@" in item.dataset and not names.same_version(item.dataset, ref):  # other samples
             return False
         try:
-            return names.same_version(load_benchmark(item.benchmark).dataset, ref)
+            return names.same_version(find_benchmark(item.benchmark, item.dataset).dataset, ref)
         except BenchmarkError:  # not in this catalog: warn rather than fail the build
             return False
 
@@ -750,26 +826,33 @@ def _per_sample(
 
 def _detection_curves(
     name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
-) -> tuple[list[list[str]], list[tuple[Any, Any]]]:
-    """Sample ids and per-image AP counts (`image_curves`) on each averaged dataset, in sample
-    id order, scored again from the predictions; their mean AP must be the primary value."""
+) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
+    """Sample ids and, on each averaged dataset, what `_resampled_ap` takes: the per-image AP
+    counts (`image_curves`), or the matches of a COCO metric. The images are in sample id order,
+    scored again from the predictions; the mean must be the primary value."""
     import numpy as np
 
     _, _, subset = metric.partition("@")
     ids: list[list[str]] = []
-    curves: list[tuple[Any, Any]] = []
+    curves: list[tuple[Any, ...]] = []
     values = []
     for dataset in averaged:
-        records = sorted(run.predictions(dataset), key=lambda r: str(r["sample_id"]))
+        given = list(run.predictions(dataset))
+        records = sorted(given, key=lambda r: str(r["sample_id"]))
         ids.append([str(r["sample_id"]) for r in records])
         if len(set(ids[-1])) != len(ids[-1]):
             raise BoardError([f"{name}: run {run.id} repeats sample ids in {dataset}"])
-        preds = normalized([np.asarray(r["prediction"], dtype=float) for r in records])
-        faces = [np.asarray(r["label"], dtype=float).reshape(-1, 4) for r in records]
-        keep = [r["subsets"][subset] for r in records] if subset else None
-        image, counts = image_curves(preds, faces, keep)
-        curves.append((image, counts))
-        values.append(float(resampled_ap(image, counts, np.ones((1, len(records))))[0]))
+        if metric in coco.METRICS:  # equal scores keep the order of the run, as in its scores
+            place = {s: i for i, s in enumerate(ids[-1])}
+            matches = coco.match([r["prediction"] for r in given], [r["label"] for r in given])
+            matches = matches.moved(np.array([place[str(r["sample_id"])] for r in given], int))
+            curves.append((matches.counts, matches, metric))
+        else:
+            preds = normalized([np.asarray(r["prediction"], dtype=float) for r in records])
+            faces = [np.asarray(r["label"], dtype=float).reshape(-1, 4) for r in records]
+            keep = [r["subsets"][subset] for r in records] if subset else None
+            curves.append(image_curves(preds, faces, keep))
+        values.append(float(_resampled_ap(curves[-1], np.ones((1, len(records))))[0]))
     again = sum(values) / len(values)
     if not abs(again - primary) <= 1e-9:
         raise BoardError(
@@ -781,15 +864,18 @@ def _detection_curves(
 def _multilabel_scores(
     name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
 ) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
-    """Sample ids and `(scores, labels, answered, column)` on each averaged dataset, in sample
-    id order, scored again from the predictions; their mean must be the primary value.
-    `answered` marks the samples with a prediction (the others take the worst scores, as the
-    scorer gives them); `column` is the class of the metric (None: the mean)."""
+    """Sample ids and `(scores, labels, answered, column, kind)` on each averaged dataset, in
+    sample id order, scored again from the predictions; their mean must be the primary value.
+    `answered` marks the samples with a prediction (the AUROC gives the others the worst scores,
+    as the scorer does); `column` is the class of the metric (None: the mean), and `kind` its
+    name without the class (`auroc`, `ece`, `brier`)."""
     import numpy as np
 
     assert protocol.multilabel is not None  # a multi-label metric validates only with it
     classes = protocol.multilabel.classes
-    column = None if metric == "auroc_mean" else [metric_name(c) for c in classes].index(metric)
+    kind = metric.split("_")[0]
+    names = [metric_name(c, kind) for c in classes]
+    column = None if metric == f"{kind}_mean" else names.index(metric)
     ids: list[list[str]] = []
     parts: list[tuple[Any, ...]] = []
     for dataset in averaged:
@@ -810,13 +896,38 @@ def _multilabel_scores(
             [[np.nan if v is None else v for v in r["label"]] for r in records], dtype=float
         )
         scores = fill_multilabel(scores, labels, scored)
-        parts.append((scores, labels, scored.astype(float), column))
-    again = sum(float(_resampled_auroc(p, np.ones((1, len(p[0]))))[0]) for p in parts) / len(parts)
+        parts.append((scores, labels, scored.astype(float), column, kind))
+    ones = [_resampled_multilabel(p, np.ones((1, len(p[0]))))[0] for p in parts]
+    again = sum(float(v) for v in ones) / len(parts)
     if not abs(again - primary) <= 1e-9:
         raise BoardError(
             [f"{name}: run {run.id} scores {again} from its predictions, not {primary}"]
         )
     return ids, parts
+
+
+def _resampled_multilabel(part: tuple[Any, ...], weights: Any) -> Any:
+    """The multi-label metric on each resample of `weights`. The calibration metrics leave out a
+    sample without a prediction, as the scorer does (`missing: excluded`)."""
+    import numpy as np
+
+    from tysirai.eval.metrics.calibration import binary_brier, binary_ece
+
+    probs, labels, answered, column, kind = part
+    if kind == "auroc":
+        return _resampled_auroc(part[:4], weights)
+    score: Callable[..., float] = binary_ece if kind == "ece" else binary_brier
+    classes = range(probs.shape[1]) if column is None else [column]
+    counted = np.where((labels == 0) | (labels == 1), answered[:, None], 0.0)
+    out = []
+    for w in np.asarray(weights, dtype=np.float64):
+        # a label that is not scored has the weight 0, and no NaN may reach the sum
+        found = np.array(
+            [score(probs[:, k], np.nan_to_num(labels[:, k]), weights=w * counted[:, k])
+             for k in classes]
+        )  # fmt: skip
+        out.append(np.nan if np.isnan(found).all() else float(np.nanmean(found)))
+    return np.array(out)
 
 
 def _resampled_auroc(part: tuple[Any, ...], weights: Any) -> Any:
@@ -839,10 +950,11 @@ def _resampled_auroc(part: tuple[Any, ...], weights: Any) -> Any:
 def _multiclass_scores(
     name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
 ) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
-    """Sample ids and `(probs, labels, answered, metric)` on each averaged dataset, in sample
-    id order, scored again from the predictions; their mean must be the primary value.
+    """Sample ids and `(probs, labels, answered, metric, kept)` on each averaged dataset, in
+    sample id order, scored again from the predictions; their mean must be the primary value.
     `answered` marks the samples with a prediction; the others are filled as the card of the
-    metric says (`fill_missing` of the scorer)."""
+    metric says (`fill_missing` of the scorer). `kept` is 0 for a sample that the prefix of the
+    protocol dropped: no metric counts it (`without_dropped`)."""
     import numpy as np
 
     assert protocol.multiclass is not None  # checked by the caller
@@ -862,11 +974,16 @@ def _multiclass_scores(
             ]
         )
         probs = np.array([p if ok else [0.0] * k for p, ok in zip(given, scored, strict=True)])
-        labels = np.array([int(r["label"]) for r in records])
+        lost = [_dropped(protocol, r) for r in records]
+        # nothing scores a dropped sample, and its label may be empty: class 0 in its place
+        labels = np.array(
+            [0 if gone else int(r["label"]) for r, gone in zip(records, lost, strict=True)]
+        )
         if labels.size and (labels.min() < 0 or labels.max() >= k):
             raise BoardError([f"{name}: run {run.id} has labels outside 0 to {k - 1} in {dataset}"])
         probs = fill_multiclass(probs, labels, scored, metric)
-        parts.append((probs, labels, scored.astype(float), metric))
+        kept = 1.0 - np.array(lost, dtype=float)
+        parts.append((probs, labels, scored * kept, metric, kept))
     ones = [_resampled_multiclass(p, np.ones((1, len(p[0]))))[0] for p in parts]
     again = sum(float(v) for v in ones) / len(parts)
     if not abs(again - primary) <= 1e-9:
@@ -876,14 +993,39 @@ def _multiclass_scores(
     return ids, parts
 
 
+def _dropped(protocol: Protocol, record: dict[str, Any]) -> bool:
+    """The prefix of the protocol found nothing in the sample, which is then not scored."""
+    return protocol.prefix_found and record.get("found", True) is False
+
+
+def without_dropped(
+    scored: list[tuple[list[list[str]], list[tuple[Any, ...]]]],
+) -> list[tuple[list[list[str]], list[tuple[Any, ...]]]]:
+    """The rows of `_multiclass_scores` (the same sample ids) without the samples that the prefix
+    dropped in all of them, so that the bootstrap draws from the scored samples, as the scorer of
+    the run does. A sample that only some rows dropped stays, with the weight 0 in those rows."""
+    import numpy as np
+
+    out: list[tuple[list[list[str]], list[tuple[Any, ...]]]] = [([], []) for _ in scored]
+    for d in range(len(scored[0][0]) if scored else 0):
+        keep = np.any([parts[d][4] > 0 for _, parts in scored], axis=0)
+        for (ids, parts), (new_ids, new_parts) in zip(scored, out, strict=True):
+            probs, labels, answered, metric, kept = parts[d]
+            new_ids.append([i for i, k in zip(ids[d], keep, strict=True) if k])
+            new_parts.append((probs[keep], labels[keep], answered[keep], metric, kept[keep]))
+    return out
+
+
 def _resampled_multiclass(part: tuple[Any, ...], weights: Any) -> Any:
     """The single-label metric (`tysirai.eval.metrics.multiclass`) on each resample of
     `weights`; a sample without a prediction is filled by `_multiclass_scores`. A class without
     a drawn sample has no recall, as a class that is not a label of the dataset."""
     import numpy as np
 
-    probs, labels, _, metric = part
-    w = np.asarray(weights, dtype=np.float64)
+    from tysirai.eval.metrics.calibration import brier, ece
+
+    probs, labels, _, metric, kept = part
+    w = np.asarray(weights, dtype=np.float64) * kept
     if metric == "auroc":
         onehot = np.eye(probs.shape[1])[labels]
         out = []
@@ -897,16 +1039,32 @@ def _resampled_multiclass(part: tuple[Any, ...], weights: Any) -> Any:
     if metric == "quadratic_kappa":
         predicted = probs.argmax(axis=1)
         return np.array([quadratic_kappa(labels, predicted, probs.shape[1], row) for row in w])
-    correct = (probs.argmax(axis=1) == labels).astype(np.float64)
+    if metric in ("ece", "brier"):
+        score: Callable[..., float] = ece if metric == "ece" else brier
+        return np.array([score(probs, labels, weights=row) for row in w])
+    if SELECTIVE.fullmatch(metric):
+        rows = np.arange(len(labels))
+        drawn = (np.repeat(rows, row.astype(np.int64)) for row in w)
+        return np.array([selective(metric, probs[i], labels[i]) for i in drawn])
+    predicted = probs.argmax(axis=1)
+    correct = (predicted == labels).astype(np.float64)
+
+    def share(part: Any, total: Any) -> Any:  # NaN for a resample without such a sample
+        return np.where(total > 0, part / np.where(total > 0, total, 1.0), np.nan)
+
     if metric == "accuracy":
-        return (w @ correct) / w.sum(axis=1)
-    recalls = []
-    for c in np.unique(labels):
+        return share(w @ correct, w.sum(axis=1))
+    if metric not in ("balanced_accuracy", "f1_macro"):
+        raise BoardError([f"the metric {metric!r} is not computed again from the predictions"])
+    found_of = []
+    for c in np.union1d(predicted, labels):
         member = (labels == c).astype(np.float64)
-        total = w @ member
         hit = w @ (correct * member)
-        recalls.append(np.where(total > 0, hit / np.where(total > 0, total, 1.0), np.nan))
-    stacked = np.stack(recalls)
+        if metric == "f1_macro":  # a class that is neither a label nor an answer has no F1
+            found_of.append(share(2 * hit, w @ member + w @ (predicted == c).astype(np.float64)))
+        else:
+            found_of.append(share(hit, w @ member))
+    stacked = np.stack(found_of)
     found = np.isfinite(stacked).any(axis=0)
     values = np.full(len(w), np.nan)
     values[found] = np.nanmean(stacked[:, found], axis=0)
@@ -914,6 +1072,8 @@ def _resampled_multiclass(part: tuple[Any, ...], weights: Any) -> Any:
 
 
 def _resampled_ap(part: tuple[Any, ...], weights: Any) -> Any:
+    if len(part) == 3:  # a COCO metric (`_detection_curves`)
+        return coco.resampled(part[1], part[2], weights)
     return resampled_ap(part[0], part[1], weights)
 
 
@@ -960,11 +1120,18 @@ def _resampled(
 
 _RESAMPLED = {
     "detection": (_detection_curves, _resampled_ap, DETECTION_METHOD),
-    "multilabel": (_multilabel_scores, _resampled_auroc, MULTILABEL_METHOD),
+    "multilabel": (_multilabel_scores, _resampled_multilabel, MULTILABEL_METHOD),
     "multiclass": (_multiclass_scores, _resampled_multiclass, MULTICLASS_METHOD),
 }
 """Per family whose metrics are not means of per-sample values: what a row keeps of each
 dataset, the metric on resamples of its samples, and the method written to `board.json`."""
+
+
+def _resampling_method(family: str, metric: str) -> str:
+    """What `board.json` says of the statistics of a board of `metric`."""
+    if family == "multilabel" and not metric.startswith("auroc"):
+        return MULTICLASS_METHOD
+    return _RESAMPLED[family][2]
 
 
 def _coverage(family: str, values: Any) -> list[int]:
@@ -974,7 +1141,8 @@ def _coverage(family: str, values: Any) -> list[int]:
 
     if family in ("multilabel", "multiclass"):
         scored = np.asarray(values[2])
-        return [int(scored.sum()), int(scored.size)]
+        total = values[4].sum() if family == "multiclass" else scored.size  # not the dropped ones
+        return [int(scored.sum()), int(total)]
     if family == "detection":
         n = len(values[0])
         return [n, n]
@@ -1016,6 +1184,15 @@ def _cluster_ids(
         raise BoardError([str(exc)]) from None
 
 
+def right_answers(part: tuple[Any, ...]) -> Any:
+    """Per sample of a single-label dataset (`_multiclass_scores`), 1 for a right answer and 0
+    for a wrong one; NaN for a sample that the prefix dropped."""
+    import numpy as np
+
+    probs, labels, _, _, kept = part
+    return np.where(kept > 0, (probs.argmax(axis=1) == labels).astype(float), np.nan)
+
+
 def _right_or_wrong(samples: list[list[Any]], family: str, metric: str) -> list[Any] | None:
     """Per row, 1 or 0 for each sample of the averaged dataset, when the primary value is a share of
     right samples of one dataset; else None (several datasets, or another metric)."""
@@ -1026,7 +1203,7 @@ def _right_or_wrong(samples: list[list[Any]], family: str, metric: str) -> list[
     if family == "multiclass" and pack_card(family, metric) is None:
         if metric != "accuracy":
             return None
-        return [(row[0][0].argmax(axis=1) == row[0][1]).astype(float) for row in samples]
+        return [right_answers(row[0]) for row in samples]
     if family in _RESAMPLED and pack_card(family, metric) is None:
         return None
     values = [np.asarray(row[0], dtype=np.float64) for row in samples]
@@ -1284,7 +1461,8 @@ def _sample_views(
             per: dict[str, dict[str, tuple[bool, str, str, bool]]] = {}
             confusion: dict[str, list[list[int]]] = {}
             for key, runs in models:
-                records = runs[part.ref].predictions(entry.name)
+                given = runs[part.ref].predictions(entry.name)
+                records = [r for r in given if not _dropped(protocol, r)]
                 found = _answers(protocol, records)
                 per[key] = {str(r["sample_id"]): a for r, a in zip(records, found, strict=True)}
                 if classes is not None:
@@ -1357,11 +1535,16 @@ def _different_graphs(of_row: dict[str, str], published: dict[str, PublishedMode
     """The models of one row that are not the same graph as the first: they may differ in their
     weights only, else the row would not be one method."""
     first, *others = dict.fromkeys(of_row.values())
-    want = published[first].files.get(CONFIG_NAME)
+
+    def graph(name: str) -> str | None:
+        model = published[name]
+        return model.files.get(build_prefix(model.card) + CONFIG_NAME)
+
+    want = graph(first)
     return [
         f"{name}: another {CONFIG_NAME} than {first}, the first model of its row"
         for name in others
-        if want is None or published[name].files.get(CONFIG_NAME) != want
+        if want is None or graph(name) != want
     ]
 
 
@@ -1458,6 +1641,8 @@ def build_board(
             where[d.name] = part
     if len({tuple(p.protocol.multiclass.classes) for p in parts if p.protocol.multiclass}) > 1:
         raise BoardError(["the protocols have different classes"])  # the board shows one list
+    if pooled := [p.ref for p in parts if p.protocol.folds == "pooled"]:
+        raise BoardError([f"{pooled}: pooled folds, and a board has the mean of its datasets"])
     averaged = [d for p in parts if p.entry.average for d in p.own_averaged]
     weights = {  # the weight of each averaged dataset in the primary value
         d: 1.0 if spec.primary.aggregate == "mean_over_datasets" else 1.0 / len(p.own_averaged)
@@ -1517,11 +1702,6 @@ def build_board(
     rows = [rows[i] for i in order]
     chosen = [chosen[i] for i in order]
     stats = spec.statistics
-    if family == "multiclass" and spec.primary.metric == "f1_macro":
-        # shortcut: no weighted F1 on resamples yet; add it when a board ranks by F1
-        raise BoardError(
-            ["a single-label board ranks by accuracy, balanced_accuracy, auroc or quadratic_kappa"]
-        )
     if family is None:
         raise BoardError([f"no per-sample values for the metric {spec.primary.metric!r}"])
     resampled_metric = family in _RESAMPLED
@@ -1561,6 +1741,8 @@ def build_board(
     ]
     if differ:  # the rank groups compare rows sample by sample
         raise BoardError(differ, spec.name)
+    if family == "multiclass":
+        scored = without_dropped(scored)
     samples = [values for _, values in scored]
     for row, values in zip(rows, samples, strict=True):
         row["coverage"] = {d: _coverage(family, v) for d, v in zip(averaged, values, strict=True)}
@@ -1663,7 +1845,11 @@ def build_board(
             "datasets": datasets,
             "made_with": _mixed(rows),
             "statistics": {
-                "method": (_RESAMPLED[family][2] if resampled_metric else STATISTICS_METHOD)
+                "method": (
+                    _resampling_method(family, spec.primary.metric)
+                    if resampled_metric
+                    else STATISTICS_METHOD
+                )
                 + METHOD_NOTE
                 + (SHARED_NOTE if any(isinstance(c, Shared) for c in ids or []) else "")
                 + (PROPORTION_NOTE if right is not None else ""),

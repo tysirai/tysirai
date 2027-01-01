@@ -30,6 +30,9 @@ The folder gets the ONNX file (and the TensorFlow Lite file) and `tysirai-export
 model and its provenance, the input and outputs with the graph values they stand for, the
 nodes left in Python, the check and the versions of the tools.
 
+The format `layers` writes `layers.json` instead, the list of every operation of the network
+(`tysirai.models.layers`), checked in the same way: the network is built again from the file.
+
 `load_export` reads such a folder back for `tysirai evaluate`: the published model, with its
 network replaced by the file.
 
@@ -42,6 +45,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import io
+import itertools
 import json
 import math
 import os
@@ -51,6 +55,7 @@ import shutil
 import subprocess
 import tempfile
 from dataclasses import dataclass, field
+from functools import partial
 from importlib import metadata
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -60,22 +65,25 @@ import torch
 from torch import nn
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Sequence
 
     from tysirai.core.executor import Executor
     from tysirai.core.graph import Graph
     from tysirai.core.model import GraphModel
     from tysirai.hosts.base import Store
     from tysirai.models.fidelity import FidelityReport
+    from tysirai.models.layers import Change
+    from tysirai.nodes.hub import HubEncoder
 
 __all__ = [
     "FORMATS", "MANIFEST", "PRECISIONS", "Cut", "ExportError", "ExportResult", "export",
     "find_cut", "load_export",
 ]  # fmt: skip
 
-FORMATS = ("onnx", "tflite")
+FORMATS = ("onnx", "tflite", "layers")
 PRECISIONS = ("float32", "fp16", "int8")
 MANIFEST = "tysirai-export.json"
+BLOCKS = "blocks.safetensors"
 ONNX2TF = "onnx2tf==2.6.9"
 """The converter `uvx` runs when no `onnx2tf` is on the PATH (it pins its own dependencies,
 so it runs in its own environment, never in this one)."""
@@ -128,7 +136,7 @@ def find_cut(
             raise ExportError(f"{weighted[0]} reads {len(bound)} values: give the start")
         start = next(iter(bound.values()))
     _check_key(graph, start, "start")
-    wanted = list(ends) or [_last_tensor(graph, ref) for ref in graph.document.outputs.values()]
+    wanted = list(ends) or _last_tensors(graph, graph.document.outputs.values())
     for key in wanted:
         _check_key(graph, key, "end")
     nodes = _between(graph, start, wanted)
@@ -170,15 +178,20 @@ def _check_key(graph: Graph, key: str, what: str) -> None:
         raise ExportError(f"{what} {key!r}: no node output of that name")
 
 
-def _last_tensor(graph: Graph, ref: str) -> str:
-    """From a public output, step back over the nodes whose output is not a tensor."""
-    while ":" in ref and graph.output_port(ref).kind != "tensor":
-        node = ref.split(":", 1)[0]
-        bound = graph.nodes[node].inputs
-        if len(bound) != 1:
-            raise ExportError(f"{node} gives {ref} from {len(bound)} values: give the ends")
-        ref = next(iter(bound.values()))
-    return ref
+def _last_tensors(graph: Graph, refs: Iterable[str]) -> list[str]:
+    """From the public outputs, step back over the nodes that give something else than tensors (a
+    decoder gives text, and maybe its scores); one that reads several values gives an end for
+    each."""
+    read = [r for n in graph.nodes.values() for r in n.inputs.values()]
+    used = {r for r in (*read, *graph.document.outputs.values()) if ":" in r}
+    python = {r.split(":", 1)[0] for r in used if graph.output_port(r).kind != "tensor"}
+    found: list[str] = []
+    for ref in refs:
+        if (node := ref.split(":", 1)[0]) in python and ":" in ref:
+            found += _last_tensors(graph, graph.nodes[node].inputs.values())
+        else:
+            found.append(ref)
+    return list(dict.fromkeys(found))
 
 
 def _between(graph: Graph, start: str, ends: Sequence[str]) -> list[str]:
@@ -236,6 +249,7 @@ def export(
     calibrate: str | None = None,
     samples: int = 500,
     seed: int = 0,
+    blocks: bool = False,
     trust_code: bool = False,
     hosts: Sequence[Store] | None = None,
     say: Callable[[str], None] | None = None,
@@ -244,8 +258,9 @@ def export(
     the precision when it is not float32) and check it on the fidelity set of the model.
 
     `int8` needs `calibrate`, a split as `dataset@version:split`, of which `samples` are drawn
-    with `seed`."""
-    from tysirai.api import _fetch, load
+    with `seed`. `blocks`, for `layers`, also writes the outputs after each block for the first
+    sample of the fidelity set (`BLOCKS`)."""
+    from tysirai.api import _fetch, load, rebuilt_folder
     from tysirai.models.fidelity import load_set
 
     if to not in FORMATS:
@@ -254,14 +269,16 @@ def export(
         raise ExportError(f"precision {precision!r}: expected one of {list(PRECISIONS)}")
     if precision != "float32" and to != "onnx":
         raise ExportError(f"{precision} is made for ONNX only, not for {to}")
+    if blocks and to != "layers":
+        raise ExportError(f"the outputs after each block go with layers, not with {to}")
     if (precision == "int8") != (calibrate is not None):
         raise ExportError("int8 needs a calibration split (dataset@version:split), others none")
     if samples < 1:
         raise ExportError("the calibration needs at least 1 sample")
     say = say or (lambda message: None)
     # resolved once: the model and its fidelity set come from the same version
-    folder, _, pinned = _fetch(name, hosts, stacklevel=3)
-    model = load(pinned, hosts=hosts, trust_code=trust_code)
+    folder, resolved, pinned = _fetch(name, hosts, "torch", stacklevel=3)
+    model = load(pinned, hosts=hosts, trust_code=trust_code, backend="torch")
     card = model.card
     if card is None or card.fidelity is None:
         raise ExportError(f"{name}: no card with a fidelity set, so the export cannot be checked")
@@ -273,13 +290,16 @@ def export(
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise ExportError(f"{target} is not an empty folder")
     model.eval()
+    if to == "layers":  # the networks that a node keeps outside the graph are described too
+        for node in _hub_nodes(model).values():
+            node.add_module("network", node.load())
     cut = find_cut(model.graph, model.executor, start, ends)
     _want(model, cut)
     calibration, rows = None, None
     if calibrate is not None:  # before the slow part: a refused split stops the export here
         calibration, rows = _calibration(model, cut, calibrate, samples, seed)
     say(f"network of {title}: {cut.start} -> {', '.join(cut.ends)} ({len(cut.nodes)} nodes)")
-    from tysirai.models.cards import _inside
+    from tysirai.models.cards import _inside, build_prefix
 
     if not _inside(folder, card.fidelity.set):  # the card is not checked by load
         raise ExportError(f"fidelity.set: {card.fidelity.set!r} is not a folder of the model")
@@ -288,6 +308,20 @@ def export(
     x = values[cut.start]
     if not isinstance(x, torch.Tensor) or x.ndim == 0 or x.shape[0] < 2:
         raise ExportError(f"{cut.start}: expected a batch of at least 2 tensors to trace")
+    if to == "layers":
+        return _layers(
+            model,
+            cut,
+            folder / build_prefix(card),
+            target,
+            inputs,
+            expected,
+            x,
+            blocks=blocks,
+            atol=atol,
+            rtol=rtol,
+            rebuilt=folder if resolved is None else rebuilt_folder(resolved, build_prefix(card)),
+        )
     tools = _versions()
     with tempfile.TemporaryDirectory() as tmp:
         onnx_file = Path(tmp) / "model.onnx"
@@ -295,17 +329,17 @@ def export(
         files = [onnx_file]
         say("checking the ONNX file on the fidelity set")
         report, diffs = _passed(
-            model, cut, inputs, expected, _onnx_runner(onnx_file, names), card, atol, rtol
+            model, cut, inputs, expected, onnx_runner(onnx_file, names), card, atol, rtol
         )
         first = {k: v[:1] for k, v in inputs.items()}
         alone = {k: v[:1] for k, v in expected.items()}
-        _passed(model, cut, first, alone, _onnx_runner(onnx_file, names), card, atol, rtol)
+        _passed(model, cut, first, alone, onnx_runner(onnx_file, names), card, atol, rtol)
         if to == "tflite":
             say("converting the ONNX file to TensorFlow Lite (onnx2tf)")
             tflite_file, tools["onnx2tf"] = _onnx2tf(onnx_file, Path(tmp) / "tflite")
             files.append(tflite_file)
             say("checking the TensorFlow Lite file on the fidelity set")
-            runner = _tflite_runner(tflite_file, names, x.shape)
+            runner = tflite_runner(tflite_file, names, x.shape)
             report, diffs = _passed(model, cut, inputs, expected, runner, card, atol, rtol)
         if precision != "float32":
             small = Path(tmp) / f"model-{precision}.onnx"
@@ -318,7 +352,7 @@ def export(
             files.append(small)
             say(f"running the {precision} file on the fidelity set")
             report, diffs = _runs(
-                model, cut, inputs, expected, _onnx_runner(small, names), card, atol, rtol
+                model, cut, inputs, expected, onnx_runner(small, names), card, atol, rtol
             )
         target.mkdir(parents=True, exist_ok=True)
         for one in files:
@@ -343,19 +377,310 @@ def export(
         "outputs": [_port(n, key, values[key]) for n, key in zip(names[1:], cut.ends, strict=True)],
         "network": cut.nodes,
         "python": {"before": cut.before, "after": cut.after},
-        "check": {
-            "equal": report.ok,
-            "set": card.fidelity.set,
-            "samples": int(x.shape[0]),
-            "atol": atol,
-            "rtol": rtol,
-            "max_abs_diff": diffs,
-            "outputs": report.to_dict()["results"],
-        },
+        "check": _checked(report, card, x, atol, rtol, diffs),
         "tools": tools,
     }
     (target / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     return ExportResult(target, file, manifest)
+
+
+def _layers(
+    model: GraphModel,
+    cut: Cut,
+    folder: Path,
+    target: Path,
+    inputs: dict[str, Any],
+    expected: dict[str, Any],
+    x: torch.Tensor,
+    *,
+    blocks: bool,
+    atol: float,
+    rtol: float,
+    rebuilt: Path,
+) -> ExportResult:
+    """Write `layers.json` of the network into `target`, after the network built from it and
+    from the weights file gave the outputs of the model."""
+    from safetensors.torch import save_file
+
+    from tysirai.models import layers
+    from tysirai.runs.store import canonical_hash
+
+    card = model.card
+    assert card is not None and card.fidelity is not None  # checked by `export`
+    net = _Network(model.executor, cut).eval()
+    try:
+        weights = _weights(model, cut, net, folder, rebuilt)
+        found = layers.describe(net, x.clone(), weights.saved, model.executor, weights.changes)
+        document: dict[str, Any] = {
+            "layers": layers.SCHEMA,
+            "model": f"{card.name}@{card.version}",
+            "graph": canonical_hash(json.loads(model.document.to_json())),
+            "made_with": {
+                "torch": metadata.version("torch"),
+                "tysirai": _tysirai_version(),
+                **found.packages,
+            },
+            "weights": weights.files,
+            "inputs": [{**one, "value": cut.start} for one in found.inputs],
+            "outputs": [
+                {**one, "value": key} for one, key in zip(found.outputs, cut.ends, strict=True)
+            ],
+            "python": {"before": cut.before, "after": cut.after},
+            "constants": found.constants,
+            "operations": found.operations,
+            "left_out": found.left_out,
+        }
+        # what a reader of the file gets, not what is in memory
+        read = json.loads(json.dumps(document, allow_nan=False))
+    except layers.LayersError as exc:
+        raise ExportError(str(exc)) from exc
+
+    def network(batch: np.ndarray) -> list[np.ndarray]:
+        given = {**weights.tensors, "constants": found.tensors}
+        return [out.numpy() for out in layers.run(read, given, torch.from_numpy(batch))]
+
+    report, diffs = _passed(model, cut, inputs, expected, network, card, atol, rtol)
+    if found.batch:
+        first = {k: v[:1] for k, v in inputs.items()}
+        alone = {k: v[:1] for k, v in expected.items()}
+        _passed(model, cut, first, alone, network, card, atol, rtol)
+    document["check"] = _checked(report, card, x, atol, rtol, diffs)
+    target.mkdir(parents=True, exist_ok=True)
+    if found.tensors:
+        save_file(found.tensors, target / layers.CONSTANTS)
+        document["weights"]["constants"] = {
+            "file": layers.CONSTANTS, "sha256": _sha256(target / layers.CONSTANTS)
+        }  # fmt: skip
+    if blocks:
+        save_file(_block_outputs(model, cut, x[:1]), target / BLOCKS)
+    file = target / layers.FILE
+    file.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8", newline="\n")
+    return ExportResult(target, file, document)
+
+
+def _hub_nodes(model: GraphModel) -> dict[str, HubEncoder]:
+    """The nodes whose weights are a file of another repository."""
+    from tysirai.nodes.hub import HubEncoder
+
+    nodes = {name: model.executor.node(name) for name in model.executor.order}
+    return {name: node for name, node in nodes.items() if isinstance(node, HubEncoder)}
+
+
+@dataclass
+class _Weights:
+    """The weights files that `layers.json` names."""
+
+    files: dict[str, Any] = field(default_factory=dict)
+    """What the file says of each, by its short name."""
+    tensors: dict[str, dict[str, torch.Tensor]] = field(default_factory=dict)
+    saved: dict[str, str] = field(default_factory=dict)
+    """The place of a tensor of the network, as `file:name`."""
+    changes: dict[str, Change] = field(default_factory=dict)
+    """The tensors that are computed from one of a file."""
+
+    def add(
+        self, name: str, file: str, sha256: str, tensors: dict[str, torch.Tensor], key: str | None
+    ) -> None:
+        self.files[name] = {"file": file, "sha256": sha256, **({"key": key} if key else {})}
+        self.tensors[name] = tensors
+
+    def match(
+        self,
+        names: list[str],
+        held: dict[str, tuple[str, torch.Tensor]],
+        made: dict[str, tuple[str, Callable[[torch.Tensor], torch.Tensor]]] | None = None,
+    ) -> None:
+        """Find each tensor of `held` (its place in the network, its name and its values) in the
+        files `names`. It is found by its values, so its name is right whatever is renamed at
+        loading. `made` has the tensors that are computed at loading (`HubEncoder.changes`)."""
+        from tysirai.models.layers import Change, LayersError
+
+        pool = {f"{n}:{key}": t for n in names for key, t in self.tensors[n].items()}
+        by_shape: dict[Any, list[str]] = {}
+        for ref, tensor in pool.items():
+            by_shape.setdefault(tensor.shape, []).append(ref)
+        used: set[str] = set()
+        for target, (name, value) in held.items():
+            if name in (made or {}):
+                source, make = (made or {})[name]
+                ref = f"{names[0]}:{source}"
+                self.changes[target] = Change(ref, pool[ref].float(), make)
+            else:
+                # the same values can stand under several names: the closest name first
+                alike = sorted(by_shape.get(value.shape, ()), key=lambda r: -_common_end(r, name))
+                found = next((r for r in alike if _equal(pool[r], value)), None)
+                if found is not None:
+                    self.saved[target] = ref = found
+                elif value.numel() < 2 or bool((value == value.flatten()[0]).all()):
+                    continue  # its first value, which no file has: a constant
+                elif (part := _part(pool, value)) is not None:
+                    ref, make = part
+                    self.changes[target] = Change(ref, pool[ref].float(), make)
+                else:
+                    raise LayersError(
+                        f"{name} is changed at loading, and how is not described (a node says it "
+                        "with `changes`)"
+                    )
+            used.add(ref)
+        for name in names:
+            kinds = {pool[r].dtype for r in used if r.startswith(f"{name}:")}
+            if any(k.is_floating_point and k != torch.float32 for k in kinds):
+                self.files[name]["read_as"] = "float32"
+
+
+def _part(
+    pool: dict[str, torch.Tensor], value: torch.Tensor
+) -> tuple[str, Callable[[torch.Tensor], torch.Tensor]] | None:
+    """The tensor that `value` is an equal part of, such as the query of a joint `qkv`."""
+    for ref, whole in pool.items():
+        if whole.dim() != value.dim():
+            continue
+        other = [d for d in range(whole.dim()) if whole.shape[d] != value.shape[d]]
+        if len(other) != 1 or whole.shape[other[0]] % max(1, value.shape[other[0]]):
+            continue
+        d, size = other[0], value.shape[other[0]]
+        for start in range(0, whole.shape[d] if size else 0, size or 1):
+            if _equal(whole.narrow(d, start, size), value):
+                return ref, partial(torch.narrow, dim=d, start=start, length=size)
+    return None
+
+
+def _weights(model: GraphModel, cut: Cut, net: nn.Module, folder: Path, rebuilt: Path) -> _Weights:
+    """The files with the weights of `net`: `model.safetensors` of `folder`, the original files
+    of a rebuild model (its own file is in `rebuilt`), and those that a node reads itself."""
+    from safetensors.torch import load_file
+
+    from tysirai.api import _HUB_FILE, _hub_originals
+    from tysirai.core.model import WEIGHTS_NAME
+    from tysirai.models.layers import HUB, ORIGINAL
+    from tysirai.models.remap import WeightMap
+    from tysirai.models.safety import load_checkpoint
+    from tysirai.nodes.hub import MAX_BIN
+
+    out = _Weights()
+    nodes = {n: node for n, node in _hub_nodes(model).items() if n in cut.nodes}
+    inside = tuple(f"executor.nodes.{model.executor.keys[n]}.network." for n in nodes)
+    spec = None if model.card is None else model.card.build(model.backend).rebuild
+    originals = None if (folder / WEIGHTS_NAME).is_file() else _hub_originals(spec)
+    if originals is None or spec is None or spec.sources is None or spec.map is None:
+        file = (folder if (folder / WEIGHTS_NAME).is_file() else rebuilt) / WEIGHTS_NAME
+        out.add("main", WEIGHTS_NAME, _sha256(file), load_file(file), None)
+        out.saved = {k: f"main:{n}" for k, n in _saved(net, out.tensors["main"]).items()}
+    else:
+        key = WeightMap.load(folder / spec.map).key
+        paths = iter(originals)
+        for source in spec.sources:
+            path = folder / source.file if source.file else next(paths)
+            tensors = load_checkpoint(path, key=key, module=bool(source.module), max_bytes=MAX_BIN)
+            if source.file:
+                number = sum(not n.startswith(ORIGINAL) for n in out.files) + 1
+                short = "main" if number == 1 else f"main-{number}"
+                out.add(short, source.file, source.sha256, tensors, key)
+                continue
+            found = _HUB_FILE.fullmatch(str(source.url))
+            assert found is not None  # checked by _hub_originals
+            number = sum(n.startswith(ORIGINAL) for n in out.files) + 1
+            out.add(
+                f"{ORIGINAL}{number}",
+                f"hf:{found[1]}@{found[2]}/{found[3]}",
+                source.sha256,
+                tensors,
+                key,
+            )
+        ours = tuple(f"executor.nodes.{model.executor.keys[n]}." for n in cut.nodes)
+        out.match(
+            list(out.files),
+            {
+                k: (k, t)
+                for k, t in net.state_dict().items()
+                if k.startswith(ours) and not k.startswith(inside)
+            },
+        )
+    for (name, node), prefix in zip(nodes.items(), inside, strict=True):
+        original, short = node.original(), f"{HUB}{name}"
+        place = f"hf:{node.model_id}@{node.revision}/{node.file}"
+        out.add(short, place, node.sha256, original, getattr(node, "key", None))
+        held = node.load().state_dict()
+        out.match([short], {prefix + k: (k, t) for k, t in held.items()}, node.changes(original))
+    return out
+
+
+def _common_end(a: str, b: str) -> int:
+    """How many parts of two names are equal, from the end."""
+    pairs = zip(reversed(a.split(".")), reversed(b.split(".")), strict=False)
+    return sum(1 for _ in itertools.takewhile(lambda p: p[0] == p[1], pairs))
+
+
+def _equal(saved: torch.Tensor, held: torch.Tensor) -> bool:
+    first, second = saved.flatten()[:8].to(held.dtype), held.flatten()[:8].cpu()
+    return torch.equal(first, second) and torch.equal(saved.to(held.dtype), held.cpu())
+
+
+def _saved(net: nn.Module, main: dict[str, torch.Tensor]) -> dict[str, str]:
+    """The name in the weights file of each parameter and buffer of `net`: tensors that share
+    their memory are saved under one of their names."""
+    held = net.state_dict(keep_vars=True)
+    names = {key: key.removeprefix("executor.") for key in held}
+    shared = {
+        (held[k].data_ptr(), held[k].shape, held[k].stride()): n
+        for k, n in names.items()
+        if n in main
+    }
+    out = {}
+    for key, name in names.items():
+        t = held[key]
+        found = name if name in main else shared.get((t.data_ptr(), t.shape, t.stride()))
+        if found is not None:
+            out[key] = found
+    return out
+
+
+def _block_outputs(model: GraphModel, cut: Cut, x: torch.Tensor) -> dict[str, torch.Tensor]:
+    """The input of the network, and the output of each block and node for it: `node.path` for a
+    block, with `@1` for its second call, and `node:port` for a node."""
+    from tysirai.models.layers import blocks
+
+    out: dict[str, torch.Tensor] = {"input": x}
+
+    def keep(name: str) -> Callable[..., None]:
+        def hook(module: nn.Module, args: Any, given: Any) -> None:
+            first = given[0] if isinstance(given, (tuple, list)) else given
+            if isinstance(first, torch.Tensor):
+                calls = sum(k.partition("@")[0] == name for k in out)
+                out[f"{name}@{calls}" if calls else name] = first.detach().clone()
+
+        return hook
+
+    hooks = [m.register_forward_hook(keep(n)) for n, m in blocks(model.executor, cut.nodes)]
+    values: dict[str, Any] = {cut.start: x}
+    try:
+        with torch.no_grad():
+            for name in cut.nodes:
+                model.executor.step(name, values)
+    finally:
+        for one in hooks:
+            one.remove()
+    out |= {k: v for k, v in values.items() if k != cut.start and isinstance(v, torch.Tensor)}
+    return {k: v.detach().cpu().clone().contiguous() for k, v in out.items()}
+
+
+def _checked(
+    report: FidelityReport,
+    card: Any,
+    x: torch.Tensor,
+    atol: float,
+    rtol: float,
+    diffs: dict[str, float],
+) -> dict[str, Any]:
+    return {
+        "equal": report.ok,
+        "set": card.fidelity.set,
+        "samples": int(x.shape[0]),
+        "atol": atol,
+        "rtol": rtol,
+        "max_abs_diff": diffs,
+        "outputs": report.to_dict()["results"],
+    }
 
 
 def load_export(folder: Path, *, trust_code: bool = False) -> GraphModel:
@@ -385,7 +710,7 @@ def load_export(folder: Path, *, trust_code: bool = False) -> GraphModel:
     file = folder / name
     if (found := _sha256(file)) != digest:
         raise ExportError(f"{name}: its SHA-256 is {found}, {MANIFEST} says {digest}")
-    model = load(pinned, trust_code=trust_code)
+    model = load(pinned, trust_code=trust_code, backend="torch")  # the build that was exported
     if (model.provenance or {}).get("files") != files:
         raise ExportError(f"{pinned} has other files than the model that was exported")
     cut = find_cut(model.graph, model.executor, start, ends)
@@ -393,12 +718,12 @@ def load_export(folder: Path, *, trust_code: bool = False) -> GraphModel:
         raise ExportError(f"{MANIFEST}: its network is not the one of {pinned} from {start}")
     _want(model, cut)
     if kind == "onnx":
-        run = _onnx_runner(file, names)
+        run = onnx_runner(file, names)
         import onnxruntime  # its GPU builds are other packages: the version is read here
 
         engine = f"onnxruntime {onnxruntime.__version__}"
     else:
-        run = _tflite_runner(file, names, shape)
+        run = tflite_runner(file, names, shape)
         engine = f"ai-edge-litert {metadata.version('ai-edge-litert')}"
     replace = _replacer(cut, run)
     first = next(n for n in cut.nodes if start in model.graph.nodes[n].inputs.values())
@@ -568,11 +893,11 @@ def _calibration(
 
 def _pixels(model: GraphModel, cut: Cut, rows: Any) -> Iterator[np.ndarray]:
     """What the network reads for each row, a batch of one."""
-    from tysirai.eval.evaluator import _to_tensor
+    from tysirai.eval.prefix import to_tensor
 
     (name,) = model.graph.document.inputs
     for row in rows:
-        values: dict[str, Any] = {name: _to_tensor(row["image"])[None]}
+        values: dict[str, Any] = {name: to_tensor(row["image"])[None]}
         with torch.inference_mode():
             for node in cut.before:
                 model.executor.step(node, values)
@@ -616,12 +941,13 @@ def _int8(source: Path, file: Path, name: str, pixels: Iterator[np.ndarray]) -> 
         raise ExportError(f"the conversion to int8 failed: {exc}") from exc
 
 
-def _onnx_runner(file: Path, names: list[str]) -> Callable[[np.ndarray], list[np.ndarray]]:
+def onnx_runner(file: Path | bytes, names: list[str]) -> Callable[[np.ndarray], list[np.ndarray]]:
     try:
         import onnxruntime as ort
     except ImportError as exc:
         raise ImportError("the check needs onnxruntime: pip install 'tysirai[onnx]'") from exc
-    session = ort.InferenceSession(str(file), providers=["CPUExecutionProvider"])
+    source = file if isinstance(file, bytes) else str(file)
+    session = ort.InferenceSession(source, providers=["CPUExecutionProvider"])
     return lambda x: list(session.run(names[1:], {names[0]: x}))
 
 
@@ -653,18 +979,21 @@ def _onnx2tf(onnx_file: Path, folder: Path) -> tuple[Path, str]:
     return made.rename(folder.parent / "model.tflite"), used
 
 
-def _tflite_runner(
-    file: Path, names: list[str], shape: Sequence[Any]
+def tflite_runner(
+    file: Path | bytes, names: list[str], shape: Sequence[Any] | None = None
 ) -> Callable[[np.ndarray], list[np.ndarray]]:
-    """Runs the TensorFlow Lite file one sample at a time: its batch size is 1."""
+    """Runs the TensorFlow Lite file one sample at a time: its batch size is 1. With `shape`, its
+    input must have it."""
     try:
         from ai_edge_litert.interpreter import Interpreter
     except ImportError as exc:
         raise ImportError("the check needs ai-edge-litert: pip install 'tysirai[tflite]'") from exc
-    interpreter = Interpreter(model_content=file.read_bytes())  # a path stays open on Windows
+    # the bytes, as a path stays open on Windows
+    data = file if isinstance(file, bytes) else file.read_bytes()
+    interpreter = Interpreter(model_content=data)
     interpreter.allocate_tensors()
     (given,) = interpreter.get_input_details()
-    if list(given["shape"][1:]) != list(shape[1:]):
+    if shape is not None and list(given["shape"][1:]) != list(shape[1:]):
         raise ExportError(
             f"the TensorFlow Lite input has the shape {list(given['shape'])}, "
             f"the network reads {['batch', *shape[1:]]}"

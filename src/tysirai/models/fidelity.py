@@ -68,6 +68,8 @@ class OutputResult:
     ok: bool
     detail: str = ""
     max_abs_diff: float | None = None
+    """The largest difference of a floating-point output; None when the two do not have the same
+    NaN and infinite values, or when it is too large for a float."""
 
 
 @dataclass
@@ -236,7 +238,7 @@ def check_fidelity(
     tolerances: Mapping[str, Tolerance] | None = None,
 ) -> FidelityReport:
     """Run `model` on the inputs of the fidelity set in `folder` and compare every expected
-    output. `tolerances` (from the card) apply to floating-point outputs only."""
+    output. `tolerances` (from the card) apply to floating-point outputs, and to `uint8` images."""
     inputs, expected = load_set(folder)
     _check_inputs(model, inputs)
     try:
@@ -266,17 +268,30 @@ def _compare(name: str, got: Any, want: Any, tol: Tolerance | None) -> OutputRes
             )
         if got.dtype != want.dtype:
             return OutputResult(name, False, f"dtype {got.dtype}, expected {want.dtype}")
+        if want.dtype == torch.uint8 and tol is not None and (tol.atol or tol.rtol):
+            got, want = got.double(), want.double()  # an image: interpolation rounds differently
         if not want.is_floating_point():
             diff = int((got != want).sum())
             ok = diff == 0
             return OutputResult(name, ok, "" if ok else f"{diff} values differ")
         atol, rtol = (tol.atol, tol.rtol) if tol is not None else (0.0, 0.0)
-        delta = (got.double() - want.double()).abs()
-        finite = torch.isfinite(delta)
-        max_abs = float(delta[finite].max()) if bool(finite.any()) else 0.0
+        # a difference says nothing where a value is NaN or infinite: those must be the same
+        same = (got == want) | (got.isnan() & want.isnan())
+        odd = int((~got.isfinite() & ~same).sum())
+        lost = int((got.isfinite() & ~want.isfinite()).sum())
+        said, of = [], f"of {got.numel()} values are"
+        if odd:
+            said.append(f"{odd} {of} NaN or infinite where the fidelity set has others")
+        if lost:
+            said.append(f"{lost} {of} finite where the fidelity set has NaN or infinity")
+        if said:
+            return OutputResult(name, False, "; ".join(said))
+        finite = want.isfinite()
+        delta = (got.double() - want.double()).abs()[finite]
+        max_abs = float(delta.max()) if delta.numel() else 0.0
         ok = torch.allclose(got, want, atol=atol, rtol=rtol, equal_nan=True)
         detail = "" if ok else f"max |diff| {max_abs:.3g} beyond atol {atol:g}, rtol {rtol:g}"
-        return OutputResult(name, ok, detail, None if math.isnan(max_abs) else max_abs)
+        return OutputResult(name, ok, detail, max_abs if math.isfinite(max_abs) else None)
     try:
         value = json.loads(json.dumps(got, allow_nan=False))
     except (TypeError, ValueError):
@@ -307,40 +322,45 @@ def check_model(
     hosts: Sequence[Store] | None = None,
     trust_code: bool = False,
     weights: str | Path | None = None,
+    backend: str | None = None,
 ) -> tuple[ModelCard, FidelityReport]:
     """Check a published model, or a local model folder, against its fidelity set.
 
     `name` is a logical name, an `hf://` address or a folder. The card is checked first
     (`check_card`, which also checks the files of the set). `weights` is a folder made by
     `rebuild`, for a `rebuild` model whose repository has no weights; without it, a model
-    given by name uses the weights that `load` makes or finds.
+    given by name uses the weights that `load` makes or finds. `backend` names the build, for a
+    model with several.
     """
-    from tysirai.api import _fetch, _is_rebuild, _rebuilt_weights, check_model_files
+    from tysirai.api import _fetch, _rebuilt_weights, check_model_files
     from tysirai.core.model import WEIGHTS_NAME, GraphModel
-    from tysirai.models.cards import check_card
+    from tysirai.models.cards import build_folder, check_card, folder_card
 
     folder = Path(name)
-    if not folder.is_dir():
-        folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
-        if resolved is not None and weights is None:
-            rebuilt = WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
-            check_model_files(resolved, rebuild=rebuilt)
-            if rebuilt:  # as `load`: made from the originals, once
-                weights = _rebuilt_weights(resolved, pinned, folder, trust_code=trust_code)
-    card = check_card(folder, trust_code=trust_code)
+    cached = not folder.is_dir()
+    if cached:
+        folder, resolved, pinned = _fetch(name, hosts, backend, stacklevel=3)
+        if (
+            resolved is not None
+            and weights is None
+            and check_model_files(resolved, folder_card(folder), backend)
+        ):  # as `load`: made from the originals, once
+            weights = _rebuilt_weights(resolved, pinned, folder, backend, trust_code=trust_code)
+    card = check_card(folder, trust_code=trust_code, partial=cached, backend=backend)
     if card.fidelity is None:
         raise FidelityError(f"{card.name}@{card.version}: the card names no fidelity set")
-    if weights is not None and card.kind != "rebuild":
+    if weights is not None and card.build(backend).kind != "rebuild":
         raise FidelityError(
             f"{card.name}@{card.version}: weights from another folder are only for a rebuild model"
         )
-    source = Path(weights) if weights is not None else folder
+    published = build_folder(folder, card, backend)
+    source = Path(weights) if weights is not None else published
     if not (source / WEIGHTS_NAME).is_file():
         raise FidelityError(
             f"{card.name}@{card.version}: no {WEIGHTS_NAME}; for a rebuild model, run rebuild "
             "and pass its output folder as weights"
         )
-    if source != folder and _document(source).model_dump() != _document(folder).model_dump():
+    if source != published and _document(source).model_dump() != _document(published).model_dump():
         # compared before anything is built: a different graph never runs its code
         raise FidelityError(f"{source}: its graph differs from the graph of {card.name}")
     model = GraphModel.from_pretrained(source, trust_code=trust_code)

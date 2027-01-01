@@ -35,10 +35,10 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.catalog.scanner import Registry
-from tysirai.data.loaders import resolve_split
+from tysirai.data.loaders import removal, resolve_split
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.protocol import Protocol, _benchmark_problems, load_protocol
-from tysirai.eval.scorers import score_records
+from tysirai.eval.scorers import groups_problem, pooled_scores, score_records
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
 __all__ = ["FileScoringError", "read_prediction_file", "score_file"]
@@ -187,7 +187,14 @@ def score_file(
     for entry in protocol.datasets:
         srcs = [
             resolve_split(  # the predictions are given: the media are not read
-                entry.dataset, s, registry=registry, catalogs=listed, needs=protocol.layers
+                entry.dataset,
+                s,
+                registry=registry,
+                catalogs=listed,
+                # but the samples without them are not scored
+                needs=protocol.layers | (protocol.media if entry.missing else set()),
+                missing=entry.missing or "error",
+                fields=entry.fields,
             )
             for s in entry.splits
         ]
@@ -205,6 +212,7 @@ def score_file(
                 "variant": srcs[0].copy.variant,
                 "split": entry.split,
                 "files": [[rel, sha] for src in srcs for rel, sha in src.files.items()],
+                **removal(srcs),
             }
             for entry, srcs in sources
         ],
@@ -224,13 +232,27 @@ def score_file(
         scores: dict[str, Any] = {}
         counts: dict[str, dict[str, int]] = {}
         for entry, srcs in sources:
-            data = _read_all(srcs, registry).select_columns(["sample_id", protocol.target])
+            data = _read_all(srcs, registry)
+            problem = groups_problem(protocol, srcs[0].card.layers, data)
+            if problem is not None:
+                raise FileScoringError([f"{entry.name}: {problem}"])
+            data = data.select_columns(
+                list(dict.fromkeys(["sample_id", protocol.target, *protocol.group_layers]))
+            )
             ids = [str(i) for i in data["sample_id"]]
             if len(set(ids)) != len(ids):
                 raise FileScoringError([f"{entry.name}: sample ids repeat across its splits"])
-            records, missing = _records(
-                protocol, entry.name, by_dataset[entry.name], ids, list(data[protocol.target])
-            )
+            labels = list(data[protocol.target])
+            if protocol.is_multiclass:
+                try:
+                    labels = protocol.class_numbers(labels)
+                except ValueError as exc:
+                    raise FileScoringError([f"{entry.name}: {exc}"]) from None
+            records, missing = _records(protocol, entry.name, by_dataset[entry.name], ids, labels)
+            if protocol.groups_by:
+                layers = {layer: list(data[layer]) for layer in protocol.group_layers}
+                for i, record in enumerate(records):
+                    record["layers"] = {layer: values[i] for layer, values in layers.items()}
             target = work / "predictions" / f"{entry.name}.jsonl"
             target.write_text(
                 "".join(json.dumps(r) + "\n" for r in records), encoding="utf-8", newline="\n"
@@ -245,7 +267,9 @@ def score_file(
             {
                 "protocol": protocol.ref,
                 "datasets": {n: s.as_dict() for n, s in scores.items()},
-                "averages": protocol.averages(scores),
+                "averages": protocol.averages(
+                    scores, pooled_scores(protocol, work / "predictions")
+                ),
             },
         )
         catalog, revision = protocol.catalog, protocol.catalog_revision

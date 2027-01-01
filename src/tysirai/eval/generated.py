@@ -48,8 +48,11 @@ def draw_sets(
 ) -> Any:
     """The samples of all sets of the protocol in the folder `out`: those that it lacks are
     drawn. Settings other than those of the protocol are refused."""
-    from tysirai.sampling import load_samples, sample
+    from tysirai.sampling import SamplingError, load_samples, sample
 
+    if (model.generation or {}).get("objective", {}).get("condition"):
+        # shortcut: the protocol does not say which classes to draw; add it when a board needs it
+        raise SamplingError("a generation protocol cannot draw from a model with a condition yet")
     n = min(spec.samples, limit or spec.samples)
     sample(
         model, out, n=n * spec.sets, first_seed=spec.first_seed, solver=spec.solver,
@@ -85,8 +88,9 @@ def score_generated(
     say: Callable[[str], None],
 ) -> tuple[list[dict[str, Any]], None]:
     """The records of the sets of one dataset; `drawn` holds the samples of all sets."""
-    from tysirai.eval.evaluator import EvaluationError, _read_rows, _to_tensor
+    from tysirai.data.broken import Place
     from tysirai.eval.metrics.generation import set_metrics
+    from tysirai.eval.prefix import EvaluationError, read_batch, to_tensor
     from tysirai.train.features import encoded, source_identity
 
     spec = protocol.generation
@@ -103,15 +107,17 @@ def score_generated(
     ids = [str(i) for i in data["sample_id"][:n]]
     check(ids)
     array = srcs[0].card.samples.arrays.get(media)
+    place = Place.any_of(Place.of(s.card, s.split) for s in srcs)
 
     def reference() -> Iterable[list[torch.Tensor]]:
         for at in range(0, n, batch_size):
-            yield [_to_tensor(v) for v in _read_rows(data, at, n, batch_size, media, array)[1]]
+            _, values = read_batch(data, at, n, batch_size, media, array, place)
+            yield [to_tensor(v) for v in values]
 
     def generated(rows: Any) -> Iterable[list[torch.Tensor]]:
         for at in range(0, len(rows), batch_size):
             yield [
-                torch.as_tensor(v) if array is not None else _to_tensor(v)
+                torch.as_tensor(v) if array is not None else to_tensor(v)
                 for v in rows[at : at + batch_size]["sample"]
             ]
 

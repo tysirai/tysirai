@@ -11,6 +11,7 @@ Built on: typing.Protocol.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
@@ -64,8 +65,9 @@ class Store(Protocol):
         """Resolve a version (`v1`, `latest` or `None` for the latest). Raises `NotFoundError`."""
         ...
 
-    def fetch(self, resolved: Resolved) -> Path:
-        """Local folder with the files of a resolved version, checked against their checksums."""
+    def fetch(self, resolved: Resolved, files: Collection[str] | None = None) -> Path:
+        """Local folder with the files of a resolved version, checked against their checksums.
+        With `files`, only these are needed there, and the folder may have no others."""
         ...
 
 
@@ -85,6 +87,37 @@ class NoteReader(Protocol):
 
     def read_note(self, repo: str, rel: str) -> bytes | None:
         """The content of the file `rel` beside the latest version of `repo`, None if absent."""
+        ...
+
+
+@dataclass(frozen=True)
+class Outside:
+    """A repository of another library at one commit, as its host describes it."""
+
+    host: str
+    """Kind of the host, for example `huggingface`."""
+    repo: str
+    """`org/name`, as the host writes it."""
+    commit: str
+    sizes: dict[str, int]
+    """Every file of the repository, with its size in bytes."""
+    sha256: dict[str, str] = field(default_factory=dict)
+    """SHA-256 of the files where it is known: from the host, or from an earlier download."""
+    license: str | None = None
+
+
+@runtime_checkable
+class OutsideReader(Protocol):
+    """Read repositories that were not made for TysirAI (`hosts/outside.py`). Optional."""
+
+    name: str
+
+    def find(self, repo: str, commit: str | None = None) -> Outside:
+        """`repo` at the full `commit`, by default its newest one."""
+        ...
+
+    def get(self, found: Outside, files: Collection[str]) -> Path:
+        """Local folder that has `files`, each checked against its checksum where one is known."""
         ...
 
 

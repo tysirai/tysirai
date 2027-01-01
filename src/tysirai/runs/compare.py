@@ -20,10 +20,10 @@
    samples as independent, also on a dataset with clusters.
 
 Missing answers are treated as on the boards: a per-sample metric leaves the sample out (a
-text metric scores it), and a single-label or multi-label metric fills it as its card says, so
-both runs keep every sample. The runs must have the same protocol, read the same data and
-have the same sample ids; the values are scored again from the predictions and must equal the
-metrics of each run.
+text metric scores it), and a single-label or multi-label metric fills it or leaves it out, as its
+card says. A sample that the prefix of the protocol dropped is not scored. The runs must have the
+same protocol, read the same data and have the same sample ids; the values are scored again from
+the predictions and must equal the metrics of each run.
 
 `differences` lists the versions and settings that are not the same in all the runs (#735). It
 refuses nothing and changes no number.
@@ -86,15 +86,33 @@ def mcnemar(a: Sequence[float], b: Sequence[float]) -> dict[str, Any]:
     return {"b": only_a, "c": only_b, "p_value": p}
 
 
+def _averaged(protocol: Protocol, run: Run) -> list[str]:
+    made = run.metrics["datasets"]  # `evaluate --datasets` makes some of them only
+    return [
+        d.name for d in protocol.datasets if protocol.groups[d.group].average and d.name in made
+    ]
+
+
+def _pooled(protocol: Protocol, averaged: list[str]) -> bool:
+    """The value is the score of all folds together, not the mean of their scores."""
+    return protocol.folds == "pooled" and len(averaged) > 1
+
+
 def _value(run: Run, protocol: Protocol, averaged: list[str], metric: str) -> float:
-    found = [run.metrics["datasets"][d].get(metric) for d in averaged]
+    if _pooled(protocol, averaged):  # of one group, `test`
+        found = [values.get(metric) for values in run.metrics["averages"].values()]
+    else:
+        found = [run.metrics["datasets"][d].get(metric) for d in averaged]
     if any(v is None for v in found):
         raise CompareError([f"run {run.id} has no {metric} on every averaged dataset"])
     return float(sum(found)) / len(found)
 
 
-def _cluster_index(protocol: Protocol, averaged: list[str], run: Run) -> list[Any] | None:
-    """What the bootstrap draws of each averaged dataset (`dataset_clusters`)."""
+def _cluster_index(
+    protocol: Protocol, averaged: list[str], run: Run, ids: list[list[str]] | None = None
+) -> list[Any] | None:
+    """What the bootstrap draws of each averaged dataset (`dataset_clusters`); `ids` are the
+    samples of each, when they are not all those of the run."""
     from tysirai.eval.stats import dataset_clusters
     from tysirai.runs.leaderboard.build import dataset_card
 
@@ -103,7 +121,11 @@ def _cluster_index(protocol: Protocol, averaged: list[str], run: Run) -> list[An
         return dataset_clusters(
             entries,
             [dataset_card(e.dataset).cluster for e in entries],
-            lambda d: sorted(str(r["sample_id"]) for r in run.predictions(averaged[d])),
+            lambda d: (
+                sorted(str(r["sample_id"]) for r in run.predictions(averaged[d]))
+                if ids is None
+                else ids[d]
+            ),
         )
     except ValueError as exc:
         raise CompareError([str(exc)]) from None
@@ -220,12 +242,12 @@ def compare_runs(
     metric = metric or protocol.primary
     if metric not in protocol.metrics:
         raise CompareError([f"{metric} is not a metric of {protocol.ref}"])
-    made = runs[0].metrics["datasets"]  # `evaluate --datasets` makes some of them only
-    averaged = [
-        d.name for d in protocol.datasets if protocol.groups[d.group].average and d.name in made
-    ]
+    averaged = _averaged(protocol, runs[0])
     if not averaged:
         raise CompareError([f"the runs have no dataset that {protocol.ref} averages"])
+    if _pooled(protocol, averaged):
+        # shortcut: no resampling of a pooled score yet; add it when a paper compares such runs
+        raise CompareError([f"{protocol.ref} pools its folds: only a mean is compared"])
     kind = build._statistic(protocol, metric)
     if kind is None:
         raise CompareError([f"{metric} has no per-sample values and no resampling: no pairing"])
@@ -256,7 +278,11 @@ def compare_runs(
     ]
     if differ:
         raise CompareError(differ)
-    clusters = _cluster_index(protocol, averaged, runs[0])
+    if kind == "multiclass":
+        scored = build.without_dropped(scored)
+    # a per-sample metric may pair the rows by other keys (VQA)
+    own = None if kind == "per_sample" else scored[0][0]
+    clusters = _cluster_index(protocol, averaged, runs[0], own)
     samples = [s for _, s in scored]
     draws: dict[tuple[int, int], np.ndarray] = {}
     estimate: dict[tuple[int, int], float] = {}
@@ -326,10 +352,9 @@ def _right_or_wrong(kind: str, metric: str, samples: list[list[Any]]) -> list[li
     if kind == "per_sample" and metric in RIGHT_OR_WRONG:
         return [[float(x) for d in row for x in d] for row in samples]
     if kind == "multiclass" and metric == "accuracy":  # probs filled as the card says
-        return [
-            [float(x) for probs, labels, *_ in row for x in probs.argmax(axis=1) == labels]
-            for row in samples
-        ]
+        from tysirai.runs.leaderboard.build import right_answers
+
+        return [[float(x) for part in row for x in right_answers(part)] for row in samples]
     return None
 
 

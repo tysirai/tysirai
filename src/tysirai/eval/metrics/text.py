@@ -25,7 +25,23 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from functools import lru_cache
 
-__all__ = ["TextScores", "normalize", "one_minus_ned", "score_texts", "word_correct"]
+__all__ = [
+    "LabelsRemoved",
+    "TextScores",
+    "normalize",
+    "one_minus_ned",
+    "score_texts",
+    "word_correct",
+]
+
+
+class LabelsRemoved(ValueError):
+    """The normalization leaves nothing of any label. The message quotes one of them; `reason`
+    does not, for a text that is published."""
+
+    def __init__(self, message: str, *, reason: str) -> None:
+        super().__init__(message)
+        self.reason = reason
 
 
 @lru_cache(maxsize=32)
@@ -103,10 +119,13 @@ def score_texts(
         for p, t in zip(predictions, labels, strict=True)
     ]
     if not any(t for _, t in pairs) and any(c.isalnum() for t in labels for c in t):
-        raise ValueError(
-            f"the normalization keep: {keep!r} removes every character of all {len(labels)} labels "
-            f"(for example {next(t for t in labels if any(c.isalnum() for c in t))!r}); choose "
-            "characters of their script, or keep: null"
+        reason = (
+            f"the normalization keep: {keep!r} removes every character of all {len(labels)} labels"
+        )
+        example = next(t for t in labels if any(c.isalnum() for c in t))
+        raise LabelsRemoved(
+            f"{reason} (for example {example!r}); choose characters of their script, or keep: null",
+            reason=reason,
         )
     correct = tuple(word_correct(p, t) for p, t in pairs)
     ned = tuple(one_minus_ned(p, t) for p, t in pairs)

@@ -25,6 +25,7 @@ nav = [
   ] },
   { "Guides" = [
     "guides/data.md",
+    "guides/your-dataset.md",
     "guides/evaluation.md",
     "guides/explorer.md",
     "guides/ui.md",
@@ -38,6 +39,7 @@ nav = [
     "guides/dtr.md",
     "guides/vlm.md",
     "guides/video.md",
+    "guides/lidar.md",
     "guides/mcp.md",
     "guides/github-action.md",
   ] },
@@ -46,6 +48,7 @@ nav = [
     "reference/environment.md",
     "reference/graph-format.md",
     "reference/model-cards.md",
+    "reference/layers.md",
     "reference/dataset-cards.md",
     "reference/benchmarks.md",
     "reference/protocols.md",

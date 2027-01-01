@@ -54,6 +54,7 @@ from tysirai.hosts.exporters.huggingface import (
     TRAINING_NAME,
     TRAINING_SCHEMA,
     export_readme,
+    keep_output,
     training_section,
 )
 from tysirai.hosts.integrity import HOST_MANIFEST, sha256_file
@@ -126,8 +127,10 @@ def record(run: Path, model: str, version: str, recipe_file: str, commit: str) -
         for line in f:
             if line.strip():
                 losses.append(json.loads(line))
-    total = train["steps"]  # the steps run: recipe.steps, or epochs times the batches
-    if recipe.get("steps") not in (None, total) or not losses or losses[-1]["step"] != total:
+    total = train["steps"]  # the steps run: recipe.steps, or epochs times the batches, or fewer
+    early = train.get("stopped_early")  # with `stop_early`
+    planned = total if early is None else early["of"]
+    if recipe.get("steps") not in (None, planned) or not losses or losses[-1]["step"] != total:
         sys.exit(f"{run}: the log does not reach the {total} steps of the recipe")
     env = train["environment"]
     last = [x["loss"] for x in losses[-1000:]]
@@ -138,6 +141,7 @@ def record(run: Path, model: str, version: str, recipe_file: str, commit: str) -
         "recipe_file": recipe_file,
         "code_commit": commit,
         "recipe": recipe,
+        **({} if early is None else {"stopped_early": early}),
         "environment": environment(env),
         "loss": {"final": losses[-1]["loss"], "mean_last_1000": sum(last) / len(last)},
     }
@@ -268,7 +272,7 @@ def main() -> None:
                 )
     old = _text(args.model, README_NAME, head)
     results = HubCard(old).data.eval_results if old else None  # the board results, kept
-    readme = export_readme(card, results or None, doc)
+    readme = keep_output(export_readme(card, results or None, doc), old)
     HubCard(readme).validate()
     if not args.apply:
         print(section)

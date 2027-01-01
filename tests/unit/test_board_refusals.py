@@ -49,7 +49,9 @@ def test_a_multilabel_board_scores_its_runs_again() -> None:
 
 
 def test_a_single_label_board_scores_its_runs_again() -> None:
-    spec: Any = SimpleNamespace(multiclass=SimpleNamespace(classes=["a", "b", "c"]))
+    spec: Any = SimpleNamespace(
+        prefix_found=False, multiclass=SimpleNamespace(classes=["a", "b", "c"])
+    )
     records = [
         {"sample_id": "a", "prediction": [0.8, 0.1, 0.1], "label": 0},
         {"sample_id": "b", "prediction": [0.2, 0.7, 0.1], "label": 2},

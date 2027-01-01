@@ -228,6 +228,47 @@ def test_two_processes_fetch_the_same_version(tmp_path: Path) -> None:
     assert not any((tmp_path / "cache").rglob(".tmp-*"))
 
 
+def test_a_repair_keeps_the_other_files(tmp_path: Path) -> None:
+    host = FilesystemHost("test", str(tmp_path / "store"), cache=tmp_path / "cache")
+    host.publish(make_folder(tmp_path / "src"), "tysirai/toy", "v1")
+    resolved = host.resolve("tysirai/toy", "v1")
+    folder = host.fetch(resolved)
+    kept = (folder / "config.json").stat().st_ino
+    binary = folder / "sub" / "model.bin"
+    binary.write_text("damaged", encoding="utf-8")
+    host.fetch(resolved, ["sub/model.bin"])
+    assert binary.read_text(encoding="utf-8") == "weights"
+    binary.unlink()
+    (binary / "inner").mkdir(parents=True)  # a folder in the place of the file
+    host.fetch(resolved)
+    assert binary.read_text(encoding="utf-8") == "weights"
+    binary.unlink()
+    binary.parent.rmdir()
+    binary.parent.write_text("a file in the place of the folder", encoding="utf-8")
+    host.fetch(resolved)
+    assert binary.read_text(encoding="utf-8") == "weights"
+    assert (folder / "config.json").stat().st_ino == kept
+
+
+def test_no_file_is_added_through_a_link_that_leads_outside(tmp_path: Path) -> None:
+    from tysirai.hosts.integrity import absent_files, commit_folder, remove_damaged, sha256_file
+
+    tmp, target, outside = tmp_path / ".tmp-x", tmp_path / "v1", tmp_path / "outside"
+    make_folder(tmp)
+    target.mkdir()
+    outside.mkdir()
+    try:
+        (target / "sub").symlink_to(outside, target_is_directory=True)
+    except OSError:
+        pytest.skip("links need a permission on this computer")
+    expected = {"sub/model.bin": sha256_file(tmp / "sub" / "model.bin")}
+    with pytest.raises(IntegrityError):
+        commit_folder(tmp, target, expected)
+    assert not list(outside.iterdir())
+    remove_damaged(target, expected)  # the link, not what it leads to
+    assert outside.is_dir() and absent_files(target, expected) == expected
+
+
 def test_a_damaged_copy_of_another_process_is_refused(tmp_path: Path) -> None:
     from tysirai.hosts.integrity import commit_folder, sha256_file
 
@@ -348,3 +389,24 @@ def test_a_publish_waits_for_a_program_that_reads_a_new_file(tmp_path: Path) -> 
     host._write_manifest = read_by_another  # type: ignore[method-assign]
     host.publish(model, "lab/Net", "v1")
     assert host.versions("lab/Net") == ["v1"]
+
+
+def test_a_check_copies_nothing_from_a_remote_host(tmp_path: Path) -> None:
+    from tysirai.hosts.pinned import no_downloads
+
+    host = FilesystemHost("far", f"memory://far-{uuid.uuid4().hex}", cache=tmp_path / "cache")
+    host.publish(make_folder(tmp_path / "a"), "lab/toy", "v1")
+    with no_downloads():
+        resolved = host.resolve("lab/toy")
+        rel = next(iter(resolved.files))
+        for read in (lambda: host.fetch(resolved), lambda: host.read_file(resolved, rel)):
+            with pytest.raises(HostError, match="this check downloads nothing"):
+                read()
+    folder = host.fetch(resolved)
+    with no_downloads():  # what is in the cache is read
+        assert host.fetch(resolved) == folder
+        assert host.read_file(resolved, rel) == (folder / rel).read_bytes()
+        (folder / rel).write_bytes(b"damaged")
+        with pytest.raises(HostError, match="this check downloads nothing"):
+            host.fetch(resolved)
+        assert (folder / rel).read_bytes() == b"damaged"  # nothing is removed

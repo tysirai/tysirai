@@ -5,10 +5,10 @@ A card gives a medium the type `array` or `point-cloud` and describes it in `sam
 shape, the stored type, and optionally the scale, the unit, the value that means "missing" and
 the names of the last axis. A cell of the column is the path of an `.npy` file, opened
 memory-mapped, the path of a file of values without a header (`.bin`, `.label`, little endian),
-or the nested list of a parquet column. Training and evaluation read it with `read_array`, so both
-see the same values.
+or the nested list of a parquet column, which `read_rows` takes from Arrow without a Python object
+per number (#933). Training and evaluation read it with `read_array`, so both see the same values.
 
-Built on: numpy, torch.
+Built on: numpy, pyarrow, torch.
 """
 
 from __future__ import annotations
@@ -21,12 +21,21 @@ from typing import Any
 import numpy as np
 import torch
 
-from tysirai.catalog.cards import ArraySpec
+from tysirai.catalog.cards import ArraySpec, LidarSensor
 
-__all__ = ["ArrayError", "array_meaning", "compare_meanings", "read_array", "read_point_labels"]
+__all__ = [
+    "ArrayError",
+    "array_meaning",
+    "compare_meanings",
+    "read_array",
+    "read_point_labels",
+    "read_rows",
+]
 
 RAW = (".bin", ".label")
 """Suffixes of the files that hold the values only, without a header."""
+SMALL = 4096
+"""Bytes per array under which nested lists are faster than one Arrow conversion per row."""
 
 
 class ArrayError(ValueError):
@@ -51,11 +60,84 @@ def read_array(value: Any, spec: ArraySpec, name: str = "array") -> torch.Tensor
     return torch.from_numpy(found)
 
 
+def read_rows(data: Any, key: Any, column: str) -> dict[str, Any]:
+    """`data[key]` of a `datasets.Dataset`, with the nested lists of `column` as NumPy arrays.
+    The rest is as in `data[key]`, and so is everything when the cells are paths, or when the
+    dataset has a format or a transform of the user."""
+    form = getattr(data, "format", {"type": "none"})  # rows given in code can be another object
+    if form["type"] is not None or form["output_all_columns"]:
+        return data[key]
+    import pyarrow as pa
+    from datasets import Value
+
+    if column not in form["columns"] or isinstance(data.features[column], Value):
+        return data[key]
+    others = [name for name in form["columns"] if name != column]
+    rows = data.with_format(None, columns=others)[key] if others else {}
+    # the arrow format follows the index table that `select`, `filter` and `shuffle` leave
+    found = data.with_format("arrow", columns=[column])[key].column(column).combine_chunks()
+    # `datasets.Array2D` and the like keep their lists in `storage`
+    cells = _cells(found.storage if isinstance(found, pa.ExtensionArray) else found)
+    rows[column] = cells[0] if isinstance(key, int) else cells
+    return rows
+
+
+def _cells(rows: Any) -> list[Any]:
+    """The rows of an Arrow list array as NumPy arrays: at once when their sizes are equal, else
+    one by one, or as nested lists when they are small. A row that is no full block of numbers
+    (null, lists of several lengths) stays a nested list, which `read_array` refuses."""
+    block = _block(rows)
+    if block is not None:
+        return list(block)
+    if len(rows) < 2 or rows.nbytes < SMALL * len(rows):
+        return list(rows.to_pylist())
+    return [cell for i in range(len(rows)) for cell in _cells(rows.slice(i, 1))]
+
+
+def _block(rows: Any) -> np.ndarray | None:
+    """An Arrow list array as one NumPy array with a row per item, or None if it is no block."""
+    import pyarrow.compute as pc
+    from pyarrow import types
+
+    found, shape = rows, [len(rows)]
+    while (
+        types.is_list(found.type)
+        or types.is_large_list(found.type)
+        or types.is_fixed_size_list(found.type)
+    ):
+        sizes = pc.min_max(pc.list_value_length(found)).as_py()
+        if found.null_count or sizes["min"] != sizes["max"] or not sizes["min"]:
+            return None  # `flatten` would drop a null
+        shape.append(sizes["min"])
+        found = found.flatten()
+    number = types.is_integer(found.type) or types.is_floating(found.type)
+    if found.null_count or not number:
+        return None
+    return np.asarray(found.to_numpy(zero_copy_only=False)).reshape(shape)
+
+
 def array_meaning(spec: ArraySpec) -> dict[str, Any]:
     """What the values of `read_array` mean, whatever the stored type and the scale: the unit (or
-    the `fields` with theirs) and the value of a missing cell. For `arrays` of `training.json`."""
+    the `fields` with theirs), the value of a missing cell, and the `sensor` of a lidar scan. For
+    `arrays` of `training.json`."""
     unit = {"unit": spec.unit} if spec.fields is None else {"fields": dict(spec.fields)}
-    return {**unit, "missing": spec.missing}
+    sensor = {} if spec.sensor is None else {"sensor": sensor_meaning(spec.sensor)}
+    return {**unit, "missing": spec.missing, **sensor}
+
+
+def sensor_meaning(sensor: LidarSensor) -> dict[str, Any]:
+    """What makes two lidars differ, for models that convert scans to range images: the beams,
+    their start, the way to find the row and the pose. The width, the edges and the range of the
+    image are a choice of the model."""
+    angles, heights = sensor.angles(), sensor.heights
+    if heights is None and "heights" not in (sensor.per_sample or {}):
+        heights = [0.0] * len(angles)  # the default, so it is the same as heights of 0
+    return {
+        "beams": angles or None,
+        "heights": heights or None,
+        "rows": sensor.model_dump(mode="json").get("rows"),
+        "pose": sensor.pose,
+    }
 
 
 def compare_meanings(
@@ -78,6 +160,12 @@ def compare_meanings(
         pairs.append(("unit" if name is None else f"unit of {name}", a, b))
         if was != now:
             unknown.append(f"field {was!r} in the training, {now!r} here")
+    if known := trained.get("sensor"):  # recorded for a model with a lidar node only
+        here = tested.get("sensor")
+        if here is None:
+            wrong.append("the card does not describe the sensor")
+        else:
+            wrong += [f"{k} of the sensor differ" for k in known if known[k] != here.get(k)]
     for what, a, b in pairs:
         if a != b:
             said = f"{what} {a!r} in the training, {b!r} here"

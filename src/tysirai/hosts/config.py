@@ -123,7 +123,7 @@ def check_publisher(org: str, address: str) -> None:
 
 
 class PublisherError(ValueError):
-    """An `hf://` address of an organization that the settings do not allow."""
+    """A model of an organization that the settings do not allow."""
 
 
 def default_config() -> UserConfig:

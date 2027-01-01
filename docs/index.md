@@ -15,6 +15,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 ## Guides
 
 - [Datasets: local copies, scan and load](guides/data.md): `tysirai data scan`, `tysirai data list`, `tysirai.load_dataset`.
+- [Open, divide and share a dataset](guides/your-dataset.md): `tysirai.open_dataset`, folds, protocols, your own data, Hugging Face, suites.
 - [Evaluation and runs](guides/evaluation.md): `tysirai evaluate`, run ids, run folders, `tysirai runs merge`.
 - [Prediction explorer](guides/explorer.md): `tysirai runs show`, the samples of a run with labels, predictions and per-sample values in the FiftyOne app.
 - [Page and HTTP API](guides/ui.md): `tysirai ui` and `tysirai api`, the catalogs, boards with your local runs, runs, datasets and literature in the browser.
@@ -29,6 +30,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 - [Pipelines](guides/pipelines.md): `tysirai run`, one graph file with a video source, the models and the sinks.
 - [Video nodes](guides/video.md): clips of a dataset for a video backbone, and their classification.
 - [Exporting a model](guides/export.md): `tysirai export` to ONNX or TensorFlow Lite, checked on the fidelity set.
+- [The list of layers](reference/layers.md): `layers.json`, every operation of a network, to build it again in another framework.
 - [GitHub Action](guides/github-action.md): evaluate a model on a protocol in a GitHub workflow.
 
 ## Reference
@@ -47,7 +49,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 - [Stability](reference/stability.md): the public API from v0.1.0, frozen node types, the zoo test, deprecation and the release checks.
 - [Environment variables](reference/environment.md): the `TYSIRAI_*` variables and the library variables that TysirAI reads.
 - [Dependencies](reference/dependencies.md): the packages that `pyproject.toml` names and their licenses.
-- JSON Schema of [graph/1](schema/graph-1.json) and of [model-card/3](schema/model-card-3.json).
+- JSON Schema of [graph/1](schema/graph-1.json) and of the model card, [model-card/3](schema/model-card-3.json) and [model-card/4](schema/model-card-4.json).
 
 ## Models and nodes
 

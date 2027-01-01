@@ -194,6 +194,9 @@ def test_a_row_of_one_model_per_fold(
     assert (probe["model"], probe["version"]) == ("lab/probe", "v1")
     assert probe["models"] == row_of_two and "models" not in zero
     assert set(probe["datasets"]) == {"Tones-fold1", "Tones-fold2"}
+    # the error when every sample is answered: none of 4, then 1 of 6 (#965)
+    curves = [probe["datasets"][f"Tones-fold{k}"]["error_at_coverage"] for k in (1, 2)]
+    assert [c[-1] for c in curves] == [0, pytest.approx(1 / 6)]
     assert probe["ci"][0] <= probe["primary"] <= probe["ci"][1]
     assert probe["training"] == ["lab/Other@v1"] and probe["test_overlap"] is None
     board = json.loads((setup["out"] / "board.json").read_text(encoding="utf-8"))
@@ -230,6 +233,13 @@ def test_the_models_of_a_row_are_one_graph(setup: dict[str, Any]) -> None:
 def test_protocols_with_other_classes_are_refused(setup: dict[str, Any]) -> None:
     setup["protocols"][REFS[1]].multiclass.classes[:] = ["negative", "positive"]
     with pytest.raises(BoardError, match="different classes"):
+        setup["build"](["lab/zero@v1"])
+
+
+def test_a_protocol_with_pooled_folds_is_refused(setup: dict[str, Any]) -> None:
+    one = setup["protocols"][REFS[1]]
+    setup["protocols"][REFS[1]] = one.model_copy(update={"folds": "pooled"})
+    with pytest.raises(BoardError, match="pooled folds"):
         setup["build"](["lab/zero@v1"])
 
 

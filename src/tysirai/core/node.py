@@ -6,7 +6,9 @@ configuration only instantiates nodes and binds their inputs; it never declares 
 
 from __future__ import annotations
 
+import tempfile
 from collections.abc import Callable, Mapping
+from pathlib import Path
 from typing import Any, ClassVar
 
 import torch
@@ -29,12 +31,17 @@ class Node(nn.Module):
       for example `{"D": "in_features"}`;
     - `ragged`: input ports that also accept a list of per-item tensors of different shapes
       (a batch of images of different sizes), because the node handles each item on its own;
+    - `keeps_frames`: input port of clips to the constructor argument N of the frames it keeps
+      of each clip of T: those at `linspace(0, T - 1, N)` rounded down, or all when T < N. The
+      reader of a dataset may then leave the other frames out (`Graph.frames_kept`). Not inherited;
     - `rowwise`: row i of every output depends on row i of the inputs only, with as many rows,
       so a `BATCH` link may run it on the rows of several items at once (stream executor);
     - for a `split` node, `unit` is the unit of its outputs (for example `face`): its inputs
       are at the unit of the items it splits; a `merge` node gives its outputs the unit of
       its input `parent` and gathers the child rows back into that layout;
     - `outputs_for(args)`: output ports that depend on the arguments (by default `outputs`);
+    - `save_files(folder)` and `load_files(folder)`: files of the node in the model folder, for
+      what is no tensor of the state dict (a network in the format of another framework);
     - `roles_for(args)`: taxonomy roles that depend on the arguments, added to the roles given
       at registration (for example a stage that only some configurations run).
 
@@ -48,6 +55,7 @@ class Node(nn.Module):
     kind: ClassVar[str] = "module"
     sizes: ClassVar[dict[str, str]] = {}
     ragged: ClassVar[frozenset[str]] = frozenset()
+    keeps_frames: ClassVar[dict[str, str]] = {}
     rowwise: ClassVar[bool] = False
     fetches: ClassVar[bool] = False
     """The node loads files by itself (weights, a tokenizer) from a repository named by its
@@ -94,8 +102,37 @@ class Node(nn.Module):
                 out[symbol] = value
         return out
 
+    def save_files(self, folder: Path) -> list[str]:
+        """Write the files of this node into `folder` and return their names, relative to it and
+        with `/` (`params/weights.npz`). Two nodes of a graph must use different names, so take
+        them from an argument."""
+        return []
+
+    def load_files(self, folder: Path) -> None:
+        """Read the files that `save_files` wrote, after the weights. Their checksums are checked
+        before. Read them whole: the folder can be a temporary one."""
+
+    def with_weights(self) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
+        """For a node that `fetches`: the arguments to change so that its weights are in the model
+        folder, and its state with them. A node that cannot do it is an error."""
+        raise ValueError("this node reads its files from their repository: save without full=True")
+
     def forward(self, **inputs: Any) -> dict[str, Any]:  # pragma: no cover - abstract
         raise NotImplementedError
+
+
+def has_files(node: Node) -> bool:
+    """Whether the class of `node` keeps files of its own beside the weights."""
+    return type(node).save_files is not Node.save_files
+
+
+def copy_node(source: Node, target: Node) -> None:
+    """Give `target` the weights and the files of `source`, a node of the same type."""
+    target.load_state_dict(source.state_dict())
+    if has_files(source):
+        with tempfile.TemporaryDirectory() as folder:
+            source.save_files(Path(folder))
+            target.load_files(Path(folder))
 
 
 class ModuleNode(Node):

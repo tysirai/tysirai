@@ -14,6 +14,7 @@ from tysirai.catalog import source
 from tysirai.catalog.source import DEFAULT_CATALOG as RELEASE_CATALOG
 from tysirai.catalog.source import CatalogUnavailableError, core_root, in_use, status
 from tysirai.cli.main import app
+from tysirai.hosts.base import Resolved
 from tysirai.hosts.filesystem import FilesystemHost
 from tysirai.hosts.names import parse_ref
 
@@ -182,3 +183,40 @@ def test_a_protocol_file_records_a_local_file(tmp_path: Path) -> None:
 
     path = Path(__file__).parents[2] / "catalog" / "protocols" / "str" / "benchmark-v1.yaml"
     assert Protocol.load(path).catalog == "local file"
+
+
+def test_the_status_of_an_address_asks_for_an_allowed_publisher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.hosts import huggingface
+
+    asked: list[Path] = []
+
+    def resolve(self: Any, repo: str, version: str | None = None) -> Resolved:
+        asked.append(self.cache)
+        return Resolved(repo, "v2", self.name, "c" * 40, {})
+
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path))
+    monkeypatch.setattr(huggingface.HuggingFaceHost, "resolve", resolve)
+    monkeypatch.setenv("TYSIRAI_CATALOG", "hf://somebody/catalog@v1")
+    monkeypatch.setenv("TYSIRAI_PUBLISHERS", "tysirai")
+    assert "somebody" in source.status()["latest_error"] and not asked
+    monkeypatch.setenv("TYSIRAI_PUBLISHERS", "tysirai, somebody")
+    assert source.status()["latest"] == "hf://somebody/catalog@v2"
+    assert not any(":" in part for part in asked[0].parts[1:])  # Windows allows no colon
+
+
+def test_an_interrupted_write_keeps_the_state(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path))
+    source._write_state({"ref": "a"})
+
+    def stop(*_: Any) -> None:
+        raise OSError("stopped")
+
+    monkeypatch.setattr(source, "replace", stop)
+    with pytest.raises(OSError, match="stopped"):
+        source._write_state({"ref": "b"})
+    assert source._read_state() == {"ref": "a"}
+    assert [p.name for p in tmp_path.iterdir()] == ["catalog.json"]

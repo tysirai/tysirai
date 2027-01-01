@@ -36,7 +36,7 @@ import shutil
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from concurrent.futures import Future
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -55,17 +55,22 @@ from huggingface_hub.utils import (
 )
 
 from tysirai.core.schema import load_yaml
+from tysirai.files import replace
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.exporters.huggingface import README_NAME, export_readme
 from tysirai.hosts.integrity import (
     HOST_MANIFEST,
     IntegrityError,
+    absent_files,
     check_bytes,
     check_files,
     check_relative,
+    chosen,
     commit_folder,
     manifest,
+    refuse_draft,
+    remove_damaged,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
 from tysirai.hosts.pinned import offline_note
@@ -87,7 +92,9 @@ KEEP = frozenset({GITATTRIBUTES, "README.md"})
 _TAG = re.compile(r"v[1-9][0-9]*")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _LISTINGS = threading.Semaphore(8)
-"""The listings that run at once: one that never ends keeps its thread."""
+"""The listings that run at once: one that never ends keeps its thread, and its place for
+`_GIVEN_UP` seconds."""
+_GIVEN_UP = 300.0  # seconds until a listing that never ends gives its place back
 _RETRY_WAIT = 1.0  # seconds before the second lookup of a repository reported missing
 # the base error of the HTTP library of huggingface_hub (httpx, or httpx2 in 2.x): its
 # transport errors (connection, timeout) are not an OSError, unlike the HTTP errors of the Hub
@@ -128,6 +135,10 @@ class HuggingFaceHost:
         self._models: list[str] | None = None  # the public models of the namespace, on a miss
         self._models_lock = threading.Lock()
 
+    def serves(self, org: str) -> bool:
+        """Whether the names of `org` belong to this host."""
+        return org.casefold() == self.namespace.casefold()  # the Hub takes any case
+
     def _check_repo(self, repo: str) -> None:
         org, sep, name = repo.partition("/")
         if not sep or not name or "/" in name:
@@ -136,8 +147,7 @@ class HuggingFaceHost:
             miss = NotFoundError(f"host {self.name!r} serves {self.namespace!r}, not {org!r}")
             miss.note = (
                 f"; {self.name!r} serves only the TysirAI models of {self.namespace!r}, and a "
-                "model of another library must first be wrapped as a node: "
-                "https://tysirai.com/docs/guides/adding-a-model/"
+                f"model of another library has no versions: write {repo} or {repo}@<full commit>"
             )
             raise miss
 
@@ -315,20 +325,31 @@ class HuggingFaceHost:
             raise IntegrityError(f"{repo}@{version}: the cached record is not complete")
         return found
 
-    def fetch(self, resolved: Resolved) -> Path:
-        """Download the files of a version into our cache (once) and check their checksums."""
+    def fetch(self, resolved: Resolved, files: Collection[str] | None = None) -> Path:
+        """Download the files of a version, or only `files`, into our cache (once) and check
+        their checksums."""
         self._check_repo(resolved.repo)
         for rel in resolved.files:
             check_relative(rel)
         target = self.cache / resolved.repo / resolved.version
+        wanted = chosen(resolved.files, files)
         if target.is_dir():
             try:
-                check_files(target, resolved.files)
-                return target
+                absent = absent_files(target, wanted)
             except IntegrityError:
                 if self._offline():
                     raise
-                shutil.rmtree(target)
+                remove_damaged(target, wanted)  # fetched again
+                absent = absent_files(target, wanted)
+            if not absent:
+                self._keep_record(target, resolved)
+                return target
+            if self._offline():
+                raise IntegrityError(
+                    f"{resolved.repo}@{resolved.version}: {min(absent)} is missing in the "
+                    "cache and HF is offline"
+                )
+            wanted = absent
         if self._offline():
             raise HostError(f"{resolved.repo}@{resolved.version} is not cached and HF is offline")
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -338,7 +359,7 @@ class HuggingFaceHost:
                 self.api.snapshot_download(
                     resolved.repo,
                     revision=resolved.revision,
-                    allow_patterns=[_literal(p) for p in (*resolved.files, MANIFEST)],
+                    allow_patterns=[_literal(p) for p in (*wanted, MANIFEST)],
                     local_dir=str(tmp),
                     **self._type,
                 )
@@ -346,17 +367,33 @@ class HuggingFaceHost:
                 if extra.is_dir() or extra.name == MANIFEST:
                     continue
                 rel = extra.relative_to(tmp).as_posix()
-                if rel not in resolved.files:
+                if rel not in wanted:
                     extra.unlink()
-            check_files(tmp, resolved.files)
+            check_files(tmp, wanted)
             _write_manifest(tmp / MANIFEST, resolved.version, resolved.files, resolved.revision)
             for leftover in tmp.glob(".cache"):
                 shutil.rmtree(leftover, ignore_errors=True)
-            commit_folder(tmp, target, resolved.files)
+            commit_folder(tmp, target, wanted)
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
+        self._keep_record(target, resolved)
         return target
+
+    def _keep_record(self, target: Path, resolved: Resolved) -> None:
+        """Write the record of a cached version again when it is missing or damaged: without it, the
+        version cannot be used offline."""
+        if self._offline():  # the version was resolved from the record
+            return
+        try:
+            self._pinned(resolved.repo, resolved.version)
+        except IntegrityError:
+            tmp = target / f".{MANIFEST}.{uuid.uuid4().hex}.tmp"
+            try:
+                _write_manifest(tmp, resolved.version, resolved.files, resolved.revision)
+                replace(tmp, target / MANIFEST)
+            finally:
+                tmp.unlink(missing_ok=True)
 
     def read_file(self, resolved: Resolved, rel: str) -> bytes:
         """One file of a version: from the cached version if there is one, else downloaded
@@ -406,6 +443,7 @@ class HuggingFaceHost:
         if not folder.is_dir():
             raise NotFoundError(f"{folder} is not a folder")
         files = manifest(folder)
+        refuse_draft(files)
         # The Hub adds LFS lines to its .gitattributes for large files after the commit, so a
         # hashed copy would not match: the file belongs to the host and is not published.
         if files.pop(GITATTRIBUTES, None) is not None:
@@ -478,8 +516,8 @@ def _card(
     if (card.name, card.version) != (repo, version):
         raise ValueError(f"{CARD_NAME} describes {card.name}@{card.version}, not {repo}@{version}")
     model_files = {k: v for k, v in files.items() if k not in NOT_MODEL_FILES}
-    if card.files != model_files:
-        changed = sorted(set(card.files.items()) ^ set(model_files.items()))
+    if card.all_files() != model_files:
+        changed = sorted(set(card.all_files().items()) ^ set(model_files.items()))
         raise CardError(
             [f"files: the card does not match the folder for {sorted({k for k, _ in changed})}"],
             str(folder / CARD_NAME),
@@ -502,17 +540,29 @@ def _within_limit(call: Callable[[], T]) -> T:
     if not _LISTINGS.acquire(timeout=hf_constants.HF_HUB_ETAG_TIMEOUT):
         raise TimeoutError("earlier requests still wait for an answer of the Hub")
 
+    places, held = _LISTINGS, threading.Lock()
+
+    def leave() -> None:  # once: when the request ends, or some time after nobody waits for it
+        if held.acquire(blocking=False):
+            places.release()
+
     def run() -> None:
         try:
             done.set_result(call())
         except BaseException as exc:
             done.set_exception(exc)
         finally:
-            _LISTINGS.release()
+            leave()
 
     # a daemon: a request that never ends must not keep the program from ending
     threading.Thread(target=run, daemon=True).start()
-    return done.result(max(0.0, end - time.monotonic()))
+    try:
+        return done.result(max(0.0, end - time.monotonic()))
+    except TimeoutError:
+        timer = threading.Timer(_GIVEN_UP, leave)
+        timer.daemon = True
+        timer.start()
+        raise
 
 
 def _literal(path: str) -> str:

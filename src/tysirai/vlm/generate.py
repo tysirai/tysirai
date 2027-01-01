@@ -28,7 +28,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Chat, Port, Tensor, Text, register_tag
 
-__all__ = ["External", "External2"]
+__all__ = ["External", "External2", "External3"]
 
 CUT = register_tag("text.cut")
 
@@ -282,6 +282,117 @@ class External2(External):
     def _joined(self, parts: list[tuple[list[str], list[bool]]]) -> dict[str, Any]:
         cut = [c for _, cuts in parts for c in cuts]
         return {**super()._joined(parts), "cut": torch.tensor(cut, dtype=torch.bool)}
+
+
+@register_node("vlm.External@3", roles={"generate": "vlm"})
+class External3(External2):
+    """`vlm.External@2` whose files come through the hosts of TysirAI, not through `transformers`.
+
+    `source` has the `host`, the `repository`, the full `commit` and, in `files`, the SHA-256 of
+    every file that is read: the weights, the settings, the tokenizer and the chat template. A
+    changed file is refused. The source of a local folder has the host `folder` and no repository:
+    such a node has its files from `take`, and cannot be loaded again from its graph.
+
+    A processor that pads a batch on the other side than `padding_side` is refused: some have a side
+    of their own, and the answer would then start after the padding."""
+
+    def __init__(
+        self,
+        source: dict[str, Any],
+        engine: str = "transformers",
+        max_new_tokens: int = 32,
+        dtype: str = "float32",
+        padding_side: str = "left",
+        input_mode: str = "chat",
+        stop_strings: str | None = None,
+        max_batch: int | None = None,
+        device_map: str | None = None,
+    ) -> None:
+        local = source.get("host") == "folder"
+        if not local and source.get("host") != "huggingface":
+            raise ValueError(f"source.host must be 'huggingface', not {source.get('host')!r}")
+        if missing := {"files", *(() if local else ("repository", "commit"))} - set(source):
+            raise ValueError(f"source needs {sorted(missing)}")
+        super().__init__(
+            model="folder" if local else source["repository"],
+            revision="0" * 40 if local else source["commit"],
+            engine=engine,
+            max_new_tokens=max_new_tokens,
+            dtype=dtype,
+            padding_side=padding_side,
+            input_mode=input_mode,
+            stop_strings=stop_strings,
+            max_batch=max_batch,
+            device_map=device_map,
+        )
+        self.source = dict(source)
+
+    def load(self) -> tuple[Any, Any]:
+        if self._loaded is None:
+            if self.source["host"] == "folder":
+                raise ValueError(
+                    "this model comes from a local folder, which its graph does not name: load the "
+                    "folder again with tysirai.load"
+                )
+            from tysirai.hosts.outside import fetch_source
+
+            self.take(fetch_source(self.source))
+        return super().load()
+
+    def take(self, folder: Path) -> None:
+        """Read the model from `folder`, which is known to hold the files of `source`."""
+        from transformers import AutoModelForImageTextToText, AutoProcessor
+
+        from tysirai.nodes.library import MissingWeightsError
+
+        with torch.inference_mode(False):  # normal tensors, even when called for inference
+            processor = AutoProcessor.from_pretrained(
+                str(folder), local_files_only=True, trust_remote_code=False
+            )
+            tokenizer = getattr(processor, "tokenizer", None)
+            if tokenizer is not None:
+                tokenizer.padding_side = self.padding_side
+            read: Any = AutoModelForImageTextToText.from_pretrained(
+                str(folder),
+                dtype=DTYPES[self.dtype],
+                local_files_only=True,
+                use_safetensors=True,
+                trust_remote_code=False,
+                output_loading_info=True,
+                **({} if self.device_map is None else {"device_map": self.device_map}),
+            )
+        model, about = read
+        if lost := sorted([*about["missing_keys"], *(str(k[0]) for k in about["mismatched_keys"])]):
+            raise MissingWeightsError(lost)
+        if not getattr(model.config, "is_encoder_decoder", False):
+            self._check_padding(processor)
+        self._loaded = (model.eval(), processor)
+
+    def with_weights(self) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
+        raise ValueError(
+            "a vision-language model is saved without its weights: load it by the name of its "
+            "repository, and save it without full=True"
+        )
+
+    def _check_padding(self, processor: Any) -> None:
+        """Pad a short and a long question, and see on which side the padding is."""
+        from PIL import Image
+
+        if self.input_mode == "image_only":  # equal prompts: nothing is padded
+            return
+        image = Image.new("RGB", (224, 224))
+        chats = [
+            [{"role": "user", "content": [{"type": "image", "image": image}, text]}]
+            for text in ({"type": "text", "text": t} for t in ("a", "a b c d e f g h i j"))
+        ]
+        mask = self._batch(processor, chats)["attention_mask"][0]
+        padded = [side for side, i in (("left", 0), ("right", -1)) if not mask[i]]
+        if padded != [self.padding_side]:
+            raise ValueError(
+                f"{type(processor).__name__} pads a batch on the {' and '.join(padded) or 'no'} "
+                f"side, and not on the {self.padding_side}, whatever its tokenizer says: its "
+                "answers in a batch would be wrong"
+            )
 
 
 def _image_and_text(chat: list[dict[str, Any]]) -> tuple[Any, str]:

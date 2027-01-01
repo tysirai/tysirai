@@ -28,6 +28,7 @@ Built on: torchvision (ResNet-50, resize), timm (the vision transformers), huggi
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 import torch
@@ -123,6 +124,20 @@ class RETFound(HubEncoder):
         path = fetch_hub(self.model_id, self.revision, self.file, self.sha256)
         return load_checkpoint(path, key=self.key, module=True, max_bytes=MAX_BIN)
 
+    def original(self) -> dict[str, torch.Tensor]:
+        return self.weights()
+
+    def changes(
+        self, original: dict[str, torch.Tensor]
+    ) -> dict[str, tuple[str, Callable[[torch.Tensor], torch.Tensor]]]:
+        net: Any = self.load()
+        wanted = net.pos_embed.detach()
+        name = next(k for k in original if _renamed(k) == "pos_embed")
+        if original[name].shape == wanted.shape:
+            return {}
+        extra = int(wanted.shape[1] - net.patch_embed.num_patches)
+        return {"pos_embed": (name, lambda saved: _pos_embed(saved, wanted, extra))}
+
     def build(self, weights: Any) -> torch.nn.Module:
         net = timm_vit(self.arch, self.args)
         net.load_state_dict(_converted(weights, net), strict=True)
@@ -135,12 +150,15 @@ class RETFound(HubEncoder):
         return {"features": features.float()}
 
 
+def _renamed(key: str) -> str:
+    return (
+        key.replace("backbone.", "").replace("mlp.w12.", "mlp.fc1.").replace("mlp.w3.", "mlp.fc2.")
+    )
+
+
 def _converted(weights: dict[str, torch.Tensor], net: torch.nn.Module) -> dict[str, torch.Tensor]:
     """The checkpoint keys of RETFound as the state dict of `net`, as `main_finetune.py`."""
-    renamed = {
-        k.replace("backbone.", "").replace("mlp.w12.", "mlp.fc1.").replace("mlp.w3.", "mlp.fc2."): v
-        for k, v in weights.items()
-    }
+    renamed = {_renamed(k): v for k, v in weights.items()}
     state = net.state_dict()
     out = {k: v for k, v in renamed.items() if k in state}
     missing = sorted(set(state) - set(out))

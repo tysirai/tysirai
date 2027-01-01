@@ -90,6 +90,7 @@ def _data(
     splits: Sequence[tuple[str, str]],
     catalogs: Any = None,
     needs: Collection[str] = (),
+    fields: Any = None,
 ) -> bool:
     """Check the local copy of each split; True when all are there, with the fields `needs`."""
     from tysirai.data.loaders import resolve_split
@@ -97,13 +98,14 @@ def _data(
     fine = True
     for dataset, split in dict.fromkeys(splits):
         found = checks.make(
-            "data", partial(resolve_split, dataset, split, catalogs=catalogs, needs=needs)
+            "data",
+            partial(resolve_split, dataset, split, catalogs=catalogs, needs=needs, fields=fields),
         )
         if found is None:
             fine = False
         else:
             card = found.card
-            checks.ok("data", f"{card.name}@{card.version} {split}: {card.splits[split].size} rows")
+            checks.ok("data", f"{card.name}@{card.version} {split}: {found.size} rows")
     return fine
 
 
@@ -153,7 +155,7 @@ def check_training(
         if model is not None:
             checks.ok("model", f"{read.model}, loss on {read.scored}")
         splits = [(s.dataset, s.split) for s in (*read.data.train, *read.data.val)]
-        there = _data(checks, splits, needs=[n for n in (read.data.media, read.data.target) if n])
+        there = _data(checks, splits, needs=read.data_fields)
         lists = checks.make("data", lambda: trainer._read_ids(read, None, None))
         if checks.failed("machine") or model is None or not there or lists is None or not each:
             checks.skip("one batch", "it needs the device, the model, the data and the batch size")
@@ -172,15 +174,26 @@ def _one_step(
     import copy
     import json
 
+    from tysirai.nodes.arrays import unhandled_missing
     from tysirai.train import trainer
 
-    rows = trainer._data(recipe.data.train, recipe, lists)
-    val = trainer._data(recipe.data.val, recipe, lists) if recipe.data.val else None
+    say = partial(checks.ok, "ids")
+    rows = trainer._data(recipe.data.train, recipe, lists, say)
+    val = trainer._data(recipe.data.val, recipe, lists, say) if recipe.data.val else None
+    if val is not None and (scored := trainer.limited_rows(recipe, len(val))) is not None:
+        val = val.select(scored)
+    epochs = recipe.epochs or recipe.steps / max(1, len(rows) // recipe.batch_size)
+    before = " before filter_targets" if recipe.data.filter_targets else ""
+    checks.ok("training rows", f"{len(rows)}{before}, read in {epochs:.3g} epochs")
     # shortcut: filter_targets may drop rows, so it gets four batches; a recipe that drops more
     # than three rows in four of these fails here
     few = recipe.batch_size * (4 if recipe.data.filter_targets else 1)
     # the selection needs a defined score, which a few rows may not give: its name is checked below
     one = recipe.model_copy(update={"steps": 1, "epochs": None, "seeds": None, "select": None})
+    # nor have a few rows every class: all of them are counted below
+    one.data = recipe.data.model_copy(update={"sample": None})
+    if recipe.loss is not None:
+        one.loss = recipe.loss.model_copy(update={"class_weight": None})
     with tempfile.TemporaryDirectory(prefix="tysirai-check-", ignore_cleanup_errors=True) as tmp:
         run = Path(tmp) / "run"
         trainer.train(
@@ -201,8 +214,12 @@ def _one_step(
             trainer._adapt(trained_model, recipe.adapter)
         names = trainer.named_without_decay(trained_model)
         checks.ok("no weight decay", f"named by the model: {', '.join(names)}")
+    spec = trainer._array_spec(recipe)
+    if spec is not None:
+        said = unhandled_missing(model.document, spec.missing, recipe.data.media)
+        if said is not None:
+            checks.append(Check("missing values", "warn", said, "add an array.Prepare@1 node"))
     augment = recipe.data.augment
-    epochs = recipe.epochs or recipe.steps / max(1, len(rows) // recipe.batch_size)
     if augment is not None and augment.redraw == "per_run" and epochs > 1:
         said = "redraw: per_run: every epoch sees the same changed rows, never the original ones"
         fix = "leave redraw out for a new draw in every epoch"
@@ -215,17 +232,52 @@ def _one_step(
         )
     if recipe.objective is not None and recipe.objective.restore is not None:
         checks.make("restore", lambda: _restored(checks, recipe, rows, model))
+    if recipe.objective is not None and recipe.objective.condition:
+        checks.make("conditions", lambda: _conditions(checks, recipe, rows, val))
     # the step read a few rows: now every target; filter_targets leaves out those that do not fit
     if recipe.loss is not None and not recipe.data.filter_targets:
         said = checks.make("targets", lambda: _targets(recipe, rows, val, model))
         if said is not None:
             checks.append(said)
+            if recipe.kind in ("cross_entropy", "bce"):
+                checks.make("classes", lambda: _classes(checks, recipe, rows, model))
+    if (place := _existing(out)) is None:
+        said = f"the drive of {out.absolute()} does not exist"
+        checks.append(Check("disk", "fail", said, "give another --out"))
+    else:
+        checks.append(_disk(recipe, len(rows), size, shutil.disk_usage(place).free, out))
+
+
+def _existing(out: Path) -> Path | None:
+    """The output folder, or the nearest folder above it that exists. None on a drive that does
+    not exist."""
     place = out.absolute()
-    while not place.exists():
-        place = place.parent
-    free = shutil.disk_usage(place).free
-    text = f"a checkpoint has {size / 2**20:.0f} MB; {free / 2**30:.0f} GB free in the output disk"
-    checks.append(Check("disk", "ok" if free > 2 * size else "fail", text))
+    return next((p for p in (place, *place.parents) if p.exists()), None)
+
+
+def _disk(recipe: Any, rows: int, size: int, free: int, out: Path) -> Check:
+    """Whether the checkpoints of the whole run fit in the output disk, each of `size` bytes, with
+    room for one more: the next one is written before an old one is deleted, and the model comes
+    after the last one. A resumed run has some of them already."""
+    from tysirai.train import checkpoint, trainer
+
+    folders = [out / f"seed-{s}" for s in recipe.seeds] if recipe.seeds else [out]
+    each = trainer.checkpoints_of(recipe, rows)
+    there = sum(min(each, len(checkpoint.newest_first(f / "checkpoints"))) for f in folders)
+    number = each * len(folders)
+    need = (number - there + 1) * size
+    written = f" ({there} are written)" if there else ""
+    if recipe.checkpoint_minutes is not None and recipe.checkpoint_keep is None:
+        written += ", without those of checkpoint_minutes,"
+    text = (
+        f"{number} checkpoints of {size / 2**20:.0f} MB{written} and room for one more need "
+        f"{need / 2**30:.1f} GB; {free / 2**30:.1f} GB free in the output disk"
+    )
+    if free > need:
+        return Check("disk", "ok", text)
+    fewer = recipe.checkpoint_keep is None and each > 3
+    fix = "set checkpoint_keep in the recipe" if fewer else "free some space, or give another --out"
+    return Check("disk", "fail", text, fix)
 
 
 def _restored(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:
@@ -238,6 +290,53 @@ def _restored(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:
     error = trainer.restore_error(model.eval(), recipe, images)
     said = f"prepare, then restore, changes the first row by {error:.2%} of its deviation"
     checks.append(Check("restore", "ok" if error <= 0.1 else "fail", said))
+
+
+def _conditions(checks: _Checks, recipe: Any, rows: Any, val: Any) -> None:
+    """Every class of the conditions of an objective, in the training and validation rows."""
+    from tysirai.train import trainer
+
+    trainer.read_conditions(rows, recipe, range(len(rows)))
+    if val is not None:
+        trainer.read_conditions(val, recipe, range(len(val)), "validation")
+    names = ", ".join(recipe.objective.condition)
+    checks.ok("conditions", f"every class of the {len(rows)} training rows fits: {names}")
+
+
+def _classes(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:
+    """The share of each class in the training rows, and whether they can be balanced."""
+    from tysirai.train import trainer
+    from tysirai.train.balance import count_classes
+
+    (name,) = trainer._single_input(model)
+    array = trainer._array_spec(recipe)
+    classes = trainer.row_shapes(model, rows, recipe, name, "cpu", array)(0)[-1]
+    if recipe.loss.class_weight is not None or recipe.data.sample is not None:
+        found = trainer.class_balance(recipe, rows, classes)
+        if "weights" in found:
+            shown = ", ".join(f"{k}: {w:.3g}" for k, w in enumerate(found["weights"]))
+            checks.ok("class weights", shown)
+    counted = count_classes(recipe.kind, rows[recipe.data.target], classes, recipe.loss.uncertain)
+    multilabel = recipe.kind == "bce"
+    counts = counted["positive" if multilabel else "rows"]
+    of = counted["negative"] if multilabel else [len(rows) - n for n in counts]
+    order = sorted(range(classes), key=lambda k: -counts[k])
+    # with many classes, the ends are enough
+    shown = ", ".join(f"{k}: {counts[k] / max(1, counts[k] + of[k]):.1%}" for k in (
+        order if classes <= 10 else [*order[:3], *order[-3:]]
+    ))  # fmt: skip
+    what = "the positives of each class" if multilabel else "each class"
+    said = f"share of {what} in the {len(rows)} training rows, the most common first: {shown}"
+    if classes > 10:
+        said += f" (the 3 most common and the 3 rarest of {classes})"
+    metric = None if recipe.select is None else recipe.select.metric
+    if metric == "accuracy" and max(counts) > 10 * min(counts):
+        other = "balanced_accuracy or f1_macro" if classes > 2 else "balanced_accuracy"
+        fix = f"select {other}; see also loss.class_weight and data.sample"
+        said += "; `accuracy` hardly counts the rare ones"
+        checks.append(Check("classes", "warn", said, fix))
+    else:
+        checks.ok("classes", said)
 
 
 def _targets(recipe: Any, rows: Any, val: Any, model: Any) -> Check:
@@ -267,8 +366,11 @@ def check_evaluation(
     trust_code: bool = False,
     datasets: Sequence[str] | None = None,
     overrides: Mapping[str, Any] | None = None,
+    backend: str | None = None,
 ) -> list[Check]:
     """The checks of `tysirai evaluate NAME --protocol PROTOCOL`."""
+    from tysirai.api import load
+    from tysirai.catalog.derived import trusting_code
     from tysirai.catalog.scanner import Registry
     from tysirai.eval import evaluator
     from tysirai.eval.protocol import load_protocol
@@ -281,7 +383,7 @@ def check_evaluation(
         found = load_protocol(protocol)
         return found.subset(list(datasets)) if datasets else found
 
-    with no_downloads():
+    with no_downloads(), trusting_code(trust_code):
         plan = checks.make("protocol", read)
         there = False
         if plan is not None:
@@ -294,10 +396,15 @@ def check_evaluation(
                 checks,
                 [(e.dataset, s) for e in plan.datasets for s in e.splits],
                 needs=plan.media | plan.layers,
+                fields={k: v for e in plan.datasets for k, v in e.fields.items()},
             )
         model = checks.make(
             "model",
-            lambda: evaluator.load_model(name, trust_code=trust_code, overrides=overrides),
+            lambda: (
+                evaluator.load_model(name, trust_code=trust_code, overrides=overrides)
+                if backend is None
+                else load(name, trust_code=trust_code, overrides=overrides, backend=backend)
+            ),
         )
         if model is not None:
             checks.ok("model", model.loaded_from or name)
@@ -318,6 +425,8 @@ def check_evaluation(
         if (text := checks.make("run", stored)) is not None:
             checks.ok("run", text)
 
+        statuses = set()  # of the leak check of each dataset
+
         def leaks() -> str:
             if plan.family in evaluator._DATASET_RECORDS:
                 return ""
@@ -327,6 +436,7 @@ def check_evaluation(
                 ids = evaluator._read_all(srcs, Registry())["sample_id"][:limit]
                 evaluator._check_training_data(model, entry, srcs, list(ids), names)
                 check = evaluator._leak_check(model, srcs, names)
+                statuses.add(check["status"])
                 if reasons := check.get("reasons"):
                     unknown.append(f"{check['status']} for {entry.name} ({'; '.join(reasons)})")
             return ", ".join(unknown) or "no test sample is in it"
@@ -342,9 +452,11 @@ def check_evaluation(
         text = checks.make("training data", leaks)
         if text == "":
             checks.skip("training data", "the evaluation checks the samples that it compares")
+        elif text is not None and "selected" in statuses:
+            fix = "the score is not a test score; choose the model on another split"
+            checks.append(Check("training data", "warn", text, fix))
         elif text is not None:
-            known = not text.startswith("unknown")
-            checks.append(Check("training data", "ok" if known else SKIPPED, text))
+            checks.append(Check("training data", SKIPPED if "unknown" in statuses else "ok", text))
         if any(checks.failed(area) for area in ("machine", "training data", "arrays")):
             checks.skip("one batch", "it needs the device, and test data that fit the training")
             return checks

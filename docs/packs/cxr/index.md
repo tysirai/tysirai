@@ -85,6 +85,7 @@ Three classifiers of TorchXRayVision (Cohen et al., arXiv:2111.00595 and arXiv:2
     ```
 
     The files are given in the order of the card (sorted names); each one is checked against its SHA-256 and read with the safe loader.
+
 4. `scripts/cxr_chexzero_original.py tokens` writes the token ids of the prompts with the tokenizer of the repository; `scripts/cxr_chexzero.py` builds the model from the 10 files, writes the folder, the fidelity set and the card, and checks that `rebuild` gives the same weights.
 5. The port was checked against the original code: `scripts/cxr_chexzero_original.py check` prepares the fidelity images as `data_process.preprocess` and `zero_shot.make` do, runs `zero_shot.run_softmax_eval` with each of the 10 models and averages them. The largest difference of `multilabel:probs` was 1.2e-7, within the tolerance of the card (1e-5).
 
@@ -109,6 +110,7 @@ General vision-language models score the 14 findings zero-shot with `vlm.YesNoSc
 
 2. We can observe that every VLM is far below the trained classifiers of sections 3 and 4 and below CheXzero (section 6): a general VLM asked yes or no ranks the findings only a little better than chance. Size helps little: the best model is the 30B mixture of experts with 3B active parameters, and the Qwen2.5-VL models stay below the Qwen3-VL ones at every size. LLaVA-NeXT-Mistral-7B is the lowest, close to chance, and is below 0.5 on four findings (consolidation, edema, hernia, atelectasis).
 3. The hours are the wall time of the evaluation. The Qwen2.5-VL-32B run was paused for about 30 minutes, which is counted. The LLaVA-NeXT hours are on a different GPU and with smaller batches, so they do not compare with the others.
+4. These runs did not record how much probability "yes" and "no" hold together at the first answer token (`answer_mass`, [VLMs](../../guides/vlm.md), item 9). A low value would mean that a model usually starts with another word, so that its AUROC says little about what it answers. This is not known for the ten rows above.
 
 ## 8. RAD-DINO with a linear probe
 

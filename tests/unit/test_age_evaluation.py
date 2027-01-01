@@ -228,6 +228,63 @@ def test_end_to_end(env: dict[str, Any]) -> None:
     assert run.record["complexity"]["input_shape"] == [1, 3, 8, 8]  # measured on a face crop
 
 
+def test_an_image_without_a_face_is_scored_on_the_full_image(env: dict[str, Any]) -> None:
+    protocol = env["protocol"].model_copy(deep=True)
+    protocol.prefix.not_found = "image"
+    lines: list[str] = []
+    args = {"device": "cpu", "catalogs": env["catalogs"], "store": env["store"]}
+    run = evaluate(GraphModel(MODEL), protocol, progress=lines.append, **args)
+    both = run.metrics["datasets"]["both"]
+    assert (both["n"], both["total"], both["no_face"]) == (5, 5, 0)
+    assert any("both: 1 samples scored on the full image" in line for line in lines)
+    assert run.id != evaluate(GraphModel(MODEL), env["protocol"], **args).id
+
+
+def test_a_run_is_scored_again_without_mae(
+    env: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The protocol has `by_layers`, the MAE per gender, which needs `mae`."""
+    from tysirai import service
+
+    core = tmp_path / "core"
+    find_card("lab/Faces-Age@v1", env["catalogs"]).card.save(core / "datasets" / "Faces-Age")
+    text = env["protocol"].model_dump_json(exclude_unset=True)
+    (core / "protocols" / "toy" / "age-v1.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_RUNS", str(tmp_path / "runs"))
+    run = evaluate(
+        GraphModel(MODEL),
+        env["protocol"],
+        device="cpu",
+        catalogs=env["catalogs"],
+        store=env["store"],
+    )
+    again = service.runs_score(run.id, ["cs@4"])["datasets"]["both"]
+    assert again["cs@4"] == 0.6 and "mae_by_layer" not in again  # a, d and e of 5 images
+    assert "mae_by_layer" in service.runs_score(run.id, ["mae"])["datasets"]["both"]
+
+
+def test_a_run_of_some_datasets_is_scored_again(
+    env: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A run of `evaluate --datasets` has predictions of these datasets only."""
+    from tysirai import service
+
+    entry = env["protocol"].datasets[0]
+    two = [entry, entry.model_copy(update={"name": "other"})]
+    protocol = env["protocol"].model_copy(update={"datasets": two})
+    core = tmp_path / "core"
+    find_card("lab/Faces-Age@v1", env["catalogs"]).card.save(core / "datasets" / "Faces-Age")
+    text = protocol.model_dump_json(exclude_unset=True)
+    (core / "protocols" / "toy" / "age-v1.yaml").write_text(text, encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_RUNS", str(tmp_path / "runs"))
+    args = {"device": "cpu", "catalogs": env["catalogs"], "store": env["store"]}
+    for names in (["other"], ["both", "other"]):
+        run = evaluate(GraphModel(MODEL), protocol, datasets=names, **args)
+        again = service.runs_score(run.id, ["mae"])["datasets"]
+        assert list(again) == names
+        assert again["other"]["mae"] == run.metrics["datasets"]["other"]["mae"]
+
+
 def test_the_prefix_runs_once_per_dataset(
     env: dict[str, Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -469,6 +526,71 @@ def test_a_board_on_two_protocols_ranks_the_lowest_error_first(
     assert board["averaged"] == ["both", "second", "third"]
     saved = tmp_path / "board" / "predictions" / "lab" / "full" / "v1" / "third.jsonl"
     assert len(saved.read_text(encoding="utf-8").splitlines()) == 5  # every sample, with c
+
+
+@register_node("agetest.Gender@1")
+class Gender(Node):
+    """Female for a mean pixel value below 50."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, 8, 8, dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"probs": Tensor("B", 2, semantic="cls.probs")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        female = (inputs["images"].float().mean(dim=(1, 2, 3)) < 50).float() * 0.8 + 0.1
+        return {"probs": torch.stack([female, 1 - female], dim=1)}
+
+
+@pytest.mark.parametrize("metric", ["accuracy", "balanced_accuracy", "f1_macro", "brier"])
+def test_a_board_does_not_count_the_images_without_a_face(
+    env: dict[str, Any], tmp_path: Path, metric: str
+) -> None:
+    """One of the five images has no face: 4 of 4 are answered, so the model is ranked."""
+    from tysirai.models.cards import ModelCard
+    from tysirai.runs.leaderboard import BoardSpec, PublishedModel, build_board
+
+    protocol = Protocol.parse(
+        {
+            "protocol": "protocol/2", "name": "toy/gender", "version": "v1", "title": "Toy",
+            "task": "toy/age", "inputs": {"images": "image"}, "target": "gender",
+            "prediction": "out:probs", "preprocessing": "none",
+            "prefix": {"graph": "prefixes/crop.json", "output": "faces", "found": "found"},
+            "metrics": [metric], "primary": metric,
+            "multiclass": {"classes": ["female", "male"]},
+            "groups": {"all": {"title": "All"}},
+            "datasets": [
+                {"name": "all", "dataset": "lab/Faces-Age@v1", "split": ["f0", "f1"],
+                 "group": "all"}
+            ],
+        }
+    )  # fmt: skip
+    node = {"type": "agetest.Gender@1", "inputs": {"images": "images"}}
+    model = GraphModel(MODEL | {"nodes": {"out": node}, "outputs": {"out:probs": "out:probs"}})
+    files = {"config.json": "a" * 64}
+    model.loaded_from = "lab/gender@v1"
+    model.provenance = {"name": "lab/gender@v1", "host": "fs", "revision": "r1", "files": files}
+    run = evaluate(
+        model, protocol, device="cpu", store=env["store"], catalogs=env["catalogs"],
+    )  # fmt: skip
+    card = {
+        "name": "lab/gender", "version": "v1", "kind": "hosted", "task": "toy/age",
+        "interface": {"inputs": {"images": "face"}},
+        "licenses": {"code": "MIT", "weights": "MIT", "training_data": "unknown"},
+    }  # fmt: skip
+    board = {
+        "name": "toy-gender", "title": "Toy", "protocol": "toy/gender@v1",
+        "primary": {"metric": metric}, "models": ["lab/gender@v1"],
+        "statistics": {"resamples": 100},
+    }  # fmt: skip
+    (row,) = build_board(
+        BoardSpec.parse(board),
+        [env["store"]],
+        tmp_path / "board",
+        models=lambda name: PublishedModel(ModelCard.parse(card), files, "r1"),
+        protocol=protocol,
+        cards=lambda ref: find_card(ref, env["catalogs"]).card,
+    ).rows
+    assert row["primary"] == pytest.approx(run.metrics["datasets"]["all"][metric])
+    assert row["coverage"] == {"all": [4, 4]} and row["ranked"] and row["rank"] == 1
 
 
 def test_a_board_spec_names_protocol_or_protocols() -> None:

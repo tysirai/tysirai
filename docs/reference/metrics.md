@@ -57,9 +57,14 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 4. Two computations that differ have two cards, even under one name in the protocols:
    `accuracy` of a segmentation protocol is the card `pixel_accuracy` (pixels of each image,
    then the mean over the images), and `ap` is the card `ap_wider_face`, which is not the
-   average precision of COCO.
+   average precision of COCO (`coco_ap`, Section 3).
 5. A metric that needs the data of one benchmark has its card in its pack: `epsilon_error`
    needs the votes of the annotators of ChaLearn LAP 2015 and is in the age pack.
+6. A metric in a fixed physical unit names it: `unit: mm` for a distance in a scan, `dB` for a
+   PSNR. Its values are shown as they are, with the symbol in the head of the column
+   (`PSNR (dB)`), and never in percent. The units are a closed list (`mm`, `m`, `degrees`,
+   `ms`, `dB`): a card with another one is refused. On the page of a board, the settings of the
+   Space hold the title and `percent: false`.
 
 ## 2. Fields (`metric/1`)
 
@@ -72,11 +77,11 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `protocol_name` | The name in a protocol, when it is not `name`. |
 | `pattern` | Regular expression of the names in a protocol, for a metric with a parameter: `cs@5`, `tar@far1`, `auroc_<class>`, `ap@<subset>`. |
 | `direction` | `higher` or `lower` is better. |
-| `unit`, `range` | `share` (0 to 1), `target`, `pixels` or `score`; the lowest and the highest value, `null` when there is none. |
+| `unit`, `range` | `share` (0 to 1), `target`, `pixels`, `score`, or a physical unit: `mm`, `m`, `degrees`, `ms`, `dB`; the lowest and the highest value, `null` when there is none. |
 | `paper_scale` | Factor from the value here to the value papers print: 100 for a share printed in percent. Empty when papers do not agree or it was not checked. |
 | `per_sample` | The per-sample value that a board resamples, when the metric is their mean. |
 | `aggregate` | `mean` of per-sample values, `pooled` counts over the samples, or a `curve` over them. |
-| `missing` | What a sample without a usable prediction scores: `wrong` (an error of the metric: the other class of a binary label, a probability of 1 on the class after the label, an error above every bound of `cs@k`), `worst` (the worst answer for that sample: the class farthest from the label for `quadratic_kappa`; for AUROC, a score below all others on a class where the sample is positive and above all others where it is negative), `lowest` (for the verification metrics: 1 below the lowest score of the dataset), `excluded` (left out, and counted next to the metrics: MAE and the epsilon-error) or `scored` (the family has no missing prediction: an empty text, answer, mask or list of boxes is scored as it is). A run reports the samples with a prediction (`n`) and the others (`failures`, `no_face`) either way. |
+| `missing` | What a sample without a usable prediction scores: `wrong` (an error of the metric: the other class of a binary label, a probability of 1 on the class after the label, an error above every bound of `cs@k`), `worst` (the worst answer for that sample: the class farthest from the label for `quadratic_kappa`; for AUROC, a score below all others on a class where the sample is positive and above all others where it is negative; for `aurc`, `augrc`, `accuracy@cov` and `coverage@err`, a wrong answer with the lowest confidence), `lowest` (for the verification metrics: 1 below the lowest score of the dataset), `excluded` (left out, and counted next to the metrics: MAE and the epsilon-error) or `scored` (the family has no missing prediction: an empty text, answer, mask or list of boxes is scored as it is). A run reports the samples with a prediction (`n`) and the others (`failures`, `no_face`) either way. |
 | `scorer` | For a card of a pack: the function that scores it, `package.module:function` (Section 4). |
 | `same_when_answered` | Earlier versions whose value equals this one when every sample of a dataset has a usable answer, because they differ only in `missing`. A run scored with such a version, or made before runs listed their cards, counts as this version on a protocol where it answered every sample; a board refuses it otherwise. |
 | `built_on`, `reference` | The package that computes it, and the function or code it follows. |
@@ -94,6 +99,9 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `mae` | `mae` | number | lower | target | yes | excluded | numpy |
 | `one_off` | `one_off` | number | higher | share | no | wrong | numpy |
 | `accuracy` | `accuracy` | binary, multiclass | higher | share | no | wrong | numpy |
+| `accuracy_at_coverage` | `accuracy@cov<c>`, `c` from 1 to 100 | multiclass | higher | share | no | worst | numpy |
+| `augrc` | `augrc` | multiclass | lower | share | no | worst | numpy |
+| `aurc` | `aurc` | multiclass | lower | share | no | worst | numpy |
 | `f1` | `f1` | binary | higher | share | no | wrong | numpy |
 | `f1_macro_by` | `f1_macro_by` | binary | higher | share | no | wrong | numpy |
 | `precision` | `precision` | binary | higher | share | no | wrong | numpy |
@@ -102,6 +110,7 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `auroc` | `auroc` | multiclass | higher | share | no | worst | scikit-learn |
 | `balanced_accuracy` | `balanced_accuracy` | multiclass | higher | share | no | wrong | numpy |
 | `brier` | `brier` | multiclass | lower | score | no | wrong | numpy |
+| `coverage_at_error` | `coverage@err<e>`, `e` from 1 to 99 | multiclass | higher | share | no | worst | numpy |
 | `ece` | `ece` | multiclass | lower | share | no | wrong | numpy |
 | `f1_macro` | `f1_macro` | multiclass | higher | share | no | wrong | numpy |
 | `quadratic_kappa` | `quadratic_kappa` | multiclass | higher | score | no | worst | scikit-learn |
@@ -112,6 +121,10 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `ece_class` | `ece_(?!mean$)[a-z0-9_]+` | multilabel | lower | share | no | excluded | numpy |
 | `ece_mean` | `ece_mean` | multilabel | lower | share | no | excluded | numpy |
 | `ap_wider_face` | `ap(@[a-z][a-z0-9_]*)?` | detection | higher | share | no | scored | numpy |
+| `coco_ap` | `coco_ap` | detection | higher | share | no | scored | numpy |
+| `coco_ap50` | `coco_ap50` | detection | higher | share | no | scored | numpy |
+| `coco_ap75` | `coco_ap75` | detection | higher | share | no | scored | numpy |
+| `coco_ar100` | `coco_ar100` | detection | higher | share | no | scored | numpy |
 | `eer` | `eer` | verification | lower | share | no | lowest | numpy |
 | `eer_roc` | `eer_roc` | verification | lower | share | no | lowest | numpy |
 | `min_dcf` | `min_dcf@0\.0[15]` | verification | lower | score | no | lowest | numpy |
@@ -130,6 +143,24 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `token_recall` | `token_recall(_closed|_open)?` | vqa | higher | share | yes | scored | the standard library |
 | `frechet` | `frechet` | generation | lower | score | no | scored | torchmetrics |
 | `mmd` | `mmd` | generation | lower | score | no | scored | torchmetrics |
+
+**Detection** (#964). `ap` and `ap@<subset>` follow the evaluation of WIDER FACE, and their values
+compare with the numbers printed for that benchmark. That evaluation has two limits:
+
+1. An image without a face is skipped. A detector that finds faces in empty images loses nothing.
+   The run records `images_without_face` and `predictions_without_face`, and `tysirai evaluate`
+   prints them when there are such predictions: `673 predictions on 400 images without a face are
+   not in ap`.
+2. The 1,000 thresholds are steps of the score between its lowest and highest value over the set.
+   Two models with the same order of predictions get different values when their scores are spread
+   differently, for example when most of them are close to 0 or 1.
+
+`coco_ap`, `coco_ap50`, `coco_ap75` and `coco_ar100` follow `pycocotools` and have neither limit
+(`coco_ar100` is a recall, so no false alarm lowers it). Use them for your own images, for a set
+with images without a face, and to compare detectors whose scores are made differently. Use `ap`
+to compare with results published on WIDER FACE. They score boxes of one class and every face:
+there is no `coco_ap@<subset>`. Values are shares, and papers print them in percent.
+`tysirai runs score RUN coco_ap coco_ap50` gives them for a run that is already stored.
 
 **Calibration** (#696). `ece` and `brier` measure whether a probability of 0.8 is right 80% of
 the time; they are secondary metrics, and no board ranks by them.
@@ -151,6 +182,29 @@ the time; they are secondary metrics, and no board ranks by them.
    each threshold to 0.5, which keeps their AUROC and changes their calibration.
 5. `tysirai runs score RUN ece brier` scores a stored run again from its predictions, with
    metrics that its protocol does not list; the model does not run again.
+
+**Leaving out the unsure samples** (#965). A model does not have to answer every time: a person can
+look at the images that it is not sure about. These single-label metrics answer the samples from
+the highest confidence (the highest probability) to the lowest:
+
+1. `accuracy@cov80`: how good is the model on the 80% of the samples it is most sure of?
+   `accuracy@cov100` is the accuracy.
+2. `coverage@err5`: how many samples can it answer with at most 5% errors among them?
+3. `aurc` and `augrc`: one number for the whole curve, lower is better. `aurc` is the mean error
+   over all shares, and gives much weight to the few surest samples. `augrc` counts every error
+   once, and is preferred by Traub et al. (2024), who print it times 1000.
+
+Samples with the same confidence are taken together with their mean error, so the order of the
+files does not count. A sample without a prediction comes last and is wrong, and `coverage@err5`
+never counts it as answered. Only the order of the confidences matters: a model can have a bad
+`ece` and a good `aurc`. `metrics.json` also has `error_at_coverage`, the error on the 5%, 10%, ...
+100% of the samples with the highest confidence, when the protocol lists one of these metrics. The
+build of a single-label board computes it for every run, and the page of the board draws it
+([Leaderboards](leaderboards.md)).
+
+`coverage@err5` finds its limit **on the test set**. It describes the model, and it is not a promise
+for new images: choose the limit for real use on validation data. A stored run is scored again with
+`tysirai runs score RUN aurc accuracy@cov80 coverage@err5`.
 
 The modifiers `_closed` and `_open` of the VQA metrics, the subsets of `ap@<subset>` and the
 groups of `mae` are parts of the samples chosen by the protocol ([Protocols](protocols.md)).
@@ -215,6 +269,19 @@ Accuracy.
 - $\hat{y}_i$: predicted class of sample i
 - $y_i$: label of sample i
 
+### `accuracy_at_coverage`
+
+Accuracy at a coverage.
+
+```math
+\mathrm{accuracy}@\mathrm{cov}_c = 1 - \frac{E_n}{n}, \quad n = \left\lceil \frac{c\,N}{100} \right\rceil
+```
+
+- $N$: number of samples
+- $c$: share of the samples that are answered, in percent
+- $n$: number of samples that are answered
+- $E_n$: errors among the n samples with the highest probability of the predicted class; samples with one probability each count for the mean error of them all
+
 ### `ap_wider_face`
 
 Average precision, as the evaluation of WIDER FACE.
@@ -229,6 +296,29 @@ Average precision, as the evaluation of WIDER FACE.
 - $F_t$: faces of the subset found by the predictions at or above threshold t, summed over the images
 - $D_t$: predictions at or above threshold t, without those matched to a face outside the subset
 - $G$: number of faces of the subset
+
+### `augrc`
+
+Area under the generalized risk-coverage curve.
+
+```math
+\mathrm{AUGRC} = \frac{1}{N^2} \sum_{n=1}^{N} \frac{E_{n-1} + E_n}{2}
+```
+
+- $N$: number of samples
+- $E_{n-1}$: the same as E_n for one sample less; 0 for none
+- $E_n$: errors among the n samples with the highest probability of the predicted class; samples with one probability each count for the mean error of them all
+
+### `aurc`
+
+Area under the risk-coverage curve.
+
+```math
+\mathrm{AURC} = \frac{1}{N} \sum_{n=1}^{N} \frac{E_n}{n}
+```
+
+- $N$: number of samples
+- $E_n$: errors among the n samples with the highest probability of the predicted class; samples with one probability each count for the mean error of them all
 
 ### `auroc`
 
@@ -327,6 +417,71 @@ Accuracy over classes of a number.
 - $N$: number of samples
 - $\hat{c}_i$: predicted class index of sample i, rounded to the nearest integer
 - $c_i$: index of the class that holds the target of sample i; a target below the first edge is never right
+
+### `coco_ap`
+
+Average precision of COCO, mean over IoU 0.50 to 0.95.
+
+```math
+\mathrm{AP} = \frac{1}{10} \sum_{t} \frac{1}{101} \sum_{r} \max_{k:\, F_{tk} / G \ge r} \frac{F_{tk}}{k}
+```
+
+- $t$: IoU threshold: 0.50, 0.55, ..., 0.95
+- $r$: recall level: 0, 0.01, ..., 1; a level that is not reached counts 0
+- $k$: number of predictions, from the highest score of the set
+- $F_{tk}$: boxes found by the first k predictions at threshold t
+- $G$: number of boxes
+
+### `coco_ap50`
+
+Average precision of COCO at IoU 0.50.
+
+```math
+\mathrm{AP} = \frac{1}{101} \sum_{r} \max_{k:\, F_k / G \ge r} \frac{F_k}{k}
+```
+
+- $r$: recall level: 0, 0.01, ..., 1; a level that is not reached counts 0
+- $k$: number of predictions, from the highest score of the set
+- $F_k$: boxes found by the first k predictions at an IoU of at least 0.50
+- $G$: number of boxes
+
+### `coco_ap75`
+
+Average precision of COCO at IoU 0.75.
+
+```math
+\mathrm{AP} = \frac{1}{101} \sum_{r} \max_{k:\, F_k / G \ge r} \frac{F_k}{k}
+```
+
+- $r$: recall level: 0, 0.01, ..., 1; a level that is not reached counts 0
+- $k$: number of predictions, from the highest score of the set
+- $F_k$: boxes found by the first k predictions at an IoU of at least 0.75
+- $G$: number of boxes
+
+### `coco_ar100`
+
+Average recall of COCO with 100 predictions per image.
+
+```math
+\mathrm{AR} = \frac{1}{10} \sum_{t} \frac{F_t}{G}
+```
+
+- $t$: IoU threshold: 0.50, 0.55, ..., 0.95
+- $F_t$: boxes found at threshold t
+- $G$: number of boxes
+
+### `coverage_at_error`
+
+Coverage at an error.
+
+```math
+\mathrm{coverage}@\mathrm{err}_e = \frac{1}{N} \max\left\{ n \in T : \frac{E_n}{n} \le \frac{e}{100} \right\}
+```
+
+- $N$: number of samples
+- $e$: largest share of errors, in percent
+- $T$: numbers of samples that a limit on the highest probability can keep
+- $E_n$: errors among the n samples with the highest probability of the predicted class; samples with one probability each count for the mean error of them all
 
 ### `cs`
 

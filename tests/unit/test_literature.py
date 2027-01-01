@@ -23,7 +23,7 @@ AGE = {
 
 
 class Hub:
-    """The dataset repository with the versions v1 and v2; `calls` counts the requests."""
+    """The dataset repository with v1 and the version of the release; `calls` counts requests."""
 
     def __init__(self, tmp: Path) -> None:
         self.tmp, self.calls = tmp, 0
@@ -34,8 +34,9 @@ class Hub:
     def list_repo_refs(self, repo: str, repo_type: str) -> Any:
         assert (repo, repo_type) == ("tysirai/literature", "dataset")
         self.calls += 1
+        released = service.LITERATURE.partition("@")[2]
         return SimpleNamespace(
-            tags=[SimpleNamespace(name=v, target_commit=f"commit-{v}") for v in ("v1", "v2")]
+            tags=[SimpleNamespace(name=v, target_commit=f"commit-{v}") for v in ("v1", released)]
         )
 
     def hf_hub_download(self, repo: str, name: str, revision: str, repo_type: str) -> str:
@@ -73,7 +74,7 @@ def test_the_tables_are_the_version_of_the_release(hub: Hub) -> None:
 
 def test_the_latest_version_is_asked_for_by_name(hub: Hub, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("TYSIRAI_LITERATURE", "tysirai/literature")
-    assert service.literature("age")["version"] == "tysirai/literature@v2"
+    assert service.literature("age")["version"] == service.LITERATURE
 
 
 def test_a_changed_table_is_not_read(hub: Hub, tmp_path: Path) -> None:

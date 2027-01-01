@@ -1,5 +1,6 @@
 """Packaging checks: version, command line entry point, extras declared by packs."""
 
+import ast
 import sys
 import tomllib
 from pathlib import Path
@@ -74,3 +75,17 @@ def test_the_lock_keeps_the_face_extra_on_opencv_5() -> None:
     ]
     # only OpenCV 5 was checked against the published results; a new major needs a new check
     assert versions and all(v.split(".")[0] == "5" for v in versions), versions
+
+
+def test_the_data_part_uses_no_private_name_of_the_evaluation() -> None:  # #1044
+    root = Path(tysirai.__file__).parent / "data"
+    private = [
+        f"{path.name}: {node.module}.{alias.name}"
+        for path in root.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.ImportFrom)
+        and (node.module or "").startswith(("tysirai.eval", "eval"))  # `from ..eval` too
+        for alias in node.names
+        if alias.name.startswith("_")
+    ]
+    assert private == []

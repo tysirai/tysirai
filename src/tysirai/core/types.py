@@ -12,8 +12,8 @@ from dataclasses import dataclass, field
 ELLIPSIS = "..."
 """A dimension written `...` matches any number of dimensions."""
 
-UNITS: frozenset[str] = frozenset({"sample", "face", "patch", "tile", "frame", "step", "token"})
-"""Units of work that the batch dimension `B` can count."""
+UNITS: set[str] = {"sample", "face", "patch", "tile", "frame", "step", "token"}
+"""Units of work that the batch dimension `B` can count; `register_unit` adds one."""
 
 _SEMANTIC_TAGS: set[str] = {
     # generic inputs and intermediate values
@@ -45,6 +45,14 @@ def register_tag(tag: str) -> str:
         raise ValueError(f"invalid semantic tag {tag!r}")
     _SEMANTIC_TAGS.add(tag)
     return tag
+
+
+def register_unit(name: str) -> str:
+    """Add a unit of work, for example `object`, and return it."""
+    if not name or name != name.strip() or " " in name:
+        raise ValueError(f"invalid unit {name!r}")
+    UNITS.add(name)
+    return name
 
 
 def is_known_tag(tag: str) -> bool:
@@ -140,7 +148,10 @@ class Chat(Port):
 def check_unit(unit: str | None) -> None:
     """Raise if `unit` is not a known unit of work. `None` means the node inherits it."""
     if unit is not None and unit not in UNITS:
-        raise ValueError(f"unknown unit {unit!r}; expected one of {sorted(UNITS)}")
+        raise ValueError(
+            f"unknown unit {unit!r}; expected one of {sorted(UNITS)}, "
+            "or register it with register_unit()"
+        )
 
 
 def _resolve(dim: Dim, sizes: dict[str, int]) -> Dim:

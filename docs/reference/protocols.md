@@ -27,10 +27,10 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `target_std` | Layer with the standard deviation of the label (apparent age), needed by `epsilon_error`. |
 | `prediction` | Output of the model that is scored: `text:labels`, `age:years`. A generation protocol has none. |
 | `preprocessing` | What happens to the data before the model, in one line. |
-| `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack), the output that feeds the model (`output`), the output that marks the samples where the prefix found its object (`found`), and, for a prefix that gives all the faces of an image, its `(B, N)` mask of face slots (`valid`, optional). |
+| `prefix` | A graph run before every model (`graph`: file relative to the protocols folder of the pack; or `model`: a published model with its version, such as `tysirai/YuNet-FaceCrop@v1`), the output that feeds the model (`output`), the output that marks the samples where the prefix found its object (`found`), and, for a prefix that gives all the faces of an image, its `(B, N)` mask of face slots (`valid`, optional). `not_found`: `drop` (default here) does not score a sample where nothing was found, `image` gives the model its full image. |
 | `normalization` | Text only: `lowercase` and `keep` (the characters kept, as a regular expression class), applied to predictions and labels after both are brought to the composed Unicode form (NFC). A `keep` that removes every character of all the labels of a dataset is refused, unless they are punctuation only. |
 | `clip` | Numbers only: predictions are bounded to `[low, high]` before scoring. |
-| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, and `epsilon_error` of the age pack), detection (`ap`, `ap@<subset>`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`), binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`), multi-label (`auroc_mean`, `auroc_<class>`, with `multilabel`), single-label (`accuracy`, `balanced_accuracy`, `f1_macro`, `auroc`, with `multiclass`) or VQA (`exact_match`, `token_recall`, each also with `_closed` and `_open`, with `vqa`) or generated sets (`frechet`, `mmd`, with `generation`), one kind per protocol. A name may also be a card of a pack with a scorer, of the family of the protocol ([Metrics](metrics.md), Section 4); at least one metric is of the core. |
+| `metrics`, `primary` | Metrics computed and the one used for ranking: text (`word_accuracy`, `one_minus_ned`), numeric (`mae`, `cs@k`, and `epsilon_error` of the age pack), detection (`ap`, `ap@<subset>`, `coco_ap`, `coco_ap50`, `coco_ap75`, `coco_ar100`), segmentation, verification (`eer`, `eer_roc`, `tar@far<x>`), binary (`accuracy`, `precision`, `recall`, `f1`, `specificity`, `f1_macro_by`, with `binary`), multi-label (`auroc_mean`, `auroc_<class>`, with `multilabel`), single-label (`accuracy`, `balanced_accuracy`, `f1_macro`, `auroc`, with `multiclass`) or VQA (`exact_match`, `token_recall`, each also with `_closed` and `_open`, with `vqa`) or generated sets (`frechet`, `mmd`, with `generation`), one kind per protocol. A name may also be a card of a pack with a scorer, of the family of the protocol ([Metrics](metrics.md), Section 4); at least one metric is of the core. |
 | `detection` | Detection only: the outputs of the model with the scores and the validity mask of its boxes (`scores`, `valid`); `prediction` names the boxes. |
 | `verification` | Verification only: the layer that names a sample in the trials files (`key`), the role of a clip to its media (`clips`, for example `{parent: parent_audio}`) and the scoring (`cosine`). See Section 10. |
 | `binary` | Binary classification only: `by`, a layer whose values get their own metrics, and `values`, the names shown for them (`{zuo: left, you: right}`). See Section 11. |
@@ -40,10 +40,55 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `generation` | Generated sets only: how the samples are drawn (`samples`, `sets`, `first_seed`, `solver`, `steps`) and, optionally, the encoder whose output is compared (`features`). See Section 16. |
 | `age_groups` | Edges of the age groups of the MAE by group: `[0, 13, 20]` gives 0-12, 13-19 and 20+. |
 | `by_layers` | Layers of the dataset cards whose values split the MAE (`mae_by_layer`), for example `[gender, race]`. Numeric metrics with `mae` only; every dataset must have the layers. The run records the values of each sample (`layers`). |
+| `groups_by` | Layers of the dataset cards whose values split the samples into groups, each with every metric of the protocol, for example `[{layer: hospital}]`. Text, numeric, binary, multi-label and single-label metrics. See Section 17. |
+| `min_group` | With `groups_by`: a group with fewer samples is reported but not compared with the others. Default 100. |
 | `classes` | Lower edges of the classes of `class_accuracy` and `one_off`: `[0, 3, 10]` gives the classes 0-2, 3-9 and 10+, numbered 0, 1, 2. Only with these two metrics, and without `clip` or `age_groups`. |
 | `groups` | Groups of datasets, in table order; `average: false` reports a group without an average. |
 | `datasets` | In table order: `name` (column), `dataset` (card with a pinned version), `split` (one split, or a list read as one set), `group`, `benchmark` (the [benchmark](benchmarks.md) whose `test` part is this split; optional), `fold` (the fold of `benchmark` whose `test` part this split is; 0 when left out), `label_map` (text labels replaced before scoring; refused with numeric metrics), and `trials` (verification only: the trials file, relative to the protocols folder of the pack, and its SHA-256). |
 | `notes` | Facts a reader of the results should know, one line each. |
+
+### 1.1 Several datasets in short (`protocol/3`)
+
+A `protocol/3` file has the common part once, and gives for each dataset only what differs, in the
+form of an entry of its `protocols.yaml`. It is read as a `protocol/2` with these datasets.
+
+```yaml
+protocol: protocol/3
+name: face/race
+version: v1
+title: Ethnicity on two datasets
+task: facial-ethnicity-classification
+inputs: {images: image}
+target: ethnicity
+prediction: ethnicity:probs
+classes: [White, Black, Asian, Indian]
+metrics: [accuracy, balanced_accuracy]
+datasets:
+  FairFace:
+    dataset: tysirai/FairFace@v1
+    data: {split: val, train: train, where: {ethnicity: [White, Black, Asian, Indian]}}
+    fields:
+      ethnicity:
+        from: race
+        map: {White: White, Black: Black, Indian: Indian, East Asian: Asian, Southeast Asian: Asian}
+  APPA-REAL:
+    dataset: tysirai/APPA-REAL@v2
+    data: {split: test, train: train}
+    fields: {ethnicity: {from: race, map: {caucasian: White, afroamerican: Black, asian: Asian}}}
+    lacks: {ethnicity: [Indian]}
+```
+
+1. `data.train` is the official training split. It changes no score and is not in the identity of
+   the protocol.
+2. `lacks` names, by label, the classes that a dataset does not have. A missing class that is not
+   named is an error, and so is a named class that the dataset has. It is only for a label with one
+   class per sample; with several labels per sample, a label of -1 is not scored (Section 12).
+3. The datasets share the inputs, the label, the output of the model, the prefix and the metrics;
+   a difference is an error. Each has one test set: folds are refused.
+4. With several labels in `target`, each has a protocol of its own, `face/people-age@v1` of
+   `face/people@v1`.
+5. In Python: `tysirai.new_protocol` and `tysirai.open_protocol` ([guide](../guides/your-dataset.md),
+   Section 3.1).
 
 ## 2. Text metrics
 
@@ -114,7 +159,8 @@ The prefix runs once per dataset: its crops and found flags are kept per sample 
 cache folder (`<TYSIRAI_CACHE>/prefix/<key>/`, `safetensors` files), and the next models read
 them from there. The key is the hash of the prefix graph, the outputs the protocol reads from
 it and the media column it is fed, the dataset (card, variant, files of the splits with their
-SHA-256), and the device type, so a change of any of them starts a new cache; the run record
+SHA-256; for a card of the format 3, its list of files, so all splits share one cache), and the
+device type, so a change of any of them starts a new cache; the run record
 lists the key of each dataset (`prefix_cache`). The results are the same with and without the
 cache, and the folder can be deleted at any time. A prefix that gives all the faces of an image
 (`face.Align5@2`) names its mask of face slots in `prefix.valid`: the cache keeps the valid
@@ -170,6 +216,10 @@ WiderFace-Evaluation):
    positive). A face is found once.
 3. Proposals and found faces are summed over the images at 1,000 score thresholds; AP is the
    area under the precision envelope (VOC, all points).
+
+An image without a face is skipped, as in that evaluation. `coco_ap`, `coco_ap50`, `coco_ap75` and
+`coco_ar100` count the predictions on it, and follow `pycocotools` (`tysirai.eval.metrics.coco`);
+[Metric cards](metrics.md), Section 3, says when to use which.
 
 `ap` scores every face; `ap@<subset>` scores the faces listed in the layer `<subset>` of the
 card. Hand-computed cases are in `tests/unit/test_detection_metrics.py`. On the full WIDER FACE
@@ -396,6 +446,8 @@ first on ties (`tysirai.eval.metrics.multiclass`):
 | `f1_macro` | The mean F1 over the classes that are a label or a prediction (scikit-learn `f1_score(average="macro")`). |
 | `auroc` | The mean one-vs-rest AUROC of the probabilities of each class, over the classes with both label values (scikit-learn `roc_auc_score(multi_class="ovr")`); with two classes, the AUROC of the probability of class 1. |
 | `quadratic_kappa` | Cohen's kappa of the predicted classes with quadratic weights over the classes in their order, for ordered classes such as a disease grade (scikit-learn `cohen_kappa_score`); undefined when the labels and the predictions hold one class only. |
+| `ece`, `brier` | How far the probabilities are from the share of right answers ([metrics](metrics.md)). |
+| `accuracy@cov<c>`, `coverage@err<e>`, `aurc`, `augrc` | How good the model is when it may leave out the samples it is unsure about: the accuracy on the `c`% it is most sure of, the share it can answer with at most `e`% errors, and the area under the curve ([metrics](metrics.md)). |
 
 Only the metrics of the protocol are computed; `auroc` and `quadratic_kappa` need scikit-learn (the `report` extra).
 The primary metric is reported with `<primary>_interval`, the 95% percentile bootstrap
@@ -419,7 +471,7 @@ multiclass:
   classes: [ADI, BACK, DEB, LYM, MUC, MUS, NORM, STR, TUM]
 ```
 
-The scores must be probabilities: each in [0, 1], summing to 1 per sample (within 0.001). Logits are refused, never turned into probabilities, since the one-vs-rest AUROC of logits is not the AUROC of their softmax; a model that gives logits ends with a softmax node. A sample whose scores are not all finite is counted in `failures` and scored as the [metric cards](metrics.md) say (`missing`): a wrong class, or the worst answer for `quadratic_kappa` and `auroc`. With the `multiclass` section, `accuracy` is a single-label metric, not the segmentation metric of the same name. A single-label protocol takes no prefix. A leaderboard ranks by `accuracy`, `balanced_accuracy`, `auroc` or `quadratic_kappa` ([leaderboards](leaderboards.md), section 4, item 11). Tests: `tests/unit/test_multiclass_protocol.py`.
+The scores must be probabilities: each in [0, 1], summing to 1 per sample (within 0.001). Logits are refused, never turned into probabilities, since the one-vs-rest AUROC of logits is not the AUROC of their softmax; a model that gives logits ends with a softmax node. A sample whose scores are not all finite is counted in `failures` and scored as the [metric cards](metrics.md) say (`missing`): a wrong class, or the worst answer for `quadratic_kappa` and `auroc`. With the `multiclass` section, `accuracy` is a single-label metric, not the segmentation metric of the same name. A label of the dataset can be a class number or a name of `classes`; a sample whose label is neither stops the evaluation. After a prefix with `not_found: drop`, a sample where nothing was found is left out and counted in `no_face`. A leaderboard ranks by `accuracy`, `balanced_accuracy`, `auroc` or `quadratic_kappa` ([leaderboards](leaderboards.md), section 4, item 11). Tests: `tests/unit/test_multiclass_protocol.py`.
 
 ## 16. Metrics of generated sets
 
@@ -451,3 +503,51 @@ datasets:
 7. **Precision.** `precision` is that of the network while it draws (`no` by default). A protocol without the field keeps the hash that it had.
 
 The metrics are computed by torchmetrics (extra `generate`), on the given features. They are the FID and the KID only with the features of the Inception network of those papers.
+
+## 17. Results per group of samples
+
+One score for a whole dataset can hide a group on which the model fails, or a model that reads the
+hospital in the image and not the disease. `groups_by` gives the scores of each group:
+
+```yaml
+groups_by:
+  - {layer: hospital}
+  - {layer: sex, values: {F: women, M: men}}
+  - {layer: age, edges: [18, 40, 65]}
+  - {layer: [hospital, sex]}
+min_group: 100
+```
+
+`values` names the groups, and two values with one name are one group. `edges` splits a layer of
+numbers: `[18, 40, 65]` gives `<18`, `18 to <40`, `40 to <65` and `>=65`. A list of layers gives a
+group for each combination of their values, for example `north, F`. A value that has a comma or a
+quote itself is in quotes: `"Paris, North", F`. A sample without a value is in the group `unknown`,
+so every sample is counted; a value `unknown` in the data means the same and joins them.
+
+`metrics.json` holds, for each dataset and each entry of `groups_by`:
+
+| Field | Content |
+|---|---|
+| `groups` | Per group, the scores of a run on its samples alone, with the interval when the metrics have one. Also `samples` (all of them, answered or not), `small`, and `labels`: the samples of each class, or for multi-label metrics the positive samples of each class. `small` and `labels` do not count the samples that the prefix dropped (`not_found: drop`), since these are not scored. |
+| `metric` | The primary metric, which the next three fields compare. |
+| `worst` | The worst group and its value. |
+| `gap` | The distance between the best and the worst group. |
+| `mean` | The unweighted mean over the groups. |
+| `left_out` | The groups that are not compared: those with fewer than `min_group` samples that count (see `small`), and those without a value of the primary metric. |
+
+A metric that a group cannot have is `null`, never 0: a group with one class has no AUROC. When the
+labels of a group cannot be scored at all, `problem` says why.
+
+Read `mean` next to the score of the dataset. When the disease is common in one hospital and rare in
+another, a model that only recognises the hospital gets a high AUROC on all the images, and a low
+one inside each hospital. The gap also grows by chance with the number of groups and with small
+groups, so read the intervals before you call a group worse.
+
+Every dataset must have the layers. They are checked before the model runs. The predictions of the
+run keep the values of each sample (`layers`), which can be personal data (sex, age, race): they
+stay in the run store. A board publishes the scores per group, not the values of the samples.
+Use a layer with sensitive personal data (the ethnicity, or the sex or age of patients) in
+`groups_by` only when the dataset card marks it with `sensitive: true`. The code cannot know that an
+unmarked layer is sensitive, so it does not check this.
+
+`by_layers` (Section 4) and `binary.by` (Section 11) are unchanged.

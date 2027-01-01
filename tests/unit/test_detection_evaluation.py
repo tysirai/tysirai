@@ -221,7 +221,43 @@ def test_a_model_without_the_detection_outputs(env: dict[str, Any]) -> None:
         )
 
 
-def test_a_detection_board(env: dict[str, Any]) -> None:
+def test_an_image_without_a_face(env: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> None:
+    """Its false alarm lowers `coco_ap50`; `ap` leaves it out, and the run says so (#964)."""
+    monkeypatch.setitem(IMAGES, "b.png", (90, [], []))
+    said: list[str] = []
+    protocol = PROTOCOL | {"metrics": ["ap", "coco_ap50"], "primary": "ap"}
+    run = evaluate(
+        GraphModel(MODEL),
+        Protocol.parse(protocol),
+        device="cpu",
+        store=env["store"],
+        catalogs=env["catalogs"],
+        progress=said.append,
+    )
+    scores = run.metrics["datasets"]["faces"]
+    assert scores["images_without_face"] == scores["predictions_without_face"] == 1
+    assert scores["ap"] == pytest.approx(1 / 3)
+    assert scores["coco_ap50"] == pytest.approx(34 / 101)  # levels 0 to 0.33, precision 1
+    assert any("1 predictions on 1 images without a face are not in ap" in x for x in said)
+    # a stored run gives the COCO metrics without running the model again
+    import yaml
+
+    from tysirai import service
+
+    folder = env["store"].root.parent / "core" / "protocols" / "toy"
+    folder.mkdir(parents=True)
+    (folder / "faces-v1.yaml").write_text(yaml.safe_dump(protocol), encoding="utf-8")
+    monkeypatch.setenv("TYSIRAI_RUNS", str(env["store"].root))
+    again = service.runs_score(run.id, ["coco_ap50", "coco_ar100"])["datasets"]["faces"]
+    assert again["coco_ap50"] == scores["coco_ap50"]
+    assert again["coco_ar100"] == pytest.approx(1 / 3)
+
+
+@pytest.mark.parametrize(
+    ("metric", "value"),
+    [("ap@big", 2 / 3), ("coco_ap50", 51 / 101)],  # 2 of 4 faces: the levels 0 to 0.50
+)
+def test_a_detection_board(env: dict[str, Any], metric: str, value: float) -> None:
     from tysirai.catalog.tiers import find_card
     from tysirai.models.cards import ModelCard
     from tysirai.runs.leaderboard import BoardSpec, PublishedModel, build_board
@@ -230,7 +266,8 @@ def test_a_detection_board(env: dict[str, Any]) -> None:
     model = GraphModel(MODEL)
     model.loaded_from = "lab/det@v1"
     model.provenance = {"name": "lab/det@v1", "host": "fs", "revision": "r1", "files": files}
-    protocol = Protocol.parse(PROTOCOL)
+    protocol = Protocol.parse(PROTOCOL | {"metrics": ["ap", "ap@big", "coco_ap50"]})
+    protocol = protocol.model_copy(update={"primary": metric})
     evaluate(model, protocol, device="cpu", store=env["store"], catalogs=env["catalogs"])
     card = ModelCard.parse(
         {
@@ -248,7 +285,7 @@ def test_a_detection_board(env: dict[str, Any]) -> None:
             "name": "toy-det",
             "title": "Toy detection",
             "protocol": "toy/faces@v1",
-            "primary": {"metric": "ap@big"},
+            "primary": {"metric": metric},
             "models": ["lab/det@v1"],
         }
     )
@@ -262,7 +299,7 @@ def test_a_detection_board(env: dict[str, Any]) -> None:
         cards=lambda ref: find_card(ref, env["catalogs"]).card,
     )
     (row,) = report.rows
-    assert row["primary"] == pytest.approx(2 / 3) and row["rank_group"] == 1
+    assert row["primary"] == pytest.approx(value) and row["rank_group"] == 1
     low, high = row["ci"]
     assert 0.0 <= low <= row["primary"] <= high <= 1.0
     board = json.loads((out / "board.json").read_text(encoding="utf-8"))

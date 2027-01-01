@@ -49,6 +49,14 @@ def open_hosts(config: UserConfig | None = None) -> list[Store]:
     return [open_host(h) for h in config.hosts if h.kind in BACKENDS]
 
 
+def served(org: str, stores: list[Store]) -> bool:
+    """Whether the names of `org` belong to TysirAI or to one of the hosts, so that a missing one
+    is an error and never looked for elsewhere. A host that cannot tell counts as serving it."""
+    return org.casefold() == "tysirai" or any(
+        not hasattr(store, "serves") or store.serves(org) for store in stores
+    )
+
+
 def resolve(repo: str, version: str | None, stores: list[Store]) -> tuple[Store, Resolved]:
     """Resolve `repo@version` on the first host, in order, that has it."""
     tried = []

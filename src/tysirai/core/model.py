@@ -4,8 +4,9 @@ A saved model is a folder with:
 
 - `config.json`: the graph document (current schema version);
 - `model.safetensors`: the weights;
+- the files of the nodes that keep some of their own (`Node.save_files`);
 - `tysirai.json`: framework version, schema version, node types used, and the SHA-256 of
-  `config.json` and `model.safetensors`.
+  the other files.
 
 Pickle files are never loaded. Hosts (Hugging Face and others) publish this same folder.
 
@@ -22,10 +23,12 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import os
 import re
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from safetensors.torch import load_model, save_model
@@ -33,6 +36,7 @@ from torch import nn
 
 from tysirai.core.executor import Executor
 from tysirai.core.graph import Graph
+from tysirai.core.node import has_files
 from tysirai.core.registry import REGISTRY, Registry
 from tysirai.core.schema import CURRENT_SCHEMA, GraphDocument, load_document
 from tysirai.core.versions import parse_type_name
@@ -40,6 +44,12 @@ from tysirai.core.versions import parse_type_name
 CONFIG_NAME = "config.json"
 WEIGHTS_NAME = "model.safetensors"
 META_NAME = "tysirai.json"
+OUR_FILES = frozenset(
+    {CONFIG_NAME, WEIGHTS_NAME, META_NAME, "generation.json", "layers.json", "license",
+     "manifest.json", "readme.md", "training.json", "tysirai_card.yaml",
+     "tysirai_card.draft.yaml"}
+)  # fmt: skip
+"""Names in a model folder that no node can take, in lower case."""
 _TORCH_CLASS = re.compile(r"torch\.nn\.[A-Z][A-Za-z0-9]*")
 
 
@@ -63,7 +73,11 @@ class Slot:
 
 
 class GraphModel(nn.Module):
-    """A graph and its weights, runnable as a `torch.nn.Module`."""
+    """A graph and its weights, runnable as a `torch.nn.Module`.
+
+    The constructor is for a graph that you trust: a node type can be the path of any class or
+    function, and building it imports and runs it. For a file of someone else use `tysirai.build`
+    or `from_pretrained`, which refuse such types unless `trust_code=True`."""
 
     def __init__(self, source: Graph | GraphDocument | str | Path | Mapping[str, Any]) -> None:
         super().__init__()
@@ -89,8 +103,13 @@ class GraphModel(nn.Module):
         the `format`, the `sha256` of the file and the `engine` that runs it."""
         self.card: Any = None
         """The model card of the folder, if it has one (`ModelCard`), set by `tysirai.load`."""
+        self.backend = "torch"
+        """The build of the model (`torch`, `onnx`, ...), set by `tysirai.load`."""
         self.generation: dict[str, Any] | None = None
         """`generation.json` of a generative model, for `tysirai.sample`; set by `tysirai.load`."""
+        self.outside: dict[str, Any] | None = None
+        """For a model of another library: its `host`, `repository`, `commit` and `license`, for the
+        draft card of a saved folder; set by `tysirai.load`."""
 
     @property
     def document(self) -> GraphDocument:
@@ -121,23 +140,79 @@ class GraphModel(nn.Module):
                 doc.nodes[name].type = bound.node_type.name
         return doc.to_json()
 
-    def save_pretrained(self, path: str | Path) -> Path:
-        """Write `config.json`, `model.safetensors` and `tysirai.json` into `path`."""
+    def _with_weights(self) -> GraphModel:
+        """This model with the weights that its nodes read from a repository inside the graph."""
+        doc, states = self.document.model_copy(deep=True), {}
+        for name in self.executor.keys:
+            node = self.executor.node(name)
+            states[name] = node.state_dict()
+            if getattr(node, "fetches", False):
+                try:
+                    changed, states[name] = node.with_weights()
+                except ValueError as exc:
+                    raise ValueError(f"nodes.{name}: {exc}") from exc
+                doc.nodes[name].args |= changed
+        made = GraphModel(doc)
+        for name, state in states.items():
+            made.executor.node(name).load_state_dict(state)
+        return made
+
+    def save_pretrained(self, path: str | Path, *, full: bool = False) -> Path:
+        """Write `config.json`, `model.safetensors`, the files of the nodes and `tysirai.json`
+        into `path`.
+
+        A model of another library is saved with its repository, its commit and the SHA-256 of its
+        files, and reads its weights from there. With `full`, the weights are in the folder too, so
+        it loads without network. Both get a draft card, `tysirai_card.draft.yaml`."""
+        if self.outside is not None and self.outside["repository"] is None:
+            full = True  # from a local folder, which another computer does not have
+        source = self._with_weights() if full else self
         folder = Path(path)
         folder.mkdir(parents=True, exist_ok=True)
-        (folder / CONFIG_NAME).write_text(self._pinned_json(), encoding="utf-8", newline="\n")
-        save_model(self.executor, str(folder / WEIGHTS_NAME))
+        extra = self._save_node_files(folder)
+        (folder / CONFIG_NAME).write_text(source._pinned_json(), encoding="utf-8", newline="\n")
+        save_model(source.executor, str(folder / WEIGHTS_NAME))
         meta = {
             "framework": "tysirai",
             "framework_version": _framework_version(),
             "schema": CURRENT_SCHEMA,
             "nodes": sorted({n.node_type.name for n in self.graph.nodes.values()}),
-            "files": {name: _sha256(folder / name) for name in (CONFIG_NAME, WEIGHTS_NAME)},
+            "files": {n: _sha256(folder / n) for n in (CONFIG_NAME, WEIGHTS_NAME, *extra)},
         }
         (folder / META_NAME).write_text(
             json.dumps(meta, indent=2) + "\n", encoding="utf-8", newline="\n"
         )
+        if self.outside is not None:
+            from tysirai.models.outside import write_draft
+
+            write_draft(folder, self.outside)
         return folder
+
+    def _save_node_files(self, folder: Path) -> list[str]:
+        """Let each node write its files; return their names, each checked as a load does."""
+        names: list[str] = []
+        written: set[str] = set()
+        for node in self.executor.keys:
+            for name in self.executor.node(node).save_files(folder):
+                check_node_file(folder, name)
+                place = os.path.realpath(folder / name).casefold()  # also through a link
+                if place in written:
+                    raise ValueError(f"node {node!r}: {name!r} is written twice")
+                written.add(place)
+                names.append(name)
+        return names
+
+    def node_files(self) -> dict[str, str]:
+        """The files of the nodes as `node:name` with their SHA-256, which the state dict does not
+        cover."""
+        found: dict[str, str] = {}
+        for key in self.executor.keys:
+            if has_files(node := self.executor.node(key)):
+                with tempfile.TemporaryDirectory() as tmp:  # two nodes may use one name
+                    for name in node.save_files(Path(tmp)):
+                        check_node_file(Path(tmp), name)
+                        found[f"{key}:{name}"] = _sha256(Path(tmp) / name)
+        return found
 
     @classmethod
     def from_pretrained(
@@ -196,7 +271,16 @@ class GraphModel(nn.Module):
             raise IntegrityError(
                 f"node types {resolved} do not match the types recorded at save time {recorded}"
             )
-        load_model(model.executor, str(folder / WEIGHTS_NAME), strict=strict)
+        try:
+            load_model(model.executor, str(folder / WEIGHTS_NAME), strict=strict)
+        except RuntimeError as exc:
+            nodes = [model.executor.node(name) for name in model.executor.keys]
+            hints = [h for n in nodes if (h := getattr(n, "version_hint", None))]
+            if not hints:
+                raise
+            raise RuntimeError(f"{exc}\n{'; '.join(hints)}") from exc
+        for name in model.executor.keys:
+            model.executor.node(name).load_files(folder)
         model.overrides = dict(overrides or {})
         return model.eval()
 
@@ -226,6 +310,12 @@ def override_args(doc: GraphDocument, overrides: Mapping[str, Any]) -> GraphDocu
             raise ValueError(f"override {key!r}: expected 'node.argument'")
         if node not in doc.nodes:
             raise ValueError(f"override {key!r}: no node {node!r} (nodes: {sorted(doc.nodes)})")
+        try:
+            json.dumps(value, allow_nan=False)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"override {key!r}: {value!r} cannot be saved as JSON: {exc}"
+            ) from None
         doc.nodes[node].args[arg] = value
     return doc
 
@@ -271,6 +361,26 @@ def untrusted_types(doc: GraphDocument, registry: Registry | None = None) -> lis
     return sorted(found)
 
 
+def untrusted_errors(doc: GraphDocument) -> list[str]:
+    """An error for each node of `doc` whose type is code that resolving it would import. A
+    name with a version and a name that cannot be parsed are not: the registry refuses them
+    before any import."""
+
+    def is_path(type_: str) -> bool:
+        try:
+            return parse_type_name(type_).version is None
+        except ValueError:
+            return False
+
+    risky = {t for t in untrusted_types(doc) if is_path(t)}
+    return [
+        f"nodes.{name}.type: {spec.type!r} is no node type, but code that building it would run; "
+        f"pass trust_code=True if you trust it{REGISTRY.close_names(spec.type)}"
+        for name, spec in doc.nodes.items()
+        if spec.type in risky
+    ]
+
+
 def verify_folder(folder: Path) -> dict[str, Any]:
     """Check the checksums of a saved model folder; return the content of `tysirai.json`."""
     meta_path = folder / META_NAME
@@ -287,14 +397,48 @@ def verify_folder(folder: Path) -> dict[str, Any]:
     if missing:
         raise IntegrityError(f"{META_NAME} has no checksum for {sorted(missing)}")
     for name, digest in files.items():
-        if Path(name).name != name:
-            raise IntegrityError(f"{META_NAME}: {name!r} is not a plain file name")
+        if name not in (CONFIG_NAME, WEIGHTS_NAME):
+            check_node_file(folder, name)
         file = folder / name
         if not file.is_file():
             raise IntegrityError(f"{name} is missing")
         if _sha256(file) != digest:
             raise IntegrityError(f"{name} does not match its recorded SHA-256")
     return meta
+
+
+def check_node_file(folder: Path, name: str) -> None:
+    """Raise `IntegrityError` unless `name` can be a file of a node in `folder`: a relative path
+    that stays inside, also through links, and is none of our own files."""
+    check_relative(name)
+    if name != PurePosixPath(name).as_posix():  # `./config.json` is `config.json`
+        raise IntegrityError(f"invalid file path {name!r}: write it as {PurePosixPath(name)}")
+    if name.casefold() in OUR_FILES:
+        raise IntegrityError(f"{name!r} is a file of the model, not of a node")
+    root = os.path.realpath(folder)
+    if not os.path.realpath(os.path.join(root, name)).startswith(root.rstrip(os.sep) + os.sep):
+        raise IntegrityError(f"{name!r} is outside the folder")
+
+
+_PLAIN = re.compile(r"(?:\w[\w. -]*/)*\w[\w. -]*")  # every part starts with a letter, digit or _
+
+
+def check_relative(rel: str) -> None:
+    """Raise `IntegrityError` unless `rel` is a safe relative POSIX path: no absolute path,
+    drive letter, backslash, NUL character, empty part, `.` or `..`."""
+    if _PLAIN.fullmatch(rel):  # most of the 500,000 names of a list, 10 x faster
+        return
+    path = PurePosixPath(rel)
+    if (
+        not rel
+        or "\\" in rel
+        or "\0" in rel
+        or path.is_absolute()
+        or not path.parts  # "." has no parts
+        or ":" in path.parts[0]
+        or any(p in ("", ".", "..") for p in path.parts)
+    ):
+        raise IntegrityError(f"invalid file path {rel!r} in the manifest")
 
 
 def _framework_version() -> str:

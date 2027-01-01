@@ -34,7 +34,7 @@ import torch
 
 from tysirai.catalog.scanner import Registry
 from tysirai.core.model import GraphModel
-from tysirai.data.arrays import read_array
+from tysirai.data.arrays import read_array, read_rows
 from tysirai.data.loaders import resolve_split
 from tysirai.devices import (
     as_device,
@@ -98,9 +98,14 @@ def benchmark_latency(
     if isinstance(protocol, str):
         protocol = load_protocol(protocol, catalogs)
     scores = protocol.multiclass is not None or protocol.multilabel is not None
-    if len(protocol.inputs) != 1 or not (scores or protocol.family == "text"):
+    if (
+        len(protocol.inputs) != 1
+        or protocol.prefix is not None
+        or not (scores or protocol.family == "text")
+    ):
         raise EvaluationError(
-            "latency is measured on text and image classification protocols with one input"
+            "latency is measured on text and image classification protocols with one input "
+            "and no prefix"
         )
     (input_name,) = protocol.inputs
     dataset = dataset if dataset is not None else protocol.datasets[0].name
@@ -109,15 +114,29 @@ def benchmark_latency(
         raise EvaluationError(f"{protocol.ref} has no dataset {dataset!r}")
     registry = registry if registry is not None else Registry()
     srcs = [
-        resolve_split(entry.dataset, s, registry=registry, catalogs=catalogs, needs=protocol.media)
+        resolve_split(
+            entry.dataset,
+            s,
+            registry=registry,
+            catalogs=catalogs,
+            needs=protocol.media,
+            missing=entry.missing or "error",
+            fields=entry.fields,
+        )
         for s in entry.splits
     ]
     data = _read_all(srcs, registry)
     if len(data) < warmup + n:
         raise EvaluationError(f"{dataset} has {len(data)} samples; {warmup + n} are needed")
+    media = protocol.inputs[input_name]
     chosen = data.select(range(warmup + n))
-    images = list(zip(chosen["sample_id"], chosen[protocol.inputs[input_name]], strict=True))
-    array = srcs[0].card.samples.arrays.get(protocol.inputs[input_name])
+    array = srcs[0].card.samples.arrays.get(media)
+    values = (
+        chosen[media]
+        if array is None
+        else read_rows(chosen.select_columns([media]), slice(None), media)[media]
+    )
+    images = list(zip(chosen["sample_id"], values, strict=True))
     device = device or default_device()
     torch_device = as_device(device)  # registers torch_npu for an npu string
     model = model.to(torch_device).eval()

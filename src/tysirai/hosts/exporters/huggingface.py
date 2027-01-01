@@ -22,6 +22,8 @@ the samples of `tysirai/examples` that fit the model: `EXAMPLES`), and lists the
 interface, the lineage, the models loaded from other repositories (with their commit and
 license), the licenses, the notes and the fidelity tolerances.
 `check_readme` reports every disagreement between a README and its card.
+A page may show what a run of its example gave, in the section `### Output` after the example. The
+card does not know it, so `keep_output` carries it over when the page is generated again.
 
 `export_dataset_readme` does the same for a dataset card (`card.yaml`): a dataset repository of
 TysirAI holds the card and this README, never the data.
@@ -48,6 +50,7 @@ if TYPE_CHECKING:
     from tysirai.catalog.cards import DatasetCard
     from tysirai.eval.protocol import Protocol
     from tysirai.models.cards import ModelCard
+    from tysirai.train.recipe import Schedule
 
 README_NAME = "README.md"
 TRAINING_NAME = "training.json"
@@ -157,7 +160,7 @@ def readme_metadata(card: ModelCard) -> dict[str, Any]:
     """The YAML header of the README for a card."""
     meta: dict[str, Any] = _hub_license(card.licenses.weights)
     meta["library_name"] = "tysirai"
-    meta["tags"] = ["tysirai", card.kind, card.task]
+    meta["tags"] = ["tysirai", card.build().kind, card.task]
     if card.task in HUB_TASKS:
         meta["pipeline_tag"] = HUB_TASKS[card.task]
     if card.model_type != "specialized":
@@ -169,7 +172,7 @@ def readme_metadata(card: ModelCard) -> dict[str, Any]:
     meta["tysirai"] = {
         "name": card.name,
         "version": card.version,
-        "kind": card.kind,
+        "kind": card.build().kind,
         "task": card.task,
         "licenses": card.licenses.model_dump(),
     }
@@ -205,11 +208,15 @@ name in the tags and in `model-index`."""
 EXAMPLE_TAG = "samples-v1"
 """Tag of `tysirai/examples` at which the usage example reads its files: a fixed tag, so that a
 changed set of samples never changes or breaks a page."""
+LATER_TAGS = {"cifar/leopard.jpg": "samples-v2"}
+"""The tag of a file added after `EXAMPLE_TAG`, so that the pages of the other files stay as they
+are."""
 EXAMPLES: tuple[tuple[str, dict[str, str | list[str]]], ...] = (
     (r"str/recognition .*", {"images": "str/word.png"}),
     (r"face/detection .*", {"images": "face/portrait.jpg"}),
     (r"face/age/\w+ .*", {"images": "face/face.png"}),
-    (r"image-classification .*-CIFAR-100?", {"images": "cifar/cat.jpg"}),
+    (r"image-classification .*-CIFAR-10", {"images": "cifar/cat.jpg"}),
+    (r"image-classification .*-CIFAR-100", {"images": "cifar/leopard.jpg"}),  # it has no cat
     (r"medical/chest_xray/embedding .*", {"images": "cxr/chest-pa.jpg"}),
     (r"medical/histopathology/embedding .*", {"images": "histo/colon.png"}),
     (r"medical/retina/embedding .*", {"images": "retina/normal.jpg"}),
@@ -259,19 +266,23 @@ def board_results(
     One result per dataset of each protocol and metric, then the board average (the mean over
     the averaged datasets) with the results dataset `repo` at the tag `snapshot` as dataset.
     Values are rounded to 2 decimals, as on the board page: a share (`unit: share` on the metric
-    card) in percent, any other metric (MAE) in its unit. `board` names the board (`str`); every
-    result cites the
+    card) in percent, any other metric (MAE) in its unit, with the symbol of a physical
+    unit in its name (`psnr (dB)`). `board` names the board (`str`); every result cites the
     snapshot and the run of its protocol (a board on several protocols has one run each); the
     average cites the runs of the `averaged` protocol refs (default: all). A score the row does
     not have (a test set where the model scored no sample) is left out, not invented.
     """
-    from tysirai.eval.metrics.card import cards_named
+    from tysirai.eval.metrics.card import cards_named, unit_symbol
 
     protocols = protocols if isinstance(protocols, list) else [protocols]
 
     def value(metric: str, x: float) -> float:
         share = all(c.unit == "share" for c in cards_named(metric))  # true without a card
         return round(100 * x if share else x, 2)
+
+    def title(metric: str) -> str:
+        unit = unit_symbol(metric)
+        return METRIC_NAMES.get(metric, metric) + (f" ({unit})" if unit else "")
 
     def common(run: str) -> dict[str, Any]:
         return {
@@ -296,7 +307,7 @@ def board_results(
                         dataset_split="+".join(entry.splits),
                         dataset_revision=version or None,
                         metric_type=metric,
-                        metric_name=METRIC_NAMES.get(metric, metric),
+                        metric_name=title(metric),
                         metric_value=value(metric, score),
                         **common(runs[protocol.ref]),
                     )
@@ -312,7 +323,7 @@ def board_results(
                 dataset_name=label,
                 dataset_revision=snapshot,
                 metric_type=metric,
-                metric_name=f"{METRIC_NAMES.get(metric, metric)}, average",
+                metric_name=f"{title(metric)}, average",
                 metric_value=value(metric, x),
                 **common(", ".join(runs[ref] for ref in contributors)),
             )
@@ -339,6 +350,39 @@ def export_readme(
     if training is not None:
         body += "\n" + training_section(training, card)
     return f"---\n{data.to_yaml()}\n---\n\n{body}"
+
+
+_INTERFACE = "\n## Interface\n"
+_OUTPUT = re.compile(r"\n### Output\n(?:(?!#{1,3} |```).*\n|```.*\n(?:(?!```).*\n)*```\n)*")
+"""The section up to the next heading of its level or above, outside a code block."""
+
+
+def split_output(readme: str) -> tuple[str, str]:
+    """A README without its section `### Output`, and that section (empty without one)."""
+    before, interface, after = readme.partition(_INTERFACE)
+    found = _OUTPUT.search(before)
+    if found is None:
+        return readme, ""
+    section = found[0].rstrip("\n") + "\n"  # the blank line belongs to what follows
+    return before.replace(section, "", 1) + interface + after, section
+
+
+def with_output(readme: str, section: str) -> str:
+    """The README with `section` (as `split_output` gives it) in place of its own."""
+    before, interface, after = split_output(readme)[0].partition(_INTERFACE)
+    return before + section + interface + after
+
+
+def keep_output(readme: str, old: str | None) -> str:
+    """The newly generated `readme` with the section `### Output` of the `old` one, when both
+    show the same example: an output of another version or input says nothing about this one."""
+
+    def example(text: str) -> str:
+        return split_output(text)[0].partition(_INTERFACE)[0].partition("```python\n")[2]
+
+    if old is None or example(old) != example(readme):
+        return readme
+    return with_output(readme, split_output(old)[1])
 
 
 _USED = {
@@ -387,6 +431,18 @@ def _repo_graph(ref: str) -> bool:
     return True
 
 
+def _schedule(schedule: Schedule) -> str:
+    """The schedule of a recipe in words."""
+    parts = [_code(schedule.name), f"{schedule.warmup_steps} warmup steps"]
+    if schedule.milestones:
+        parts.append(
+            f"times {schedule.factor:g} at the steps {', '.join(map(str, schedule.milestones))}"
+        )
+    if schedule.restarts:
+        parts.append(f"{schedule.restarts} restarts")
+    return ", ".join(parts)
+
+
 def training_section(record: dict[str, Any], card: ModelCard) -> str:
     """The Training section of a README from a training record (`TRAINING_SCHEMA`): the recipe
     as it was run, the code commit, the hardware and the final loss, or for a `probe/1` recipe
@@ -432,6 +488,14 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
         used += f"; {', '.join(map(_code, g.nodes))}: lr x {g.lr_scale}{layers}"
     data = ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in recipe.data.train)
     length = f"{recipe.steps:,}" if recipe.steps else f"{recipe.epochs} epochs"
+    if (early := record.get("stopped_early")) is not None:
+        if (
+            not isinstance(early, dict)
+            or not all(type(early.get(k)) is int for k in ("step", "of"))
+            or early.get("reason") not in ("patience", "target")
+        ):
+            raise ValueError(f"{TRAINING_NAME}: stopped_early needs step, of and a known reason")
+        length = f"{early['step']:,} of {early['of']:,} (stopped early: {early['reason']})"
     size = recipe.data.resize
     targets = "only those the decoder can read" if recipe.data.filter_targets else "all"
     if recipe.objective is not None:
@@ -447,7 +511,7 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
         ("Targets", targets),
         ("Loss", _code(recipe.objective.type if recipe.objective else recipe.kind)),
         ("Optimizer", f"{_code(o.name)}: {used}"),
-        ("Schedule", f"{_code(recipe.schedule.name)}, {recipe.schedule.warmup_steps} warmup steps"),
+        ("Schedule", _schedule(recipe.schedule)),
         ("Steps", f"{length}, batch {recipe.batch_size}"),
         ("Gradient clipping", str(recipe.grad_clip) if recipe.grad_clip else "none"),
         ("Precision", "float32" if recipe.precision == "no" else _code(recipe.precision)),
@@ -487,7 +551,8 @@ def _probe_section(record: dict[str, Any], commit: str) -> str:
         return ", ".join(f"{_code(d.dataset)} ({_text(d.split)})" for d in chosen)
 
     unit = ", whole groups" if recipe.holdout_group else ""
-    chosen_on = splits(recipe.data.val) or f"{recipe.holdout:.0%} of the training rows{unit}"
+    held = f"{recipe.folds} folds" if recipe.folds else f"{recipe.holdout:.0%}"
+    chosen_on = splits(recipe.data.val) or f"{held} of the training rows{unit}"
     rows = [
         ("Training data", f"{splits(recipe.data.train)}; {fit['train_rows']:,} rows"),
         ("Encoder", f"{_code(recipe.model)}, frozen; features {_code(recipe.features)}"),
@@ -667,7 +732,8 @@ def check_readme(text: str, card: ModelCard, training: dict[str, Any] | None = N
     for key in ("license_name", "datasets"):
         if key in found and key not in readme_metadata(card):
             problems.append(f"{README_NAME}: {key} is not in the card")
-    body = HubCard(text.replace("\r\n", "\n")).text  # a README saved with CRLF as well
+    # a README saved with CRLF as well; the output of a run is not in the card
+    body = split_output(HubCard(text.replace("\r\n", "\n")).text)[0]
     end = "\n" + training_section(training, card) if training is not None else ""
     # a page written before the examples had their inputs shows the call alone
     wants = [_normalize(_body(card, call_only=old) + end) for old in (False, True)]
@@ -706,7 +772,8 @@ def _code(value: str) -> str:
 def _body(card: ModelCard, *, call_only: bool = False) -> str:
     lines = [GENERATED, "", f"# {card.name} {card.version}", ""]
     lines += [
-        f"A {_code(card.kind)} model for the task {_code(card.task)}, published by TysirAI.",
+        f"A {_code(card.build().kind)} model for the task {_code(card.task)}, "
+        "published by TysirAI.",
         "",
         *_example(card, call_only=call_only),
         "## Interface",
@@ -720,6 +787,7 @@ def _body(card: ModelCard, *, call_only: bool = False) -> str:
             f"| {kind} | {_cell(_code(name))} | {_cell(_code(value))} |"
             for name, value in items.items()
         ]
+    lines += _builds(card)
     lineage = card.lineage
     lines += ["", "## Lineage", "", f"- Paper: {_text(lineage.paper)}"]
     if lineage.original_code:
@@ -779,6 +847,34 @@ def _body(card: ModelCard, *, call_only: bool = False) -> str:
     return "\n".join(lines) + "\n"
 
 
+PROGRAMS = {
+    "torch": "PyTorch", "jax": "JAX", "tensorflow": "TensorFlow", "keras": "Keras",
+    "onnx": "ONNX Runtime", "tflite": "LiteRT",
+}  # fmt: skip
+
+
+def _builds(card: ModelCard) -> list[str]:
+    """The table of the builds, for a model with more than one."""
+    if len(card.backends or {}) < 2:
+        return []
+    lines = [
+        "", "## Builds", "",
+        "The same model for several programs. The difference is the largest one of each output of "
+        "the converted network on the fidelity set.", "",
+        "| Build | Program | Largest difference | Load |", "|---|---|---|---|",
+    ]  # fmt: skip
+    for name, build in (card.backends or {}).items():
+        apart = ", ".join(f"{_code(k)} {v:.1e}" for k, v in (build.max_abs_diff or {}).items())
+        default = name == card.backend()
+        option = "" if default else f', backend="{name}"'
+        load = f'tysirai.load("hf://{card.name}@{card.version}"{option})'
+        shown = f"{_code(name)} (default)" if default else _code(name)
+        lines.append(
+            f"| {shown} | {PROGRAMS[name]} | {_cell(apart) or '-'} | {_cell(_code(load))} |"
+        )
+    return lines
+
+
 def _example_inputs(card: ModelCard) -> dict[str, str | list[str]] | None:
     """The entry of `EXAMPLES` for a card; None when it does not give every input of the model a
     file that can be read, or texts."""
@@ -801,8 +897,11 @@ def _example(card: ModelCard, *, call_only: bool = False) -> list[str]:
     given = None if call_only else _example_inputs(card)
     if given is None:
         return ["```python", "import tysirai", "", load, *_usage(card)]
-    base = f"https://raw.githubusercontent.com/tysirai/examples/{EXAMPLE_TAG}/samples"
-    page = f"https://github.com/tysirai/examples/blob/{EXAMPLE_TAG}/samples"
+    files = [value for value in given.values() if isinstance(value, str)]
+    # one tag per page: every file of an older tag is in the later ones too
+    tag = max((LATER_TAGS.get(file, EXAMPLE_TAG) for file in files), default=EXAMPLE_TAG)
+    base = f"https://raw.githubusercontent.com/tysirai/examples/{tag}/samples"
+    page = f"https://github.com/tysirai/examples/blob/{tag}/samples"
     imports: set[str] = set()
     read = []
     for name, value in given.items():
@@ -812,7 +911,6 @@ def _example(card: ModelCard, *, call_only: bool = False) -> list[str]:
             read += [f'url = "{base}/{value}"', line.format(name=name)]
         else:
             read.append(f"{name} = {json.dumps(value)}")
-    files = [value for value in given.values() if isinstance(value, str)]
     lines = ["```python", *(["from urllib.request import urlopen", ""] if files else [])]
     lines += ["import tysirai", *sorted(imports), "", *read, "", load, *_usage(card)]
     about = [f"Input file: [{file}]({page}/{file})." for file in dict.fromkeys(files)]
@@ -822,7 +920,7 @@ def _example(card: ModelCard, *, call_only: bool = False) -> list[str]:
         about.append("This is a software example: the output is not a diagnosis.")
     if about:
         lines += [" ".join(about), ""]
-    if card.rebuild is not None:
+    if card.build().rebuild is not None:
         lines += [_rebuild_note(card), ""]
     return lines
 
@@ -831,7 +929,8 @@ def _rebuild_note(card: ModelCard) -> str:
     """Where the weights of a `rebuild` model come from, by the rule of `tysirai.load`."""
     from tysirai.api import _HUB_FILE  # here: tysirai.api imports the hosts
 
-    urls = [s.url for s in (card.rebuild.sources if card.rebuild else None) or [] if s.url]
+    spec = card.build().rebuild
+    urls = [s.url for s in (spec.sources if spec else None) or [] if s.url]
     if urls and all(_HUB_FILE.fullmatch(url) for url in urls):
         return (
             "This repository has no copy of the original weights: the first load downloads them "
