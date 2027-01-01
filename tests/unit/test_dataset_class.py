@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import pickle
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, ClassVar
 
 import datasets
@@ -23,7 +24,7 @@ from tysirai.catalog.cards import Layer
 from tysirai.catalog.folds import FoldRule, divide, one_group
 from tysirai.catalog.protocols import ProtocolFileError
 from tysirai.catalog.tiers import CatalogError
-from tysirai.cli.main import app
+from tysirai.cli.main import _show_scores, app
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
@@ -33,9 +34,10 @@ from tysirai.data.loaders import RemovedSamplesWarning, iter_rows, read_column
 from tysirai.data.share import FolderDatasets, HuggingFaceDatasets
 from tysirai.eval.evaluator import evaluate
 from tysirai.eval.protocol import load_protocol, protocol_names
-from tysirai.eval.suite import SuiteError, evaluate_suite
+from tysirai.eval.suite import Suite, SuiteError, evaluate_suite
 from tysirai.hosts.base import HostError, VersionExistsError
 from tysirai.runs.combine import CombineError, join_folds
+from tysirai.runs.compare import CompareError, _value, compare_runs
 
 ID = "sample_id"
 
@@ -422,9 +424,20 @@ def test_a_cross_validation_of_one_model_and_of_one_per_fold(mine: Dataset, pool
     assert one["mae"] == pytest.approx(1.0, abs=1e-3)
     if not pooled:
         assert scores["mae_std"] == pytest.approx(1.0, abs=1e-3)
+    folds = [*joined.metrics["datasets"]]
+    assert _value(joined, load_protocol("me/pets/age@v1"), folds, "mae") == scores["mae"]
+    single = evaluate(model(1.0), "me/pets/age@v1", device="cpu")
+    if pooled:  # the statistics are of the mean of the folds, which is another number
+        with pytest.raises(CompareError, match="pools its folds"):
+            compare_runs([joined, single])  # type: ignore[list-item]
+    else:
+        (pair,) = compare_runs([joined, single], resamples=100)["pairs"]  # type: ignore[list-item]
+        assert pair["difference"] == pytest.approx(0.0, abs=1e-3)
     assert join_folds(runs).reused and len(joined.record["folds"]) == 3  # type: ignore[arg-type]
     shown = CliRunner().invoke(app, ["runs", "folds", *(r.id for r in runs if r), "--json"])
     assert json.loads(shown.stdout)["id"] == joined.id
+    listed_runs = CliRunner().invoke(app, ["runs", "list", "--json"])
+    assert listed_runs.exit_code == 0 and joined.id in listed_runs.stdout
 
 
 def test_a_model_of_another_fold_has_seen_the_test_samples(mine: Dataset) -> None:
@@ -653,6 +666,43 @@ def test_a_suite_averages_its_protocols(mine: Dataset, tmp_path: Path) -> None:
         evaluate_suite(model(), str(tmp_path / "bad.yaml"), device="cpu")
     with pytest.raises(SuiteError, match="not found"):
         evaluate_suite(model(), "pets/none@v1")
+
+
+def test_a_weighted_suite_counts_the_samples_without_an_answer(
+    mine: Dataset, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A wrong answer and a missing one are both in the accuracy, and only an answer in the MAE."""
+    entry: dict[str, Any] = {
+        "inputs": {"images": "image"}, "target": "age", "metrics": ["mae", "cs@5"],
+        "prediction": "age:years",
+    }  # fmt: skip
+    mine.new_protocol("one@v1", split="train", **entry).save()
+    mine.new_protocol("two@v1", split="train", **entry).save()
+    scores = iter([(50, 100, 0.4, 2.0), (100, 100, 0.9, 5.0)])
+
+    def scored(*args: Any, **options: Any) -> Any:
+        n, total, share, mae = next(scores)
+        values = {"mae": mae, "cs@5": share}
+        return SimpleNamespace(
+            metrics={"averages": {"test": values}, "datasets": {"t": {"n": n, "total": total}}}
+        )
+
+    monkeypatch.setattr("tysirai.eval.evaluator.evaluate", scored)
+    suite = Suite(
+        suite="suite/1", name="pets/age", version="v1", title="Two", average="weighted",
+        members=["me/pets/one@v1", "me/pets/two@v1"],
+    )  # fmt: skip
+    average = evaluate_suite(None, suite).average
+    assert average == {"mae": pytest.approx(4.0), "cs@5": pytest.approx(0.65)}
+
+
+def test_the_deviation_over_the_folds_is_printed_in_the_unit_of_its_metric(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    values = {"accuracy": 0.85, "accuracy_std": 0.012, "mae": 4.5, "mae_std": 0.25}
+    _show_scores({"metrics": {"averages": {"test": values}}, "id": "r", "reused": 0, "path": "p"})
+    out = capsys.readouterr().out
+    assert all(value in out for value in ("85.00", "1.20", "4.500", "0.250"))
 
 
 def test_a_protocol_with_several_labels(toy: Dataset, mine: Dataset, tmp_path: Path) -> None:

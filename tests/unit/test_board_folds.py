@@ -233,6 +233,13 @@ def test_protocols_with_other_classes_are_refused(setup: dict[str, Any]) -> None
         setup["build"](["lab/zero@v1"])
 
 
+def test_a_protocol_with_pooled_folds_is_refused(setup: dict[str, Any]) -> None:
+    one = setup["protocols"][REFS[1]]
+    setup["protocols"][REFS[1]] = one.model_copy(update={"folds": "pooled"})
+    with pytest.raises(BoardError, match="pooled folds"):
+        setup["build"](["lab/zero@v1"])
+
+
 def test_the_local_runs_of_a_board_with_a_row_of_several_models(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
