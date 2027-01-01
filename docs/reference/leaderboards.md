@@ -470,7 +470,8 @@ shows four single-protocol boards of the linear probes of the retina pack: `reti
 weighted kappa), `retina-rfmid` on `retina/rfmid@v1` (RFMiD, 28 labels, ranked by the mean AUROC)
 and `retina-rfmid-risk` on `retina/rfmid-risk@v1` (ranked by AUROC). A probe answers one protocol,
 so each target has its own board. The Space is published as `tysirai/Retina-Leaderboard` (first snapshot `2026.1`; from `2026.2` the RFMiD
-boards show FLAIR and UrFound without a rank, since they were pretrained on RFMiD),
+boards show FLAIR and UrFound without a rank, since they were pretrained on RFMiD; the newest one
+of each board, `2026.3` or `2026.2` for `retina-idrid-dme`, has the input size of each encoder),
 with the results in `tysirai/Retina-IDRiD-DR-Leaderboard-results`,
 `tysirai/Retina-IDRiD-DME-Leaderboard-results`, `tysirai/Retina-RFMiD-Leaderboard-results` and
 `tysirai/Retina-RFMiD-Risk-Leaderboard-results`, with:

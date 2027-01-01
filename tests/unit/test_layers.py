@@ -118,7 +118,8 @@ def test_the_file_says_what_each_operation_is(tmp_path: Path) -> None:
     first, second = by_op["linear"]
     assert first["weights"]["weight"] == second["weights"]["weight"]  # one tensor in the file
     assert by_op["masked_fill"][0]["settings"]["value"] == "-inf"
-    assert sum(document["left_out"].values()) == 1  # the dropout
+    # the dropout: some versions of PyTorch write it as a `clone`, others leave it out themselves
+    assert document["left_out"] in ({}, {"clone": 1})
     assert not any(op.rpartition(".")[2].endswith("_") for op in by_op)
     assert document["inputs"][0]["shape"] == ["batch", 64]
     small = [c for c in document["constants"].values() if "values" in c]

@@ -177,8 +177,12 @@ def _one_step(
     from tysirai.nodes.arrays import unhandled_missing
     from tysirai.train import trainer
 
-    rows = trainer._data(recipe.data.train, recipe, lists)
-    val = trainer._data(recipe.data.val, recipe, lists) if recipe.data.val else None
+    say = partial(checks.ok, "ids")
+    rows = trainer._data(recipe.data.train, recipe, lists, say)
+    val = trainer._data(recipe.data.val, recipe, lists, say) if recipe.data.val else None
+    epochs = recipe.epochs or recipe.steps / max(1, len(rows) // recipe.batch_size)
+    before = " before filter_targets" if recipe.data.filter_targets else ""
+    checks.ok("training rows", f"{len(rows)}{before}, read in {epochs:.3g} epochs")
     # shortcut: filter_targets may drop rows, so it gets four batches; a recipe that drops more
     # than three rows in four of these fails here
     few = recipe.batch_size * (4 if recipe.data.filter_targets else 1)
@@ -214,7 +218,6 @@ def _one_step(
         if said is not None:
             checks.append(Check("missing values", "warn", said, "add an array.Prepare@1 node"))
     augment = recipe.data.augment
-    epochs = recipe.epochs or recipe.steps / max(1, len(rows) // recipe.batch_size)
     if augment is not None and augment.redraw == "per_run" and epochs > 1:
         said = "redraw: per_run: every epoch sees the same changed rows, never the original ones"
         fix = "leave redraw out for a new draw in every epoch"
