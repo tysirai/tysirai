@@ -627,7 +627,8 @@ def check_card(
     for built, other in graphs.items():  # the other builds: the same task and interface
         if other.document.task != graph.document.task:
             problems.append(f"{BACKENDS}.{built}: its graph has the task {other.document.task!r}")
-        if Interface.from_graph(other) != expected:
+        found = Interface.from_graph(other)  # an exported network has no setting to change
+        if (found.inputs, found.outputs) != (expected.inputs, expected.outputs):
             problems.append(f"{BACKENDS}.{built}: its graph has another interface than the default")
     if card.task != graph.document.task:
         problems.append(f"task: card says {card.task!r}, graph says {graph.document.task!r}")
