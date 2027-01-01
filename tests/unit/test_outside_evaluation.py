@@ -319,3 +319,19 @@ def test_the_command_line_and_the_check(place: Path) -> None:
         file.write_text(text, encoding="utf-8")
         assert call("--classes", str(file)).exit_code == 2
     assert call("--classes", str(place / "none.yaml")).exit_code == 2
+
+
+def test_the_task_of_the_command_line_reaches_the_model(
+    place: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _protocol(place / "core", ["hound", "owl", "tabby"])
+    asked: list[Any] = []
+
+    def load(name: str, *, task: str | None = None, **more: Any) -> Any:
+        asked.append(task)
+        raise ValueError("enough")
+
+    monkeypatch.setattr("tysirai.api.load", load)
+    command = ["evaluate", "lab/Model", "--protocol", "toy/colours@v1", "--task", "features"]
+    assert CliRunner().invoke(app, command).exit_code == 1
+    assert asked == ["features"]
