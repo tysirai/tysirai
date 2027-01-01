@@ -64,6 +64,9 @@ from tysirai.hosts.exporters.huggingface import README_NAME, export_dataset_read
 CARD_FILE = "card.yaml"
 CARD_ONLY = frozenset({CARD_FILE, README_NAME, ".gitattributes"})
 """Files of a card repository; `.gitattributes` is added by the Hub on creation."""
+COPIES = "copies.tsv.gz"
+"""The groups of identical files: outside the hash of the card, so the page links it."""
+CATALOG_URL = "https://github.com/tysirai/catalog/blob/main/datasets"
 DEFAULT = Path(__file__).parents[1] / "catalog" / "datasets"
 
 
@@ -202,6 +205,12 @@ def main() -> None:
         ref = f"{name}@{card.version}"  # a protocol of an earlier version has other splits
         others = [p for p in protocols.get(name, []) if names.same_version(ref, p["dataset"])]
         readme = export_dataset_readme(card, [*_own_protocols(card, args.folder), *others])
+        short = name.split("/", 1)[1]
+        if (args.folder / short / COPIES).exists():
+            readme += (
+                f"\n## Identical files\n\nThe groups of identical files of this dataset are in "
+                f"[`{COPIES}`]({CATALOG_URL}/{short}/{COPIES}) of the TysirAI catalog.\n"
+            )
         HubCard(readme).validate(repo_type="dataset")  # the Hub's own check, before any write
         tags = _tags(api, name)
         if (
