@@ -108,6 +108,34 @@ def test_the_network_runs_from_the_first_weights_to_the_tensors_of_the_outputs()
     assert given.nodes == ["act", "head"] and given.ends == ["head:logits", "head:probs"]
 
 
+@register_node("exporttest.Fusion@1")
+class Fusion(Node):
+    """Text from two decoders and the probabilities, with a score."""
+
+    inputs: ClassVar[dict[str, Port]] = {
+        "a": Text("B"), "b": Text("B"), "probs": Tensor("B", "K")
+    }  # fmt: skip
+    outputs: ClassVar[dict[str, Port]] = {
+        "labels": Text("B", semantic="text"), "score": Tensor("B", semantic="cls.probs")
+    }  # fmt: skip
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"labels": inputs["a"], "score": inputs["probs"].amax(-1)}
+
+
+def test_a_decoder_of_several_values_gives_an_end_for_each() -> None:
+    nodes = document()["nodes"]
+    nodes["more"] = {"type": "exporttest.Words@1", "inputs": {"logits": "act:out"}}
+    read = {"a": "words:labels", "b": "more:labels", "probs": "head:probs"}
+    nodes["fusion"] = {"type": "exporttest.Fusion@1", "inputs": read}
+    model = GraphModel(
+        document(nodes, {"text:labels": "fusion:labels", "cls:probs": "fusion:score"})
+    )
+    cut = find_cut(model.graph, model.executor)
+    assert cut.ends == ["head:logits", "act:out", "head:probs"]
+    assert cut.nodes == ["proj", "act", "head"] and set(cut.after) == {"words", "more", "fusion"}
+
+
 @pytest.mark.parametrize(
     ("start", "ends", "message"),
     [
