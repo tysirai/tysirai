@@ -770,6 +770,7 @@ def _body(card: ModelCard, *, call_only: bool = False) -> str:
             f"| {kind} | {_cell(_code(name))} | {_cell(_code(value))} |"
             for name, value in items.items()
         ]
+    lines += _builds(card)
     lineage = card.lineage
     lines += ["", "## Lineage", "", f"- Paper: {_text(lineage.paper)}"]
     if lineage.original_code:
@@ -827,6 +828,34 @@ def _body(card: ModelCard, *, call_only: bool = False) -> str:
             for name, tol in card.fidelity.tolerances.items()
         ]
     return "\n".join(lines) + "\n"
+
+
+PROGRAMS = {
+    "torch": "PyTorch", "jax": "JAX", "tensorflow": "TensorFlow", "keras": "Keras",
+    "onnx": "ONNX Runtime", "tflite": "LiteRT",
+}  # fmt: skip
+
+
+def _builds(card: ModelCard) -> list[str]:
+    """The table of the builds, for a model with more than one."""
+    if len(card.backends or {}) < 2:
+        return []
+    lines = [
+        "", "## Builds", "",
+        "The same model for several programs. The difference is the largest one of each output of "
+        "the converted network on the fidelity set.", "",
+        "| Build | Program | Largest difference | Load |", "|---|---|---|---|",
+    ]  # fmt: skip
+    for name, build in (card.backends or {}).items():
+        apart = ", ".join(f"{_code(k)} {v:.1e}" for k, v in (build.max_abs_diff or {}).items())
+        default = name == card.backend()
+        option = "" if default else f', backend="{name}"'
+        load = f'tysirai.load("hf://{card.name}@{card.version}"{option})'
+        shown = f"{_code(name)} (default)" if default else _code(name)
+        lines.append(
+            f"| {shown} | {PROGRAMS[name]} | {_cell(apart) or '-'} | {_cell(_code(load))} |"
+        )
+    return lines
 
 
 def _example_inputs(card: ModelCard) -> dict[str, str | list[str]] | None:

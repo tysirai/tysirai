@@ -260,7 +260,7 @@ class Build(_Strict):
     rebuild: Rebuild | None = None
     """Required for a `rebuild` build, absent for a `hosted` one. Its files are those of `files`."""
     max_abs_diff: dict[NonEmpty, Annotated[float, Field(ge=0, allow_inf_nan=False)]] | None = None
-    """Output name to its largest difference on the fidelity set, for a converted build."""
+    """Output of the converted network to its largest difference on the fidelity set."""
     layers: NoLayers | None = None
     """Only for a build whose list of layers could not be made."""
 
@@ -627,7 +627,8 @@ def check_card(
     for built, other in graphs.items():  # the other builds: the same task and interface
         if other.document.task != graph.document.task:
             problems.append(f"{BACKENDS}.{built}: its graph has the task {other.document.task!r}")
-        if Interface.from_graph(other) != expected:
+        found = Interface.from_graph(other)  # an exported network has no setting to change
+        if (found.inputs, found.outputs) != (expected.inputs, expected.outputs):
             problems.append(f"{BACKENDS}.{built}: its graph has another interface than the default")
     if card.task != graph.document.task:
         problems.append(f"task: card says {card.task!r}, graph says {graph.document.task!r}")
@@ -640,9 +641,11 @@ def check_card(
             card = card.model_copy(update={"taxonomy": record})
         elif card.taxonomy != record and main == card.backend():  # it is that of the default
             problems.append("taxonomy: the record differs from the one derived from the graph")
-        if record.misfit and card.blueprint_note is None and not legacy:
+        # an exported network has no roles: a blueprint describes the default build
+        if record.misfit and card.blueprint_note is None and not legacy and main == card.backend():
             problems += [f"taxonomy: {m}; give the reason in blueprint_note" for m in record.misfit]
-    for part in ("inputs", "outputs", "params"):
+    parts = ("inputs", "outputs", "params") if main == card.backend() else ("inputs", "outputs")
+    for part in parts:
         got, want = getattr(card.interface, part), getattr(expected, part)
         for key in sorted(set(got) | set(want)):
             if key not in want:

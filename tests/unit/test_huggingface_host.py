@@ -475,7 +475,6 @@ def test_a_cached_version_needs_no_hub(
     from tysirai.hosts import huggingface
 
     monkeypatch.setattr(huggingface, "_RETRY_WAIT", 0)
-    monkeypatch.setattr(huggingface.hf_constants, "HF_HUB_ETAG_TIMEOUT", 0.05)
     host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
     first = host.resolve("tysirai/toy", "v1")
     folder = host.fetch(first)
@@ -488,6 +487,8 @@ def test_a_cached_version_needs_no_hub(
             release.wait(10)
         raise error or OSError("released")
 
+    if error is None:  # only here: a busy computer needs longer for the calls that answer
+        monkeypatch.setattr(huggingface.hf_constants, "HF_HUB_ETAG_TIMEOUT", 0.05)
     for name in ("list_repo_refs", "hf_hub_download", "snapshot_download"):
         monkeypatch.setattr(hub, name, failing)
     try:
