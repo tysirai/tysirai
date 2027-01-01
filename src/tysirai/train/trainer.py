@@ -621,6 +621,7 @@ def _train(
     loader: Any = None  # the iterator over the parts of the workers, started in the loop below
     timed = 0
     waited = spent = 0.0  # seconds for the data and for the whole steps, since the last checkpoint
+    first, held, whole = step, 0.0, 0.0  # of the steps that `WAIT_STEPS` names
     ahead: dict[tuple[int, int], Future[tuple[Any, Any]]] = {}
 
     def next_part(at: int, start: int) -> tuple[Any, Any]:
@@ -649,7 +650,7 @@ def _train(
                     )
                 )  # fmt: skip
             while step < end:
-                began = time.perf_counter()
+                began, had = time.perf_counter(), waited
                 epoch, picked, mine = rows_of(step)
                 if uneven:  # every process knows the whole step: no exchange needed
                     step_labels = (
@@ -765,8 +766,13 @@ def _train(
                 optimizer.zero_grad()
                 step += 1
                 attempt.step = step
-                spent += time.perf_counter() - began
+                took = time.perf_counter() - began
+                spent += took
                 timed += 1
+                if step - first in WAIT_STEPS:
+                    held, whole = held + waited - had, whole + took
+                    if step - first == WAIT_STEPS[-1] and held >= WAIT_SHARE * whole:
+                        say(_waits(held / whole, recipe, workers, custom, features is not None))
                 if lines is not None:
                     lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
                     lines.flush()
@@ -2114,6 +2120,28 @@ def limited_rows(recipe: Recipe, rows: int) -> list[int] | None:
     if limit is None or limit >= rows:
         return None
     return sorted(random.Random(0).sample(range(rows), limit))
+
+
+WAIT_STEPS = range(11, 61)
+"""The steps of a start whose wait for the data is measured. The first ones are slower: the
+workers start, and the GPU prepares its kernels."""
+WAIT_SHARE = 0.2
+"""The part of these steps from which the wait is a warning (measured in #1102)."""
+
+
+def _waits(share: float, recipe: Recipe, workers: int, custom: bool, cached: bool) -> str:
+    """The warning that the model waits for its data, with what can help in this run."""
+    helps = ["smaller files of the images or arrays", "a faster disk"]
+    if custom:
+        helps.insert(0, "a faster transform of the dataset")
+    elif not cached:
+        helps.insert(0, f"more than {workers} --workers" if workers else "--workers 4")
+        if recipe.freeze:
+            helps.append("the feature cache of the frozen nodes (freeze_cache)")
+    return (
+        f"warning: the model waits for its data for {share:.0%} of the time of a step; "
+        f"what can help: {', '.join(helps)}"
+    )
 
 
 def _when(record: dict[str, Any], recipe: Recipe) -> str:

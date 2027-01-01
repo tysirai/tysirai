@@ -90,6 +90,37 @@ class NoteReader(Protocol):
         ...
 
 
+@dataclass(frozen=True)
+class Outside:
+    """A repository of another library at one commit, as its host describes it."""
+
+    host: str
+    """Kind of the host, for example `huggingface`."""
+    repo: str
+    """`org/name`, as the host writes it."""
+    commit: str
+    sizes: dict[str, int]
+    """Every file of the repository, with its size in bytes."""
+    sha256: dict[str, str] = field(default_factory=dict)
+    """SHA-256 of the files where it is known: from the host, or from an earlier download."""
+    license: str | None = None
+
+
+@runtime_checkable
+class OutsideReader(Protocol):
+    """Read repositories that were not made for TysirAI (`hosts/outside.py`). Optional."""
+
+    name: str
+
+    def find(self, repo: str, commit: str | None = None) -> Outside:
+        """`repo` at the full `commit`, by default its newest one."""
+        ...
+
+    def get(self, found: Outside, files: Collection[str]) -> Path:
+        """Local folder that has `files`, each checked against its checksum where one is known."""
+        ...
+
+
 @runtime_checkable
 class Publisher(Protocol):
     """Write access: publish a folder as a new frozen version."""
