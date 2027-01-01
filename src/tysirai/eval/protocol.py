@@ -61,6 +61,7 @@ from tysirai.catalog.names import Names
 from tysirai.catalog.protocols import (
     ProtocolFileError,
     ProtocolSource,
+    dataset_entries,
     find_protocol,
     is_file_name,
     label_sources,
@@ -68,6 +69,7 @@ from tysirai.catalog.protocols import (
     own_protocol,
     test_sets,
 )
+from tysirai.catalog.selection import split_name
 from tysirai.catalog.source import (
     CatalogUnavailableError,
     core_root,
@@ -1229,8 +1231,8 @@ def load_all(path: Path, catalogs: list[Path] | None = None) -> list[Protocol]:
 
 
 def scored_by(dataset: str, split: str) -> list[str]:
-    """The protocols of the core catalog that score the split `split` of `dataset` (`name` or
-    `name@version`), so that nothing is chosen on it."""
+    """The protocols that score the split `split` of `dataset` (`name` or `name@version`), so that
+    nothing is chosen on it: those of the core catalog, and those of the card of the dataset."""
     from tysirai.catalog.names import load_names
     from tysirai.hosts.names import LATEST
 
@@ -1244,7 +1246,43 @@ def scored_by(dataset: str, split: str) -> list[str]:
                 if same and split in entry.splits:
                     found.append(protocol.ref)
                     break
-    return found
+    return found + _scored_by_card(dataset, split, names, any_version)
+
+
+def _scored_by_card(dataset: str, split: str, names: Names, any_version: bool) -> list[str]:
+    """The entries of the `protocols.yaml` of a dataset that score a split, or a fold
+    (`age/utkface-5splits@v2#0`), or samples that are chosen of it (`all?parts=...`)."""
+
+    def named(text: str) -> tuple[str, Any]:
+        base, chosen = split_name(text)
+        return (base.removesuffix("-test") if "#" in base else base), chosen
+
+    def scores(other: str) -> bool:
+        (base, chosen), (theirs, rule) = named(split), named(other)
+        if base != theirs:
+            return False
+        if chosen is None or chosen.part is None:
+            return chosen is None or not chosen.apart(rule)
+        # the `val` of a divided split is for choosing, also when a protocol scores all of it
+        return rule is not None and rule.part is not None and not chosen.apart(rule)
+
+    cards: dict[str, Found] = {}
+    for name in (dataset, dataset.partition("@")[0]):  # the latest can have the same samples
+        try:
+            card = find_card(name)
+        except CatalogError:
+            continue
+        cards.setdefault(f"{card.card.name}@{card.card.version}", card)
+    out = []
+    for ref, card in cards.items():
+        if not any_version and not names.same_version(dataset, ref):
+            continue
+        entries, fields = dataset_entries(card)
+        for short, entry in entries.items():
+            source = ProtocolSource(card, f"{card.card.name}/{short}", entry, fields)
+            if any(scores(s) for splits in test_sets(source).values() for s in splits):
+                out.append(source.name)
+    return out
 
 
 def find_source(name: str, catalogs: list[Path] | None = None) -> ProtocolSource | None:

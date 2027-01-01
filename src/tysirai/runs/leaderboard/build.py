@@ -77,7 +77,7 @@ from filelock import FileLock
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
+from tysirai.catalog.benchmarks import BenchmarkError, find_benchmark
 from tysirai.catalog.cards import Cluster, ClusterList, DatasetCard
 from tysirai.catalog.names import load_names
 from tysirai.core.graph import Graph, GraphError
@@ -671,7 +671,7 @@ def _training(card: ModelCard, parts: list[_Part], runs: Sequence[Run] = ()) -> 
         if "@" in item.dataset and not names.same_version(item.dataset, ref):  # other samples
             return False
         try:
-            return names.same_version(load_benchmark(item.benchmark).dataset, ref)
+            return names.same_version(find_benchmark(item.benchmark, item.dataset).dataset, ref)
         except BenchmarkError:  # not in this catalog: warn rather than fail the build
             return False
 
