@@ -54,13 +54,13 @@ def configured(
 def test_load_by_name_matches_a_local_load(
     saved: Path, store: FilesystemHost, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    from tysirai.eval import evaluator
+    from tysirai.eval import prefix
 
     monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))  # an empty weights cache
 
     hashed = []
-    real = evaluator.weights_hash
-    monkeypatch.setattr(evaluator, "weights_hash", lambda m: hashed.append(1) or real(m))
+    real = prefix.weights_hash
+    monkeypatch.setattr(prefix, "weights_hash", lambda m: hashed.append(1) or real(m))
     model = load("tysirai/toy@v1", hosts=[store])
     local = GraphModel.from_pretrained(saved)
     assert not any(m.training for loaded in (model, local) for m in loaded.modules())

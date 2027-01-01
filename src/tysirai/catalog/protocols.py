@@ -71,6 +71,9 @@ class Data(_Strict):
     """Where the samples of a protocol come from."""
 
     split: NonEmpty | list[NonEmpty] | None = None
+    train: NonEmpty | list[NonEmpty] | None = None
+    """The official split, or splits, for training, when `split` is the one that is scored. It
+    changes no score; `where` applies to it too."""
     benchmark: NonEmpty | None = None
     fold: Literal["each"] | int | None = None
     missing: Literal["error", "drop", "none", "mask"] = "error"
@@ -169,7 +172,7 @@ def _entry(entries: dict[str, Any], name: str, path: Path, seen: tuple[str, ...]
     inherited.pop("old_names", None)
     if isinstance(own.get("data"), dict) and isinstance(inherited.get("data"), dict):
         # one says which samples in place of the other
-        gone = {"split": ("benchmark", "fold"), "benchmark": ("split",)}
+        gone = {"split": ("benchmark", "fold"), "benchmark": ("split", "train")}
         lost = {k for key, others in gone.items() if own["data"].get(key) for k in others}
         inherited["data"] = {k: v for k, v in inherited["data"].items() if k not in lost}
     return _merged(inherited, own)
@@ -378,6 +381,11 @@ def _data(source: ProtocolSource) -> tuple[Data, Selection | None]:
         raise ProtocolFileError(f"{name}: data: {exc}") from None
     if (data.split is None) == (data.benchmark is None):
         raise ProtocolFileError(f"{name}: data: give either split or benchmark")
+    if data.train is not None:
+        if data.benchmark is not None or data.parts:
+            raise ProtocolFileError(f"{name}: data: train goes with split, without parts")
+        if both := {*_listed(data.train)} & {*_listed(data.split)}:
+            raise ProtocolFileError(f"{name}: data: {sorted(both)} is in train and in split")
     if data.part is not None and data.part not in data.parts:
         raise ProtocolFileError(f"{name}: data: part: {data.part!r} is not in {[*data.parts]}")
     if unknown := [n for n in data.where if n not in card.layers and n not in source.fields]:
@@ -391,12 +399,16 @@ def _data(source: ProtocolSource) -> tuple[Data, Selection | None]:
     return data, rule if rule.where or rule.parts or rule.each else None
 
 
+def _listed(splits: str | list[str] | None) -> list[str]:
+    return [splits] if isinstance(splits, str) else list(splits or [])
+
+
 def _bases(source: ProtocolSource, data: Data) -> dict[str, list[str]]:
     """The test sets before anything is chosen of them."""
     name, card = source.name, source.found.card
     if data.benchmark is None:
-        splits = [data.split] if isinstance(data.split, str) else list(data.split or [])
-        if unknown := [s for s in splits if s not in card.splits]:
+        splits = _listed(data.split)
+        if unknown := [s for s in [*splits, *_listed(data.train)] if s not in card.splits]:
             raise ProtocolFileError(
                 f"{name}: {card.name} has no split {unknown}; it has {[*card.splits]}"
             )
@@ -416,6 +428,10 @@ def parts_of(source: ProtocolSource) -> dict[str, list[str]]:
     sets when the data is not divided."""
     data, rule = _data(source)
     sets = _bases(source, data)
+    if data.train is not None:
+        if "train" in sets:
+            raise ProtocolFileError(f"{source.name}: data: the scored split has the name train")
+        sets["train"] = _listed(data.train)
     if data.benchmark is not None and not (rule and rule.parts):
         folds = fold_parts(source.found, data.benchmark)
         for name, (split,) in list(sets.items()):

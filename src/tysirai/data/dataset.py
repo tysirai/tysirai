@@ -692,11 +692,11 @@ def _catalogs(found: Found) -> list[Path]:
 
 def _catalog_protocols(found: Found) -> list[str]:
     """The names of the protocols of the catalogs that score a dataset of the format 2."""
-    from tysirai.eval.protocol import Protocol
+    from tysirai.eval.protocol import load_all
 
     names, ref = load_names(), f"{found.card.name}@{found.card.version}"
     paths = [p for c in _catalogs(found) for p in sorted((c / "protocols").glob("*/*.yaml"))]
-    loaded = [Protocol.load(path) for path in paths]
+    loaded = [protocol for path in paths for protocol in load_all(path)]
     mine = [p.ref for p in loaded if any(names.same_card(ref, e.dataset) for e in p.datasets)]
     return list(dict.fromkeys(mine))
 

@@ -2011,8 +2011,10 @@ def board_file(spec: str) -> Path:
 
 def leaderboard_build(spec: str, out: Path, runs: Sequence[Path] = ()) -> dict[str, Any]:
     """Build a board from the runs of `runs` (default: the run store): one checked run per
-    model. Gives `out`, `rows`, `skipped` and `lower_is_better` of the primary metric."""
+    model. Gives `out`, `rows`, `skipped`, and `lower_is_better` and `unit` (the symbol of a
+    physical unit, or None) of the primary metric."""
     from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.eval.metrics.card import unit_symbol
     from tysirai.eval.protocol import ProtocolError
     from tysirai.hosts.names import RefError
     from tysirai.runs.leaderboard import BoardError, build_board, load_board
@@ -2032,6 +2034,7 @@ def leaderboard_build(spec: str, out: Path, runs: Sequence[Path] = ()) -> dict[s
         "rows": report.rows,
         "skipped": list(report.skipped),
         "lower_is_better": board.primary.lower_is_better,
+        "unit": unit_symbol(board.primary.metric),
     }
 
 
@@ -2241,13 +2244,13 @@ def _catalog_protocols() -> dict[str, Any]:
     first, as `load_protocol` searches, so a name is taken from the first."""
     from tysirai.catalog.source import core_root
     from tysirai.catalog.tiers import catalog_dirs
-    from tysirai.eval.protocol import Protocol
+    from tysirai.eval.protocol import Protocol, load_all
 
     protocols: dict[str, Protocol] = {}
     for each in [*catalog_dirs(core=False), core_root()]:
         for path in sorted((each / "protocols").glob("*/*.yaml")):
-            protocol = Protocol.load(path)
-            protocols.setdefault(protocol.ref, protocol)
+            for protocol in load_all(path):
+                protocols.setdefault(protocol.ref, protocol)
     return protocols
 
 

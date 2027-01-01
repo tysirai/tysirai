@@ -53,7 +53,7 @@ from pydantic import (
 )
 
 from tysirai.core.schema import load_yaml
-from tysirai.eval.metrics.card import cards_named
+from tysirai.eval.metrics.card import cards_named, unit_symbol
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import score_records
 from tysirai.hosts.names import RefError, parse_ref
@@ -297,7 +297,11 @@ def _latex(
             for m in table.models
         ]
         body.append(_cells(means, table.digits, lower))
-    head = ["Model", *(c.latex(c.name) for c in table.columns)]
+    symbol = unit_symbol(table.metric)
+    unit = f" ({symbol})".replace("°", r"$^\circ$") if symbol else ""
+    # a label of the specification is the head as its author wants it
+    heads = (c.latex(c.name) + ("" if c.label else unit) for c in table.columns)
+    head = ["Model", *heads]
     rows = [
         [m.latex(m.name.split("/")[-1].split("@")[0]), *cells]
         for m, cells in zip(table.models, zip(*body, strict=True), strict=True)

@@ -96,6 +96,52 @@ tysirai runs folds RUN0 RUN1 RUN2 RUN3 RUN4
 
 Every fold is needed. A board does not take such a joined run yet.
 
+When a dataset has an official training split, name it beside the one that is scored:
+`data={"split": "val", "train": "train"}`. Then `p.folds[0].train` gives it.
+
+### 3.1 Several datasets
+
+```python
+p = tysirai.new_protocol(
+    "face/gender@v1",
+    datasets={
+        "UTKFace": {
+            "dataset": "tysirai/UTKFace@v2",
+            "data": {"split": "all", "parts": {"train": 0.8, "test": 0.2}, "seed": 1},
+        },
+        "FairFace": {
+            "dataset": "tysirai/FairFace@v1",
+            "data": {"split": "val", "train": "train"},
+        },
+    },
+    inputs={"images": "image"},
+    target="gender",
+    task="facial-gender-classification",
+    prediction="gender:probs",
+    classes=["male", "female"],
+    metrics=["accuracy"],
+)
+p.check()  # [] when nothing is missing
+p.overlaps()  # how many identical photos its sets have
+p.data("train")  # one table of all datasets, with the column `dataset`
+p.data("test", dataset="FairFace")
+p.save()
+tysirai.evaluate("MODEL", "face/gender@v1")  # one run: a score per dataset, and their mean
+```
+
+1. Each test set stays as its own dataset divides it. A training photo whose file is identical to a
+   test photo of any of the datasets is left out of `p.data("train")`, with a warning. A resized
+   copy, or another photo of the same person, is not found.
+2. A dataset can translate its names with its own `fields`, and names the classes that it does not
+   have: `"lacks": {"race": ["Indian"]}`. Its balanced accuracy is over the classes that it has.
+3. With several labels in `target`, `face/people@v1` gives `face/people-age@v1` and so on, each
+   scored alone.
+4. `tysirai.open_protocol("face/gender@v1")` opens a saved protocol, or a YAML file.
+5. A training recipe cannot name such a protocol yet. The training data of a model that you train
+   on `p.data("train")` is not recorded, so its evaluation says that the leak check is `unknown`.
+
+Datasets that differ in the input, the label or the output of the model go into a suite (Section 6).
+
 ## 4. Your own data
 
 ```bash

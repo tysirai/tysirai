@@ -68,7 +68,13 @@ from tysirai.catalog.protocols import (
     own_protocol,
     test_sets,
 )
-from tysirai.catalog.source import core_root, current, revision
+from tysirai.catalog.source import (
+    CatalogUnavailableError,
+    core_root,
+    current,
+    revision,
+    status,
+)
 from tysirai.catalog.tiers import CatalogError, Found, find_card
 from tysirai.core.schema import load_yaml
 from tysirai.eval.metrics.card import MetricCard, card_for, in_family
@@ -374,6 +380,9 @@ class DatasetEntry(_Strict):
     a made field found nothing; without it they are scored on the full image."""
     fields: dict[str, Derived] = Field(default_factory=dict)
     """The fields made from others that the protocol reads (`tysirai.catalog.derived`)."""
+    lacks: list[NonEmpty] = Field(default_factory=list)
+    """The classes of a single-label protocol that this dataset does not have. The balanced
+    accuracy is over the classes that it has."""
 
     @model_validator(mode="after")
     def _pinned(self) -> DatasetEntry:
@@ -603,6 +612,8 @@ class Protocol(_Strict):
                 problems.append("multilabel: multi-label metrics take no prefix, clip or edges")
         elif self.multilabel is not None:
             problems.append("multilabel: only for the multi-label metrics (auroc)")
+        if self.multiclass is None and any(d.lacks for d in self.datasets):
+            problems.append("lacks: only for a label with one class per sample")
         by_answer = {in_family("vqa", m) for m in self.core_metrics}
         if len(by_answer) > 1:
             problems.append("metrics: VQA metrics are not mixed with other metrics")
@@ -779,6 +790,8 @@ class Protocol(_Strict):
             del entry["fields"]
             if given.fields:  # added to the entries after tysirai 0.1.9
                 entry["fields"] = {k: spec.content() for k, spec in given.fields.items()}
+            if not entry["lacks"]:  # added to the entries after tysirai 0.1.9
+                del entry["lacks"]
             if entry["benchmark"] is None:  # added to the entries in tysirai 0.1
                 del entry["benchmark"]
             if entry["fold"] is None:  # added to the entries after tysirai 0.1.6
@@ -812,7 +825,9 @@ class Protocol(_Strict):
                 stored = getattr(card.layers.get(self.target), "values", None) or {}
                 values = list(stored.values())
             classes = self.multiclass.classes if self.multiclass is not None and values else []
-            if unknown := [c for c in classes if c not in values]:
+            if wrong := [c for c in entry.lacks if c in values]:
+                problems.append(f"{entry.name}: lacks: {self.target} has {wrong}")
+            if unknown := [c for c in classes if c not in values and c not in entry.lacks]:
                 problems.append(
                     f"{entry.name}: classes: {self.target} has no {unknown}; it has {values}"
                 )
@@ -1106,6 +1121,10 @@ class Protocol(_Strict):
             data = load_yaml(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise ProtocolError([f"cannot read the protocol: {exc}"], str(path)) from None
+        if isinstance(data, dict) and data.get("protocol") == "protocol/3":
+            from tysirai.eval.several import SeveralProtocol
+
+            return SeveralProtocol(data, path).protocol
         protocol = cls.parse(data, source=str(path))
         protocol._folder = path.parent
         protocol._catalog = "local file"  # `load_protocol` replaces it with the catalog name
@@ -1154,6 +1173,11 @@ def _value(
 
 def protocol_path(name: str, root: Path | None = None) -> Path:
     """The file of `<pack>/<name>@<version>` in the core catalog (or the catalog `root`)."""
+    return protocol_file(name, root or core_root())
+
+
+def protocol_file(name: str, root: Path = Path()) -> Path:
+    """The file of `<pack>/<name>@<version>` in the catalog `root`."""
     base, sep, version = name.partition("@")
     if not sep or not _NAME.fullmatch(base):
         raise ProtocolError([f"expected '<pack>/<name>@v1', got {name!r}"])
@@ -1162,7 +1186,7 @@ def protocol_path(name: str, root: Path | None = None) -> Path:
     except RefError as exc:
         raise ProtocolError([str(exc)]) from None
     pack, rest = base.split("/", 1)
-    return (root or core_root()) / "protocols" / pack / f"{rest}-{version}.yaml"
+    return root / "protocols" / pack / f"{rest}-{version}.yaml"
 
 
 def dataset_protocols(protocols: Iterable[Protocol], names: Names) -> dict[str, list[Any]]:
@@ -1186,6 +1210,24 @@ def dataset_protocols(protocols: Iterable[Protocol], names: Names) -> dict[str, 
     return found
 
 
+def _is_several(path: Path) -> bool:
+    """Whether the file is a `protocol/3`, over several datasets (`tysirai.eval.several`)."""
+    try:
+        data = load_yaml(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return False  # `Protocol.load` says what is wrong
+    return isinstance(data, dict) and data.get("protocol") == "protocol/3"
+
+
+def load_all(path: Path, catalogs: list[Path] | None = None) -> list[Protocol]:
+    """The protocols of a file: one, or one for each label of a `protocol/3`."""
+    if not _is_several(path):
+        return [Protocol.load(path)]
+    from tysirai.eval.several import read
+
+    return read(path, catalogs).labels
+
+
 def scored_by(dataset: str, split: str) -> list[str]:
     """The protocols of the core catalog that score the split `split` of `dataset` (`name` or
     `name@version`), so that nothing is chosen on it."""
@@ -1196,12 +1238,12 @@ def scored_by(dataset: str, split: str) -> list[str]:
     any_version = dataset.partition("@")[2] in ("", LATEST)
     found = []
     for path in sorted((core_root() / "protocols").glob("*/*.yaml")):
-        protocol = Protocol.load(path)
-        for entry in protocol.datasets:
-            same = (names.same if any_version else names.same_version)(dataset, entry.dataset)
-            if same and split in entry.splits:
-                found.append(protocol.ref)
-                break
+        for protocol in load_all(path):
+            for entry in protocol.datasets:
+                same = (names.same if any_version else names.same_version)(dataset, entry.dataset)
+                if same and split in entry.splits:
+                    found.append(protocol.ref)
+                    break
     return found
 
 
@@ -1407,7 +1449,18 @@ def protocol_names(name: str) -> list[str]:
     """The protocols that `tysirai evaluate` runs for `name`: those of its labels, when its target
     has several with their metrics, or itself."""
     if not is_file_name(name) and name.count("/") != 2:
-        return [name]
+        try:
+            # shortcut: a catalog that is not here yet is not fetched for this (`--check` promises
+            # no download); `load_protocol` then says the names of the labels
+            found = find_file(name, fetch=False)
+        except (ProtocolError, CatalogUnavailableError):
+            return [name]  # `load_protocol` says what is wrong
+        if found is None or not _is_several(found[0]):
+            return [name]
+        from tysirai.eval.several import read
+
+        several = read(found[0])
+        return several.names if several.name == name else [name]
     source = find_source(name)
     target = None if source is None else source.entry.get("target")
     if source is None or not isinstance(target, dict):
@@ -1482,6 +1535,40 @@ def made_field(found: Found, name: str, about: Mapping[str, Any]) -> MadeField:
     return MadeField(name, source, prefix, folder)
 
 
+def find_file(
+    name: str, catalogs: list[Path] | None = None, *, fetch: bool = True
+) -> tuple[Path, str] | None:
+    """The file of `<pack>/<name>@<version>` and its catalog: in `catalogs`, the configured ones,
+    the folder of the user, then the core catalog. The name of a label (`face/people-age@v1`) gives
+    the `protocol/3` that has it (`face/people@v1`). Without `fetch`, a core catalog that is not on
+    this computer is passed over."""
+    from tysirai.catalog.tiers import catalog_dirs, own_root
+
+    base, _, version = name.partition("@")
+    protocol_file(name)  # the form of the name
+    local = [(d, "local folder") for d in (*catalog_dirs(catalogs, core=False), own_root(name))]
+    # the core catalog is fetched only for a name that no local folder has; `current` is one state,
+    # so its name always matches its folder
+    for places in (local, None):
+        if places is None:
+            if not fetch and status(latest=False)["in_use"] is None:
+                return None
+            places = [current()]
+        for folder, where in places:
+            if (path := protocol_file(name, folder)).is_file():
+                return path, where
+        pack, rest = base.split("/", 1)
+        for at in (i for i, c in enumerate(rest) if c == "-" and i):
+            for folder, where in places:
+                path = protocol_file(f"{pack}/{rest[:at]}@{version}", folder)
+                if path.is_file() and _is_several(path):
+                    from tysirai.eval.several import read
+
+                    if name in read(path, catalogs).names:
+                        return path, where
+    return None
+
+
 def load_protocol(name: str, catalogs: list[Path] | None = None) -> Protocol:
     """Load `<pack>/<name>@<version>`, for example `str/benchmark@v1`.
 
@@ -1492,16 +1579,9 @@ def load_protocol(name: str, catalogs: list[Path] | None = None) -> Protocol:
     """
     if is_file_name(name) or name.count("/") != 1:
         return _dataset_protocol(name, catalogs)
-    from tysirai.catalog.tiers import catalog_dirs
-
-    for root in catalog_dirs(catalogs, core=False):
-        path, catalog = protocol_path(name, root), "local folder"
-        if path.is_file():
-            break
-    else:
-        root, catalog = current()  # one state: the name always matches the folder
-        path = protocol_path(name, root)
-    if not path.is_file():
+    found = find_file(name, catalogs)
+    if found is None:
+        root = current()[0]
         known = [
             f"{f.parent.name}/{f.stem.rsplit('-', 1)[0]}@{f.stem.rsplit('-', 1)[-1]}"
             for f in (root / "protocols").glob("*/*.yaml")
@@ -1509,7 +1589,19 @@ def load_protocol(name: str, catalogs: list[Path] | None = None) -> Protocol:
         close = difflib.get_close_matches(name, known, n=3)
         hint = f"; did you mean {', '.join(close)}?" if close else ""
         raise ProtocolError([f"protocol {name} not found{hint}"])
-    protocol = Protocol.load(path)
+    path, catalog = found
+    if _is_several(path):
+        from tysirai.eval.several import read
+
+        several = read(path, catalogs)
+        if several.name == name:
+            protocol = several.protocol  # says the names of its labels when it has several
+        elif name in several.names:
+            protocol = several.labels[several.names.index(name)]
+        else:
+            raise ProtocolError([f"{path.name} describes {several.name}, not {name}"], str(path))
+    else:
+        protocol = Protocol.load(path)
     if protocol.ref != name:
         raise ProtocolError([f"{path.name} describes {protocol.ref}, not {name}"], str(path))
     protocol._catalog, protocol._catalog_revision = catalog, revision(catalog)

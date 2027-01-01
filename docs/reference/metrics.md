@@ -60,6 +60,11 @@ protocol. A metric of a pack is scored by the function that its card names in `s
    average precision of COCO (`coco_ap`, Section 3).
 5. A metric that needs the data of one benchmark has its card in its pack: `epsilon_error`
    needs the votes of the annotators of ChaLearn LAP 2015 and is in the age pack.
+6. A metric in a fixed physical unit names it: `unit: mm` for a distance in a scan, `dB` for a
+   PSNR. Its values are shown as they are, with the symbol in the head of the column
+   (`PSNR (dB)`), and never in percent. The units are a closed list (`mm`, `m`, `degrees`,
+   `ms`, `dB`): a card with another one is refused. On the page of a board, the settings of the
+   Space hold the title and `percent: false`.
 
 ## 2. Fields (`metric/1`)
 
@@ -72,7 +77,7 @@ protocol. A metric of a pack is scored by the function that its card names in `s
 | `protocol_name` | The name in a protocol, when it is not `name`. |
 | `pattern` | Regular expression of the names in a protocol, for a metric with a parameter: `cs@5`, `tar@far1`, `auroc_<class>`, `ap@<subset>`. |
 | `direction` | `higher` or `lower` is better. |
-| `unit`, `range` | `share` (0 to 1), `target`, `pixels` or `score`; the lowest and the highest value, `null` when there is none. |
+| `unit`, `range` | `share` (0 to 1), `target`, `pixels`, `score`, or a physical unit: `mm`, `m`, `degrees`, `ms`, `dB`; the lowest and the highest value, `null` when there is none. |
 | `paper_scale` | Factor from the value here to the value papers print: 100 for a share printed in percent. Empty when papers do not agree or it was not checked. |
 | `per_sample` | The per-sample value that a board resamples, when the metric is their mean. |
 | `aggregate` | `mean` of per-sample values, `pooled` counts over the samples, or a `curve` over them. |

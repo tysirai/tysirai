@@ -60,6 +60,7 @@ if TYPE_CHECKING:
 
 __all__ = [
     "FAMILIES",
+    "UNITS",
     "MetricCard",
     "card_for",
     "cards_named",
@@ -68,6 +69,7 @@ __all__ = [
     "pack_values",
     "per_sample_of",
     "scorer_of",
+    "unit_symbol",
 ]
 
 FAMILIES = (
@@ -75,6 +77,10 @@ FAMILIES = (
     "detection", "verification", "segmentation", "vqa", "generation",
 )  # fmt: skip
 """The kinds of protocol, each scored by one module of `tysirai.eval.metrics`."""
+
+UNITS = {"mm": "mm", "m": "m", "degrees": "°", "ms": "ms", "dB": "dB"}
+"""The physical units of a card, and the symbol shown in the head of a column. The list is closed:
+a package with a metric in another unit asks for it here."""
 
 Line = Annotated[str, Field(min_length=1)]
 
@@ -100,8 +106,9 @@ class MetricCard(BaseModel):
     pattern: Line | None = None
     """Regular expression of the protocol names, for a metric with a parameter."""
     direction: Literal["lower", "higher"]
-    unit: Literal["target", "share", "pixels", "score"]
-    """`target`: the unit of the target of the dataset card (years for an age)."""
+    unit: Literal[("target", "share", "pixels", "score", *UNITS)]  # type: ignore[valid-type]
+    """`target`: the unit of the target of the dataset card (years for an age). Or one of
+    `UNITS`, a physical unit."""
     range: tuple[float | None, float | None]
     paper_scale: float | None = None
     """Factor from the value here to the value papers print (100: a share printed in percent);
@@ -249,6 +256,13 @@ def cards_named(name: str) -> list[MetricCard]:
     """The cards of the protocol name `name`, in any family: more than one for a name that
     two computations share (`accuracy` of a classification and of a segmentation protocol)."""
     return [c for c in metric_cards().values() if any(c.matches(f, name) for f in c.families)]
+
+
+def unit_symbol(name: str) -> str | None:
+    """The symbol of the physical unit of the metric `name` (`UNITS`): its values are shown as they
+    are, with the symbol in the head. `None` for another unit, or when the cards do not agree."""
+    found = {c.unit for c in cards_named(name)}
+    return UNITS.get(found.pop()) if len(found) == 1 else None
 
 
 def per_sample_of(name: str) -> str | None:
