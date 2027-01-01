@@ -83,7 +83,8 @@ def test_the_data_part_uses_no_private_name_of_the_evaluation() -> None:  # #104
         f"{path.name}: {node.module}.{alias.name}"
         for path in root.rglob("*.py")
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
-        if isinstance(node, ast.ImportFrom) and (node.module or "").startswith("tysirai.eval")
+        if isinstance(node, ast.ImportFrom)
+        and (node.module or "").startswith(("tysirai.eval", "eval"))  # `from ..eval` too
         for alias in node.names
         if alias.name.startswith("_")
     ]
