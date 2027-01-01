@@ -372,3 +372,28 @@ def test_old_format_meets_the_restricted_unpickler_of_torch(
     monkeypatch.setattr(safety, "_scan", lambda data, name, module=False: [])  # the second barrier
     with pytest.raises(UnsafeCheckpointError, match="refused by torch"):
         load_checkpoint(tmp_path / "old.pt")
+
+
+@safe_torch
+@pytest.mark.parametrize("module", [False, True])
+def test_a_zip_file_is_what_torch_calls_one(tmp_path: Path, module: bool) -> None:
+    """An old checkpoint with a zip archive after it: a zip file for Python, not for torch."""
+    weights = {"w": torch.arange(3.0)}
+    torch.save(weights, tmp_path / "old.pt", _use_new_zipfile_serialization=False)
+    with zipfile.ZipFile(tmp_path / "old.pt", "a") as archive:
+        archive.writestr("net/constants.pkl", b"\x80\x02).")
+    assert zipfile.is_zipfile(tmp_path / "old.pt")
+    with (tmp_path / "old.pt").open("rb") as file:
+        assert not torch.serialization._is_zipfile(file)
+    found = load_checkpoint(tmp_path / "old.pt", module=module)
+    assert torch.equal(found["w"], weights["w"])
+
+
+@safe_torch
+@pytest.mark.parametrize("module", [False, True])
+def test_a_damaged_zip_file_is_refused(tmp_path: Path, module: bool) -> None:
+    torch.save({"w": torch.ones(3)}, tmp_path / "net.pt")
+    raw = (tmp_path / "net.pt").read_bytes()
+    (tmp_path / "net.pt").write_bytes(raw[: len(raw) // 2])
+    with pytest.raises(UnsafeCheckpointError, match="damaged zip file"):
+        load_checkpoint(tmp_path / "net.pt", module=module)
