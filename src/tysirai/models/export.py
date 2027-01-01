@@ -936,9 +936,7 @@ def _int8(source: Path, file: Path, name: str, pixels: Iterator[np.ndarray]) -> 
         raise ExportError(f"the conversion to int8 failed: {exc}") from exc
 
 
-def onnx_runner(
-    file: Path | bytes, names: list[str]
-) -> Callable[[np.ndarray], list[np.ndarray]]:
+def onnx_runner(file: Path | bytes, names: list[str]) -> Callable[[np.ndarray], list[np.ndarray]]:
     try:
         import onnxruntime as ort
     except ImportError as exc:
