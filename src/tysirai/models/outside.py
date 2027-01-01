@@ -20,7 +20,7 @@ import torch
 
 from tysirai.core.model import CONFIG_NAME, META_NAME, GraphModel
 
-__all__ = ["TASKS", "OutsideModelError", "is_outside", "load_outside", "plan"]
+__all__ = ["TASKS", "OutsideModelError", "is_outside", "load_outside", "plan", "write_draft"]
 
 TASKS = ("classification", "features", "generation")
 IMAGES = "preprocessor_config.json"
@@ -82,6 +82,33 @@ def load_outside(
     raise OutsideModelError(
         "this model gives neither a pooled output nor a class token, so it has no features"
     )
+
+
+def write_draft(folder: Path, about: Mapping[str, Any]) -> Path:
+    """Write the draft card of a saved model: its source, commit and license, and `unknown` for what
+    its repository does not say."""
+    from tysirai.hosts.integrity import DRAFT_NAME
+    from tysirai.models.cards import CARD_NAME, make_card
+
+    repo, license_ = about.get("repository"), about.get("license") or "unknown"
+    source = json.loads((folder / CONFIG_NAME).read_text(encoding="utf-8"))["nodes"]["model"]
+    light = repo is not None and source["args"]["weights"] == "source"
+    external = {"repository": repo, "revision": about.get("commit"), "license": license_}
+    origin = f"{repo} at {about.get('commit')} ({about.get('host')})"
+    card = make_card(
+        folder,
+        name=f"unknown/{str(repo).partition('/')[2] or 'unknown'}",
+        version="v1",
+        task="unknown",
+        licenses={"code": "unknown", "weights": license_, "training_data": "unknown"},
+        lineage=None if repo is None else {"original_weights": origin},
+        external=[external] if light else None,
+    )
+    path = folder / DRAFT_NAME
+    head = f"# A draft: complete it, then rename it to {CARD_NAME}. A folder with it is refused\n"
+    head += "# by `publish`.\n"
+    path.write_text(head + card.to_yaml(), encoding="utf-8", newline="\n")
+    return path
 
 
 class _Pooler(Exception):

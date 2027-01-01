@@ -19,6 +19,7 @@ import json
 import re
 import tempfile
 from collections.abc import Iterable, Mapping
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -183,6 +184,11 @@ def image_processor(
         )
 
 
+def installed(library: str) -> str:
+    """The name and the version of the installed library."""
+    return f"{library} {version(library)}"
+
+
 def check_settings(library: str, settings: Mapping[str, Any]) -> None:
     """Refuse the settings of a network that the nodes cannot make."""
     if settings.get("quantization_config"):
@@ -322,6 +328,19 @@ class _Library(Node):
         if next(loaded.parameters()).device != self.anchor.device:
             loaded.to(self.anchor.device)
         return loaded
+
+    def with_weights(self) -> tuple[dict[str, Any], dict[str, torch.Tensor]]:
+        source = {**self.source, "saved_with": installed(self.library)}
+        if self.net is not None:
+            return {"source": source}, self.state_dict()
+        state = {f"net.{k}": v for k, v in self.load().state_dict().items()}
+        return {"weights": "inside", "source": source}, state
+
+    @property
+    def version_hint(self) -> str | None:
+        """For an error of weights that do not fit: a library can rename them."""
+        wrote, here = self.source.get("saved_with"), installed(self.library)
+        return None if wrote in (None, here) else f"saved with {wrote}, and {here} is installed"
 
     def external_size(self) -> dict[str, int]:
         if self.net is not None:  # counted as every other weight

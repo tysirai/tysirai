@@ -28,7 +28,13 @@ from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, WEIGHTS_NAME, graph_slots, untrusted_types
 from tysirai.core.schema import SchemaError, load_document, load_yaml
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
-from tysirai.hosts.integrity import HOST_MANIFEST, IntegrityError, check_relative, manifest
+from tysirai.hosts.integrity import (
+    DRAFT_NAME,
+    HOST_MANIFEST,
+    IntegrityError,
+    check_relative,
+    manifest,
+)
 from tysirai.hosts.names import RefError, check_version, parse_ref
 from tysirai.models.fidelity import EXPECTED, EXPECTED_JSON, INPUTS
 from tysirai.models.remap import RemapError, WeightMap
@@ -47,8 +53,9 @@ Backend = Literal["torch", "jax", "tensorflow", "keras", "onnx", "tflite"]
 CITATION_NEEDED = "[CITATION NEEDED]"
 """Placeholder for a reference that has not been checked yet."""
 
-NOT_MODEL_FILES = frozenset({CARD_NAME, HOST_MANIFEST, "README.md"})
-"""The card, the record of a host version, and the host README (generated from the card)."""
+NOT_MODEL_FILES = frozenset({CARD_NAME, DRAFT_NAME, HOST_MANIFEST, "README.md"})
+"""The card and its draft, the record of a host version, and the host README, which is generated
+from the card."""
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 NonEmpty = Annotated[str, Field(min_length=1)]
 Line = Annotated[str, Field(pattern=r"^[^\r\n]*\S[^\r\n]*$")]
@@ -474,12 +481,14 @@ def make_card(
     external: list[ExternalModel] | list[dict[str, Any]] | None = None,
     default_backend: Backend = "torch",
     builds: Mapping[str, Mapping[str, Any]] | None = None,
+    task: str | None = None,
 ) -> ModelCard:
     """A card for a model folder you made: task and interface from its graph, files hashed.
 
     The graph is built, so use it on your own folders; `check_card` checks a folder from
     someone else.
 
+    `task` is for a graph that does not say its task.
     `kind` defaults to `hosted` when the folder has `model.safetensors`, else `rebuild`.
 
     A folder with `backends/` gets a card of the format 4. `builds` then gives what the files
@@ -518,7 +527,7 @@ def make_card(
             "name": name,
             "version": version,
             **head,
-            "task": graph.document.task or "",
+            "task": graph.document.task or task or "",
             "interface": Interface.from_graph(graph).model_dump(),
             "taxonomy": record.model_dump(),
             "lineage": _dump(lineage) if lineage is not None else {},
@@ -532,6 +541,17 @@ def make_card(
         },
         source=str(folder),
     )
+
+
+def _repository(args: Mapping[str, Any]) -> tuple[str, str] | None:
+    """The repository and the commit that an `external` node reads, or None when its weights are
+    in the model folder."""
+    source = args.get("source")
+    if not isinstance(source, dict):
+        return str(args.get("model")), str(args.get("revision"))
+    if args.get("weights") == "inside":
+        return None
+    return str(source.get("repository")), str(source.get("commit"))
 
 
 def check_card(
@@ -657,10 +677,10 @@ def check_card(
                     f"interface.{part}.{key}: card says {got[key]!r}, graph says {want[key]!r}"
                 )
     loaded = {
-        (str(spec.args.get("model")), str(spec.args.get("revision")))
+        needed
         for g in (graph, *graphs.values())
         for name, spec in g.document.nodes.items()
-        if g.nodes[name].cls.kind == "external"
+        if g.nodes[name].cls.kind == "external" and (needed := _repository(spec.args)) is not None
     }
     declared = {(e.repository, e.revision) for e in card.external}
     for repo, rev in sorted(loaded - declared):

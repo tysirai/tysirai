@@ -68,6 +68,7 @@ from tysirai.hosts.integrity import (
     chosen,
     commit_folder,
     manifest,
+    refuse_draft,
     remove_damaged,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
@@ -422,6 +423,7 @@ class HuggingFaceHost:
         if not folder.is_dir():
             raise NotFoundError(f"{folder} is not a folder")
         files = manifest(folder)
+        refuse_draft(files)
         # The Hub adds LFS lines to its .gitattributes for large files after the commit, so a
         # hashed copy would not match: the file belongs to the host and is not published.
         if files.pop(GITATTRIBUTES, None) is not None:
