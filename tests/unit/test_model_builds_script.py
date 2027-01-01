@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import importlib.util
+import os
+import shutil
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -82,6 +84,23 @@ def test_an_onnx_build_is_made_checked_and_loaded(
         GraphModel(other.document)(x=X)
     with pytest.raises(FileExistsError):
         script.add_builds(source, out, ["onnx"], "v2")
+
+
+@pytest.mark.skipif(
+    shutil.which("onnx2tf") is None and not os.environ.get("TYSIRAI_TFLITE_TEST"),
+    reason="needs onnx2tf on the PATH, or TYSIRAI_TFLITE_TEST=1 to run it with uvx",
+)
+def test_a_tflite_build_gives_the_same_outputs(
+    script: ModuleType, classifier_doc: dict[str, Any], tmp_path: Path
+) -> None:
+    pytest.importorskip("ai_edge_litert")
+    source, out = _source(tmp_path / "toy", classifier_doc), tmp_path / "new"
+    card = script.add_builds(source, out, ["onnx", "tflite"], "v2")
+    assert list(card.backends) == ["torch", "onnx", "tflite"]
+    name = f"file://{out.as_posix()}"
+    model, other = tysirai.load(name), tysirai.load(name, backend="tflite")
+    assert [n.type for n in other.document.nodes.values()] == ["tflite.Network@1"]
+    torch.testing.assert_close(other(x=X), model(x=X), atol=1e-5, rtol=1e-5)
 
 
 def test_a_build_outside_the_tolerance_leaves_nothing(
