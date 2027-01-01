@@ -232,3 +232,5 @@ def test_an_override_must_be_json(classifier_doc: dict) -> None:
     assert override_args(doc, {"proj.bias": False}).nodes["proj"].args["bias"] is False
     with pytest.raises(ValueError, match=r"override 'proj\.bias'.*cannot be saved as JSON"):
         override_args(doc, {"proj.bias": {1, 2}})
+    with pytest.raises(ValueError, match=r"override .*cannot be saved as JSON"):
+        override_args(doc, {"proj.bias": [float("nan")]})
