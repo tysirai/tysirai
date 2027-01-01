@@ -76,7 +76,8 @@ def raise_named(exc: Exception, data: Any, rows: Iterable[int], place: Place) ->
     """After a read of `rows` gave `exc`: raise the error for the first one that cannot be read
     alone, or `exc` itself when there is none."""
     rows = list(rows)
-    if isinstance(exc, ImportError | MemoryError) or any(not 0 <= i < len(data) for i in rows):
+    given = ImportError | MemoryError | ImageDepthError | BrokenSampleError
+    if isinstance(exc, given) or any(not 0 <= i < len(data) for i in rows):
         raise exc
     for i in rows:
         try:

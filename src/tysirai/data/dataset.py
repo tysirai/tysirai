@@ -163,8 +163,10 @@ class Split:
         if isinstance(key, slice):
             rows = self.__getitems__(range(*key.indices(len(self))))
             return {name: [row[name] for row in rows] for name in (rows[0] if rows else ())}
-        i = int(key)
-        return self._read(self._open(i + len(self) if i < 0 else i))
+        i, n = int(key), len(self)
+        if not -n <= i < n:
+            raise IndexError(f"row {i} of {n} samples")
+        return self._read(self._open(i % n))
 
     def __getitems__(self, rows: Iterable[int]) -> list[Row]:
         """The samples of a batch, as a `DataLoader` of PyTorch asks for them."""

@@ -9,6 +9,7 @@ Built on: datasets (Hugging Face), Pillow.
 
 from __future__ import annotations
 
+import copy
 import warnings
 from pathlib import Path
 from typing import Any
@@ -65,17 +66,27 @@ class HiddenPhoto(Photo):
 
 def joined(parts: list[Any]) -> Any:
     """The rows of all `parts`. `datasets` keeps the features of the first one only: a photo
-    whose name is hidden in one of them stays hidden."""
+    whose name is hidden in one of them stays hidden, also as the source of a derived field."""
     out = datasets.concatenate_datasets(parts)
-    hidden = {
-        name: kind
-        for part in parts
-        for name, kind in part.features.items()
-        if isinstance(kind, HiddenPhoto)
-    }
-    if hidden:
-        out.info.features = datasets.Features({**out.features, **hidden})
+    out.info.features = datasets.Features(
+        {
+            name: _hidden([kind, *(p.features[name] for p in parts if name in p.features)])
+            for name, kind in out.features.items()
+        }
+    )
     return out
+
+
+def _hidden(kinds: list[Any]) -> Any:
+    """The first of the features of a column, with the photos that any of them hides hidden."""
+    if found := [kind for kind in kinds if isinstance(kind, HiddenPhoto)]:
+        return found[0]
+    first = kinds[0]
+    if type(first).__name__ == "Applied":  # `tysirai.data.derive`, which imports this module
+        same = [kind for kind in kinds if type(kind) is type(first)]  # or null: an empty column
+        first = copy.copy(first)
+        first.sources = {s: _hidden([kind.sources[s] for kind in same]) for s in first.sources}
+    return first
 
 
 def beside(data: Any, column: Any) -> Any:
