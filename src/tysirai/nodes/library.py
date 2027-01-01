@@ -183,6 +183,24 @@ def image_processor(
         )
 
 
+def check_settings(library: str, settings: Mapping[str, Any]) -> None:
+    """Refuse the settings of a network that the nodes cannot make."""
+    if settings.get("quantization_config"):
+        raise ValueError("a quantized image model is not supported")
+    if library != "timm":
+        return
+    from inspect import signature
+
+    import timm
+
+    name, args = settings.get("architecture"), dict(settings.get("model_args") or {})
+    if not isinstance(name, str) or ":" in name or "/" in name or not timm.is_model(name):
+        raise ValueError(f"the installed timm has no architecture {name!r}")
+    # these load files or weights; the others are arguments of the network
+    if refused := sorted(set(args) & set(signature(timm.create_model).parameters)):
+        raise ValueError(f"model_args: {refused} are not arguments of a network")
+
+
 class _Library(Node):
     """A network of `transformers` or `timm` from the settings of its repository."""
 
@@ -209,8 +227,7 @@ class _Library(Node):
             raise ValueError(f"source.host must be 'huggingface', not {source.get('host')!r}")
         if dtype not in DTYPES:
             raise ValueError(f"dtype must be one of {list(DTYPES)}, not {dtype!r}")
-        if settings.get("quantization_config"):
-            raise ValueError("a quantized image model is not supported")
+        check_settings(library, settings)
         self.settings, self.source, self.weights = dict(settings), dict(source), weights
         self.dtype = dtype
         self.register_buffer("anchor", torch.empty(0), persistent=False)  # follows .to(device)
@@ -227,19 +244,12 @@ class _Library(Node):
         return net
 
     def _timm(self, num_classes: int | None = None) -> torch.nn.Module:
-        from inspect import signature
-
         import timm
 
-        name, args = self.settings.get("architecture"), dict(self.settings.get("model_args") or {})
-        if not isinstance(name, str) or ":" in name or "/" in name or not timm.is_model(name):
-            raise ValueError(f"the installed timm has no architecture {name!r}")
-        # these load files or weights; the others are arguments of the network
-        if refused := sorted(set(args) & set(signature(timm.create_model).parameters)):
-            raise ValueError(f"model_args: {refused} are not arguments of a network")
+        args = dict(self.settings.get("model_args") or {})
         classes = self.settings.get("num_classes") if num_classes is None else num_classes
         net: torch.nn.Module = timm.create_model(
-            name,
+            self.settings["architecture"],
             pretrained=False,
             pretrained_cfg=dict(self.settings.get("pretrained_cfg") or {}),
             **{**args, "num_classes": classes},

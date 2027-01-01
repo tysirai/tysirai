@@ -25,7 +25,7 @@ import re
 import shutil
 import sys
 import uuid
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -63,16 +63,23 @@ class OutsideError(HostError):
 
 
 def fetch_outside(
-    repo: str, commit: str | None = None, *, host: OutsideReader | None = None
+    repo: str,
+    commit: str | None = None,
+    *,
+    host: OutsideReader | None = None,
+    check: Callable[[Path], object] | None = None,
 ) -> tuple[Path, Outside]:
     """The folder with the settings and the weights of `repo` at `commit`, by default its newest
-    commit, and what the host says about it. One line on stderr gives the size of the weights
-    before they are downloaded."""
+    commit, and what the host says about it. `check` gets the folder with the settings alone, and
+    an error of it stops before the weights, which can be many GB. One line on stderr gives their
+    size before they are downloaded."""
     check_publisher(repo.partition("/")[0], repo)
     host = host if host is not None else HuggingFaceRepositories()
     found = host.find(repo, commit)
     check_publisher(found.repo.partition("/")[0], found.repo)  # a renamed repository
     folder = host.get(found, settings_files(found))
+    if check is not None:
+        check(folder)
     weights = weight_files(found, folder)
     if missing := [rel for rel in weights if not (folder / rel).is_file()]:
         size = sum(found.sizes[rel] for rel in missing)

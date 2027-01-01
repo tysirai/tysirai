@@ -20,7 +20,7 @@ import torch
 
 from tysirai.core.model import CONFIG_NAME, META_NAME, GraphModel
 
-__all__ = ["TASKS", "OutsideModelError", "is_outside", "load_outside"]
+__all__ = ["TASKS", "OutsideModelError", "is_outside", "load_outside", "plan"]
 
 TASKS = ("classification", "features", "generation")
 IMAGES = "preprocessor_config.json"
@@ -38,11 +38,11 @@ def is_outside(folder: Path) -> bool:
     return "nodes" not in settings and ("model_type" in settings or "architecture" in settings)
 
 
-def load_outside(
-    folder: Path, source: Mapping[str, Any], task: str | None = None, *, inside: bool = False
-) -> GraphModel:
-    """The model in `folder`. `source` is what its network node records about where it comes from;
-    with `inside` the weights become weights of the graph."""
+def plan(folder: Path, task: str | None = None) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
+    """The library, the task, the settings and the node that prepares the images, from the settings
+    files alone. A model that is not supported is an error here, before its weights are needed."""
+    from tysirai.nodes.library import check_settings
+
     settings = _read(folder / CONFIG_NAME)
     if (folder / "adapter_config.json").exists():  # transformers would fetch its base model
         raise OutsideModelError(
@@ -55,8 +55,21 @@ def load_outside(
             "a vision-language model is not loaded by its name yet; write a graph with "
             "vlm.External@2 (https://tysirai.com/docs/guides/vlm/)"
         )
+    try:
+        check_settings(library, settings)
+    except ValueError as exc:
+        raise OutsideModelError(str(exc)) from exc
     images = _images(library, settings, folder)
     settings.pop("auto_map", None)  # names code of the repository, which is never read
+    return library, task, settings, images
+
+
+def load_outside(
+    folder: Path, source: Mapping[str, Any], task: str | None = None, *, inside: bool = False
+) -> GraphModel:
+    """The model in `folder`. `source` is what its network node records about where it comes from;
+    with `inside` the weights become weights of the graph."""
+    library, task, settings, images = plan(folder, task)
     args: dict[str, Any] = {"library": library, "settings": settings, "source": dict(source)}
     if task == "classification":
         return _built("cls.LibraryClassifier@1", args, images, folder, inside)

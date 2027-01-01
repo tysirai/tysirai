@@ -113,7 +113,7 @@ def load(
     or `features` (the encoder of a classifier). Without it, the settings of the model decide.
     No code of its repository is run.
     """
-    if (found := find_outside(name, hosts, stacklevel=3)) is not None:
+    if (found := find_outside(name, hosts, task=task, stacklevel=3)) is not None:
         if overrides or backend is not None:
             raise ValueError(f"{name}: a model of another library has no overrides and no builds")
         return _load_outside(found, task)
@@ -172,10 +172,15 @@ class OutsideModel:
 
 
 def find_outside(
-    name: str, hosts: Sequence[Store] | None = None, *, stacklevel: int = 2
+    name: str,
+    hosts: Sequence[Store] | None = None,
+    *,
+    task: str | None = None,
+    stacklevel: int = 2,
 ) -> OutsideModel | None:
-    """The files of a model of another library, or None for a name of a TysirAI model."""
-    from tysirai.models.outside import is_outside
+    """The files of a model of another library, or None for a name of a TysirAI model. A model that
+    is not supported, or not for `task`, is refused before its weights are downloaded."""
+    from tysirai.models.outside import OutsideModelError, is_outside, plan
 
     ref = parse_ref(name)
     if ref.kind == "file":
@@ -206,10 +211,20 @@ def find_outside(
             return None  # it has our version tags and our manifest
         except (NotFoundError, IntegrityError):
             pass
-    folder, about = fetch_outside(ref.repo, commit)
+
+    def check(settings: Path) -> None:
+        if not is_outside(settings):
+            raise OutsideError(
+                f"{name}: its config.json is not one of transformers or timm; for a model of "
+                f"TysirAI write hf://{ref.repo}@v1"
+            )
+        try:
+            plan(settings, task)
+        except OutsideModelError as exc:
+            raise OutsideModelError(f"{name}: {exc}") from exc
+
+    folder, about = fetch_outside(ref.repo, commit, check=check)
     pinned = f"{about.repo}@{about.commit}"
-    if not is_outside(folder):
-        raise OutsideError(f"{pinned}: its config.json is not one of transformers or timm")
     if commit is None:
         warnings.warn(
             f"{name} has no commit; using the newest, {pinned}. Write {pinned} to get the same "
