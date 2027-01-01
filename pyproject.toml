@@ -136,7 +136,7 @@ torchaudio = [{ index = "pytorch-cpu" }]
 line-length = 100
 target-version = "py311"
 extend-exclude = [
-    "catalog",  # a submodule: tysirai/catalog has its own checks
+    "./catalog",  # the submodule only, not src/tysirai/catalog: it has its own checks
     "src/tysirai/packs/voice/redimnet",  # the authors' code, kept as written
 ]
 

@@ -24,7 +24,7 @@ from typing import Any, Literal, NamedTuple
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-__all__ = ["REST", "FoldRule", "Fold", "divide", "one_group", "write_benchmark"]
+__all__ = ["REST", "Fold", "FoldRule", "divide", "one_group", "write_benchmark"]
 
 REST = "rest"
 """Of a part of a fold: every sample of the benchmark that is in no other part of the fold."""
@@ -145,7 +145,10 @@ def _parts(n: int, share: float | int, groups: Any, classes: Any, seed: int) -> 
 
 
 def divide(
-    rule: FoldRule, together: Sequence[int], names: Sequence[Any] | None, classes: Sequence[Any] | None
+    rule: FoldRule,
+    together: Sequence[int],
+    names: Sequence[Any] | None,
+    classes: Sequence[Any] | None,
 ) -> list[Fold]:
     """The rounds of a rule. `together` is the group of each row (`one_group`), `names` the values
     of the layer `group`, for `leave_one_out`, and `classes` those of `stratify`."""
@@ -233,7 +236,9 @@ def write_benchmark(
     try:  # the YAML file comes last: without it there is no benchmark
         (draft / "t").write_bytes(raw)
         (draft / "y").write_text(
-            yaml.safe_dump(spec, sort_keys=False, allow_unicode=True), encoding="utf-8", newline="\n"
+            yaml.safe_dump(spec, sort_keys=False, allow_unicode=True),
+            encoding="utf-8",
+            newline="\n",
         )
         os.replace(draft / "t", table)
         os.replace(draft / "y", path)

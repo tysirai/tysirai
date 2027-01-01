@@ -24,10 +24,18 @@ import sys
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    StringConstraints,
+    field_validator,
+    model_validator,
+)
 
 __all__ = [
     "Derived",
@@ -128,7 +136,7 @@ class Derived(BaseModel):
             edges = sorted(self.bins.values())
             if any(low > high for low, high in edges):
                 raise ValueError("bins: write [lowest, highest]")
-            if any(a[1] >= b[0] for a, b in zip(edges, edges[1:], strict=False)):
+            if any(a[1] >= b[0] for a, b in pairwise(edges)):
                 raise ValueError("bins: two intervals have a common value")
         if self.apply is not None and not (_OWN.fullmatch(self.apply) or self.built_in):
             raise ValueError(
@@ -152,7 +160,9 @@ class Derived(BaseModel):
 
     def content(self) -> dict[str, Any]:
         """What decides the values, for a hash: not `when` and `type`, which change no value."""
-        return self.model_dump(mode="json", by_alias=True, exclude_none=True, exclude={"when", "type"})
+        return self.model_dump(
+            mode="json", by_alias=True, exclude_none=True, exclude={"when", "type"}
+        )
 
     def make(self) -> Callable[..., Any]:
         """The function of the values of `source`. Raises `UntrustedFunctionError`."""
@@ -168,7 +178,9 @@ class Derived(BaseModel):
             return lambda v: next((n for n, (a, b) in bins.items() if a <= v <= b), None)
         if (names := self.map) is not None:
             # 1.0 is written 1 in a file
-            return lambda v: names.get(str(int(v) if isinstance(v, float) and v.is_integer() else v))
+            return lambda v: names.get(
+                str(int(v) if isinstance(v, float) and v.is_integer() else v)
+            )
         if self.apply is None:
             return lambda *values: " ".join(map(str, values))
         call, settings = function(self.apply, self.sha256), self.settings

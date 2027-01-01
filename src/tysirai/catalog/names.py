@@ -26,8 +26,9 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from tysirai.core.schema import load_yaml
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from tysirai.core.schema import load_yaml
 
 __all__ = ["NAMES_FILE", "Names", "NamesError", "known_names", "load_names"]
 

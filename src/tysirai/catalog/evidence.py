@@ -22,8 +22,9 @@ from pathlib import Path
 from typing import Annotated, Literal
 
 import yaml
-from tysirai.core.schema import load_yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from tysirai.core.schema import load_yaml
 
 __all__ = ["EVIDENCE_FILE", "Evidence", "EvidenceFile", "load_evidence"]
 

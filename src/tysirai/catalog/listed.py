@@ -7,10 +7,10 @@ A card of the format 3 describes one copy of the official release:
 
 The list is readable (`path`, `size`, `sha256`) or hidden (`size`, `code`), for names that hold
 personal data or that the license does not allow to publish. The code of a file is the first 16
-characters of the SHA-256 of its path, a line break and the SHA-256 of its content, so a scan recognizes the file on the disk
-of the user and the public list says nothing about it. A readable file has a code too, so the
-scanner knows only codes. A column `split` names the split of a file; a card with one split needs
-none.
+characters of the SHA-256 of its path, a line break and the SHA-256 of its content, so a scan
+recognizes the file on the disk of the user and the public list says nothing about it. A readable
+file has a code too, so the scanner knows only codes. A column `split` names the split of a file; a
+card with one split needs none.
 
 Built on: pydantic, gzip, re.
 """
@@ -194,8 +194,9 @@ class LabelTable(_Strict):
     """The path of the image of a row, for example `images/{split}/{file_name}`: each `{name}` is a
     part of the path of the table, or a column."""
     columns: dict[NonEmpty, Column] = Field(min_length=1)
-    """Layer to column, or to a `{part}` of the path of the table. A list of columns gives a list, such as a box from `[x1, y1, x2, y2]`, and
-    points are a list of pairs. `C:BT` is all columns from one letter to another."""
+    """Layer to column, or to a `{part}` of the path of the table. A list of columns gives a list,
+    such as a box from `[x1, y1, x2, y2]`, and points are a list of pairs. `C:BT` is all columns
+    from one letter to another."""
     rows: Literal["one", "many"] = "one"
     """`many`: an image has several rows, and its labels are lists, such as the votes of people."""
     missing: tuple[str, ...] = ()
@@ -555,7 +556,9 @@ def _read_mat(path: Path, variable: str, used: set[str]) -> tuple[list[str], lis
         found = loadmat(path, squeeze_me=True, variable_names=[variable])
     except NotImplementedError as exc:  # version 7.3 is an HDF5 file
         raise ValueError(f"{path.name}: a MATLAB file before the version 7.3 is expected") from exc
-    fields = [*(getattr(found.get(variable), "dtype", None) and found[variable].dtype.names or ())]
+    fields = [
+        *((getattr(found.get(variable), "dtype", None) and found[variable].dtype.names) or ())
+    ]
     if not fields or found[variable].shape != ():
         raise ValueError(f"{path.name} has no structure {variable!r} with one row per image")
     cells = {f: found[variable][f].item().reshape(-1).tolist() for f in fields if f in used}
@@ -667,8 +670,8 @@ def _label(text: str, name: str, layer: Any, where: str) -> str | int | float:
 def read_listed(
     files: DatasetFiles, path: Path, card: str, splits: dict[str, int], words: Collection[str]
 ) -> Listed:
-    """The tree and the list of the card in the file `path`; `splits` are the splits of the card with their sizes, and
-    `words` the layers whose values in a file name can have letters.
+    """The tree and the list of the card in the file `path`; `splits` are the splits of the card
+    with their sizes, and `words` the layers whose values in a file name can have letters.
     Raises `ValueError` or `OSError`."""
     try:
         data = read_tree(path.parent, card)
@@ -778,7 +781,9 @@ def _parse_list(
         raise ValueError(f"{file}: a card with several splits needs the column split")
     form, keys = (_CODE, column["code"]) if hidden else (_SHA256, column["sha256"])
     if not (all(map(form.fullmatch, keys)) and all(map(str.isdigit, column["size"]))):
-        good = [form.fullmatch(k) and n.isdigit() for k, n in zip(keys, column["size"], strict=True)]
+        good = [
+            form.fullmatch(k) and n.isdigit() for k, n in zip(keys, column["size"], strict=True)
+        ]
         line = next(i for i, fine in enumerate(good, start=2) if not fine)
         what = "a code of 16 characters" if hidden else "a SHA-256"
         raise ValueError(f"{file}: line {line}: not a size and {what}")
@@ -799,7 +804,9 @@ def _parse_list(
         by_split[splits[0]].update(codes)
     elif unknown := {*column["split"]} - by_split.keys() - {""}:
         line = min(column["split"].index(s) for s in unknown)
-        raise ValueError(f"{file}: line {line + 2}: the card has no split {column['split'][line]!r}")
+        raise ValueError(
+            f"{file}: line {line + 2}: the card has no split {column['split'][line]!r}"
+        )
     else:
         for code, split in zip(codes, column["split"], strict=True):
             if split:  # a file of no split, such as a file of labels, has an empty one

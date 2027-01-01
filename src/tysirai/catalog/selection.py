@@ -47,9 +47,7 @@ class Selection:
         rules: dict[str, Range | frozenset[str]] = {}
         for layer, value in where.items():
             values = value if isinstance(value, list) else [value]
-            numbers = [
-                v for v in values if isinstance(v, int | float) and not isinstance(v, bool)
-            ]
+            numbers = [v for v in values if isinstance(v, int | float) and not isinstance(v, bool)]
             if len(numbers) == len(values) == 2:
                 low, high = float(values[0]), float(values[1])
                 if not low <= high:
@@ -83,7 +81,9 @@ class Selection:
             ]
         for layer, rule in sorted(self.where.items()):
             if isinstance(rule, tuple):
-                items.append((f"where.{layer}", "..".join(repr(v).removesuffix(".0") for v in rule)))
+                items.append(
+                    (f"where.{layer}", "..".join(repr(v).removesuffix(".0") for v in rule))
+                )
             else:
                 items += [(f"where.{layer}", f"={value}") for value in sorted(rule)]
         return urlencode(items, safe=":,.=")

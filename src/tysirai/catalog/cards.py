@@ -49,7 +49,15 @@ from pydantic import (
     model_validator,
 )
 
-from tysirai.catalog.listed import TREE_FILE, Alternative, DatasetFiles, EarlierVersion, Listed, read_alternative, read_listed
+from tysirai.catalog.listed import (
+    TREE_FILE,
+    Alternative,
+    DatasetFiles,
+    EarlierVersion,
+    Listed,
+    read_alternative,
+    read_listed,
+)
 from tysirai.catalog.selection import whole_id
 from tysirai.core.schema import load_yaml
 from tysirai.hosts.integrity import IntegrityError, check_relative
@@ -65,10 +73,10 @@ __all__ = [
     "ClusterList",
     "DatasetCard",
     "DatasetLicense",
-    "LidarSensor",
     "DatasetLineage",
     "Governance",
     "Layer",
+    "LidarSensor",
     "Maker",
     "Manifest",
     "Samples",
@@ -332,7 +340,8 @@ class LidarSensor(_Strict):
         """The sensor of one sample, with its `values` for exactly the keys of `per_sample`."""
         if set(values) != set(self.per_sample or {}):
             raise ValueError(
-                f"the sample gives {sorted(values)}, the sensor needs {sorted(self.per_sample or {})}"
+                f"the sample gives {sorted(values)}, "
+                f"the sensor needs {sorted(self.per_sample or {})}"
             )
         if gone := sorted(key for key, value in values.items() if value is None):
             raise ValueError(f"the sample has no value for {gone}")
@@ -520,7 +529,8 @@ class Layer(_Strict):
     @model_serializer(mode="wrap")
     def _without_no_stored(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
         data: dict[str, Any] = handler(self)
-        for name in ("stored", "bits", "values", "range"):  # the hash of a card is in the id of every run
+        # the hash of a card is in the id of every run
+        for name in ("stored", "bits", "values", "range"):
             if getattr(self, name) is None:
                 data.pop(name, None)
         return data

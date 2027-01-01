@@ -37,8 +37,8 @@ from typing import TYPE_CHECKING, Annotated, Literal
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
 
-from tysirai.core.schema import load_yaml
 from tysirai.catalog.source import core_root
+from tysirai.core.schema import load_yaml
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 
 if TYPE_CHECKING:

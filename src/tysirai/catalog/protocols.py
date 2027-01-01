@@ -37,16 +37,16 @@ __all__ = [
     "ProtocolSource",
     "benchmarks_of",
     "dataset_entries",
-    "find_protocol",
     "file_or_row_codes",
+    "find_protocol",
     "fold_codes",
     "fold_parts",
-    "kept_codes",
     "imported",
     "joined_entry",
+    "kept_codes",
+    "label_sources",
     "needed",
     "needed_samples",
-    "label_sources",
     "own_protocol",
     "parts_of",
     "read_benchmark",
@@ -530,7 +530,9 @@ def version_codes(found: Found, version: str, split: str) -> frozenset[str]:
             parts = read_benchmark(found, ref)[1]
             if split in parts:
                 return frozenset(parts[split])
-    raise ProtocolFileError(f"{card.name}@{card.version} does not know split {split!r} of {version}")
+    raise ProtocolFileError(
+        f"{card.name}@{card.version} does not know split {split!r} of {version}"
+    )
 
 
 def _folds(found: Found, ref: str, part: str = "test") -> list[frozenset[str]]:
@@ -540,9 +542,7 @@ def _folds(found: Found, ref: str, part: str = "test") -> list[frozenset[str]]:
     tests, out = [], []
     for i, fold in enumerate(spec.folds):
         named = {name: of for name, of in fold.items() if of != REST}
-        if not named.get("test") or (
-            unknown := sorted({n for of in named.values() for n in of} - set(parts))
-        ):
+        if not named.get("test") or {n for of in named.values() for n in of} - set(parts):
             raise ProtocolFileError(f"{path}: fold {i} has no test part of {sorted(parts)}")
         if part not in fold:
             raise ProtocolFileError(f"{ref}: fold {i} has no part {part!r}; it has {[*fold]}")
@@ -578,7 +578,9 @@ def read_benchmark(found: Found, ref: str) -> tuple[PartsBenchmark, dict[str, se
     except IntegrityError as exc:
         raise ProtocolFileError(f"benchmark {ref!r}: {exc}") from None
     # beside the cards of a private catalog, or beside `datasets/` as in tysirai/catalog
-    places = [d / "benchmarks" / f"{base}-{version}.yaml" for d in (found.catalog, found.catalog.parent)]
+    places = [
+        d / "benchmarks" / f"{base}-{version}.yaml" for d in (found.catalog, found.catalog.parent)
+    ]
     others = [*imported_catalogs(card.name), own_root(card.name)]
     places += [d / "benchmarks" / f"{base}-{version}.yaml" for d in others]
     path = next((p for p in places if p.is_file()), None)
