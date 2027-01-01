@@ -15,7 +15,7 @@ from typing import Any
 
 import datasets
 
-__all__ = ["DamagedImageWarning", "Photo", "beside"]
+__all__ = ["DamagedImageWarning", "HiddenPhoto", "Photo", "beside", "joined"]
 
 
 class DamagedImageWarning(UserWarning):
@@ -30,6 +30,10 @@ class Photo(datasets.Image):
 
     __hash__ = None  # type: ignore[assignment]  # like `datasets.Image`
 
+    def _name(self, path: str | None) -> str:
+        """The photo in the text of the warning."""
+        return "/".join(Path(path).parts[-3:]) if path else "a photo"
+
     def decode_example(self, value: dict[str, Any], token_per_repo_id: Any = None) -> Any:
         try:
             return super().decode_example(value, token_per_repo_id)
@@ -39,7 +43,7 @@ class Photo(datasets.Image):
                 data = Path(path).read_bytes()
             if data is None or not data.startswith(b"\xff\xd8"):
                 raise
-            name = "/".join(Path(path).parts[-3:]) if path else "a photo"
+            name = self._name(path)
             try:  # with the end mark of a JPEG file, the decoder fills what is missing
                 image = super().decode_example({"path": None, "bytes": data + b"\xff\xd9"})
             except OSError:
@@ -50,6 +54,28 @@ class Photo(datasets.Image):
                 stacklevel=2,
             )
             return image
+
+
+class HiddenPhoto(Photo):
+    """A photo of a card that hides the names of its files: the warning does not have the name."""
+
+    def _name(self, path: str | None) -> str:
+        return "a photo"
+
+
+def joined(parts: list[Any]) -> Any:
+    """The rows of all `parts`. `datasets` keeps the features of the first one only: a photo
+    whose name is hidden in one of them stays hidden."""
+    out = datasets.concatenate_datasets(parts)
+    hidden = {
+        name: kind
+        for part in parts
+        for name, kind in part.features.items()
+        if isinstance(kind, HiddenPhoto)
+    }
+    if hidden:
+        out.info.features = datasets.Features({**out.features, **hidden})
+    return out
 
 
 def beside(data: Any, column: Any) -> Any:

@@ -4,8 +4,8 @@ The project hosts no data. A user obtains a dataset, puts it under a folder, and
 `tysirai data scan FOLDER` recognizes it: every file of a card variant has a relative path
 (`data/test-00000-of-00001.parquet`), and a folder that holds files at those paths is a copy of
 that variant. Every file found is checked against its SHA-256. A copy is recorded in the local
-data registry (`~/.tysirai/data.json`) with the splits whose files are all present and correct;
-`load_dataset` reads only those.
+data registry (`~/.tysirai/registry.sqlite`) with the splits whose files are all present and
+correct; `load_dataset` reads only those.
 
 Hashing large copies is slow, so the registry keeps the size, modification time and SHA-256 of
 every file: a file whose size and time did not change is not hashed again.
@@ -16,21 +16,22 @@ the names (`tysirai.catalog.listed`).
 
 The registry is local: it holds paths of this machine and is never published.
 
-Built on: hashlib (through `tysirai.hosts.integrity`), os.walk.
+Built on: hashlib (through `tysirai.hosts.integrity`), os.walk, sqlite3.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import uuid
 from collections import defaultdict
-from collections.abc import Iterator
+from collections.abc import ItemsView, Iterable, Iterator, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import UTC, datetime
-from functools import lru_cache
+from functools import cached_property, lru_cache
 from pathlib import Path, PurePosixPath
 from stat import S_ISREG
 from typing import Any
@@ -52,10 +53,11 @@ __all__ = [
     "verify_split",
 ]
 
-REGISTRY_FILE = "data.json"
+REGISTRY_FILE = "registry.sqlite"
+OLD_FILE = "data.json"
 LISTED = "files"
 """The variant name of a copy of a card of the format 3, which has no variants."""
-REGISTRY_SCHEMA = "data-registry/1"
+REGISTRY_SCHEMA = "data-registry/2"
 MANY_FILES = 1000
 """From this number of files, a copy is read by `READERS` threads: opening a small file costs more
 than hashing it. A copy of a few large files is read one file at a time."""
@@ -88,11 +90,11 @@ class Copy:
     """Splits whose files are all present and match their SHA-256."""
     missing: list[str] = field(default_factory=list)
     changed: list[str] = field(default_factory=list)
-    """Files present whose SHA-256 differs from the card. When the card hides the names, a file
-    that it does not list is one of these if files of the card are missing: it can be one of them."""
+    """Files present whose SHA-256 differs from the card. When the card hides the names, a file that
+    it does not list is one of these if files of the card are missing: it can be one of them."""
     extra: list[str] = field(default_factory=list)
     """Files next to the files of the variant, with the same suffix, that the card does not list."""
-    files: dict[str, FileRecord] = field(default_factory=dict)
+    files: Mapping[str, FileRecord] = field(default_factory=dict)
     scanned: str = ""
 
     @property
@@ -105,41 +107,173 @@ class Copy:
 
     def summary(self) -> dict[str, Any]:
         """The copy without its file records, for reports."""
-        data = asdict(self)
+        data = asdict(replace(self, files={}))
         del data["files"]
         return data
 
 
+class StoredFiles(Mapping[str, FileRecord]):
+    """The files of a copy of the registry, read when something asks for them: most commands need
+    only the splits of a copy, and a copy can have a million files."""
+
+    def __init__(self, path: Path, number: int) -> None:
+        self.path = path
+        self.number = number
+        """The copy in the registry. A number is never used again for another scan."""
+
+    @cached_property
+    def _all(self) -> dict[str, FileRecord]:
+        with _open(self.path) as db:
+            if not db.execute("SELECT 1 FROM copies WHERE id = ?", (self.number,)).fetchone():
+                raise ScanError(f"{self.path}: another scan has replaced this copy; try again")
+            rows = db.execute(
+                "SELECT path, size, mtime_ns, sha256 FROM files WHERE copy = ?", (self.number,)
+            )
+            return {
+                path.decode("utf-8", "surrogatepass"): FileRecord(size, time, sha.hex())
+                for path, size, time, sha in rows
+            }
+
+    def __getitem__(self, rel: str) -> FileRecord:
+        return self._all[rel]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._all)
+
+    def __len__(self) -> int:
+        return len(self._all)
+
+    def items(self) -> ItemsView[str, FileRecord]:
+        return self._all.items()  # one by one through `__getitem__` is slow
+
+
+_TABLES = """
+CREATE TABLE IF NOT EXISTS about (schema TEXT NOT NULL, stamp TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS copies (id INTEGER PRIMARY KEY AUTOINCREMENT, about TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS files (
+    copy INTEGER NOT NULL, path BLOB NOT NULL, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
+    sha256 BLOB NOT NULL, PRIMARY KEY (copy, path)
+) WITHOUT ROWID;
+"""
+"""`about` of a copy is its `summary` as JSON. A path is UTF-8 that keeps names which are no valid
+text. `stamp` changes with each write."""
+
+
+@contextmanager
+def _open(path: Path) -> Iterator[sqlite3.Connection]:
+    """The registry file, made when it is not there. Each write is one transaction."""
+    mode = "rwc" if not path.exists() or os.access(path, os.W_OK) else "ro"
+    try:
+        db = sqlite3.connect(
+            f"{path.absolute().as_uri()}?mode={mode}", uri=True, timeout=60, isolation_level=None
+        )
+        try:
+            yield db
+        finally:
+            db.close()  # without a commit, SQLite undoes a write
+    except sqlite3.Error as exc:
+        raise ScanError(f"{path}: the registry cannot be used: {exc}") from exc
+
+
+def _is_there(path: Path) -> bool:
+    """Whether the registry was written; a first write that is not finished has no bytes yet."""
+    return path.is_file() and path.stat().st_size > 0
+
+
 @lru_cache(maxsize=1)
-def _read_copies(
-    path: Path, mtime_ns: int, size: int, inode: int
-) -> dict[tuple[str, str, str, str], Copy]:
-    """The copies of a registry file, parsed again only when the file changed (100 MB take about
-    2 s). `Registry.save` replaces the file, so the inode differs even within one clock tick.
-    Every `Registry` of the same file shares these copies: replace a copy, never edit it."""
+def _read_copies(path: Path, stamp: str) -> dict[tuple[str, str, str, str], Copy]:
+    """The copies of the registry, read again only after a write. Every `Registry` of the same file
+    shares them: replace a copy, never edit it."""
+    with _open(path) as db:
+        rows = db.execute("SELECT id, about FROM copies").fetchall()
+    copies = [Copy(**json.loads(about), files=StoredFiles(path, number)) for number, about in rows]
+    return {copy.key: copy for copy in copies}
+
+
+def _write_copies(path: Path, copies: Iterable[Copy]) -> None:
+    """Make `copies` the content of the registry. Those that came from it are not written again."""
+    with _open(path) as db:
+        db.execute("BEGIN IMMEDIATE")
+        for table in _TABLES.split(";")[:-1]:
+            db.execute(table)
+        known = {number for (number,) in db.execute("SELECT id FROM copies")}
+        kept: set[int] = set()
+        new = []
+        for copy in copies:
+            files = copy.files
+            if (
+                isinstance(files, StoredFiles)
+                and files.path == path
+                and files.number in known - kept
+            ):
+                kept.add(files.number)
+                about = json.dumps(copy.summary())
+                db.execute("UPDATE copies SET about = ? WHERE id = ?", (about, files.number))
+            else:
+                len(files)  # read now: the lines below may remove what it reads
+                new.append(copy)
+        for number in known - kept:
+            db.execute("DELETE FROM files WHERE copy = ?", (number,))
+            db.execute("DELETE FROM copies WHERE id = ?", (number,))
+        for copy in new:
+            about = json.dumps(copy.summary())
+            number = db.execute("INSERT INTO copies (about) VALUES (?)", (about,)).lastrowid
+            db.executemany(
+                "INSERT INTO files VALUES (?, ?, ?, ?, ?)",
+                (
+                    (number, rel.encode("utf-8", "surrogatepass"), r.size, r.mtime_ns,
+                     bytes.fromhex(r.sha256))
+                    for rel, r in copy.files.items()
+                ),
+            )  # fmt: skip
+        db.execute("DELETE FROM about")
+        db.execute("INSERT INTO about VALUES (?, ?)", (REGISTRY_SCHEMA, uuid.uuid4().hex))
+        db.execute("COMMIT")
+
+
+def _old_copies(path: Path) -> list[Copy]:
+    """The copies of `data.json`, the registry before the version 0.2.0."""
     data = json.loads(path.read_text(encoding="utf-8"))
-    if data.get("schema") != REGISTRY_SCHEMA:
+    if data.get("schema") != "data-registry/1":
         raise ScanError(f"{path}: unknown registry schema {data.get('schema')!r}")
-    copies = {}
-    for item in data["copies"]:
-        files = {k: FileRecord(**v) for k, v in item.pop("files").items()}
-        copy = Copy(**item, files=files)
-        copies[copy.key] = copy
-    return copies
+    return [
+        Copy(**{**item, "files": {k: FileRecord(**v) for k, v in item["files"].items()}})
+        for item in data["copies"]
+    ]
+
+
+def _lock(path: Path) -> FileLock:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return FileLock(str(path.with_name(path.name + ".lock")))
+
+
+def _move_old(path: Path) -> None:
+    """Write the registry from the `data.json` beside it, once. The old file stays."""
+    old = path.with_name(OLD_FILE)
+    if old == path or _is_there(path) or not old.is_file():
+        return
+    with _lock(path):
+        if not _is_there(path):  # another process may have been faster
+            _write_copies(path, _old_copies(old))
 
 
 class Registry:
-    """The local data registry: copies found by scans, in `<home>/data.json`."""
+    """The local data registry: copies found by scans, in `<home>/registry.sqlite`."""
 
     def __init__(self, path: Path | None = None) -> None:
         self.path = path if path is not None else home() / REGISTRY_FILE
         self.copies: dict[tuple[str, str, str, str], Copy] = {}
         self._files: dict[str, FileRecord] | None = None
-        if self.path.is_file():
-            stat = self.path.stat()
-            self.copies = dict(
-                _read_copies(self.path, stat.st_mtime_ns, stat.st_size, stat.st_ino)
-            )
+        try:
+            _move_old(self.path)
+        except (OSError, ScanError):  # a folder that cannot be written: read the old file
+            self.copies = {c.key: c for c in _old_copies(self.path.with_name(OLD_FILE))}
+        if _is_there(self.path):
+            with _open(self.path) as db:
+                schema, stamp = db.execute("SELECT schema, stamp FROM about").fetchone()
+            if schema != REGISTRY_SCHEMA:
+                raise ScanError(f"{self.path}: unknown registry schema {schema!r}")
+            self.copies = dict(_read_copies(self.path, stamp))
 
     def known(self, path: Path) -> FileRecord | None:
         """The record of a file of any copy, if its size and time did not change."""
@@ -177,8 +311,8 @@ class Registry:
         Two scans that run at the same time then do not lose each other's copies.
         """
         file = path if path is not None else home() / REGISTRY_FILE
-        file.parent.mkdir(parents=True, exist_ok=True)
-        with FileLock(str(file.with_name(file.name + ".lock"))):
+        _move_old(file)  # it takes the lock itself
+        with _lock(file):
             yield cls(file)
 
     def update(self, copies: list[Copy], roots: list[Path]) -> list[Copy]:
@@ -226,19 +360,9 @@ class Registry:
             return []
 
     def save(self) -> Path:
-        """Write the registry through a temporary file."""
+        """Write what changed since the registry was read, in one transaction."""
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        data = {
-            "schema": REGISTRY_SCHEMA,
-            "copies": [asdict(c) for c in sorted(self.copies.values(), key=lambda c: c.key)],
-        }
-        tmp = self.path.with_name(f".{self.path.name}.{uuid.uuid4().hex}.tmp")
-        try:
-            tmp.write_text(json.dumps(data, indent=2), encoding="utf-8", newline="\n")
-            os.replace(tmp, self.path)
-        except BaseException:
-            tmp.unlink(missing_ok=True)
-            raise
+        _write_copies(self.path, sorted(self.copies.values(), key=lambda c: c.key))
         return self.path
 
 
@@ -255,7 +379,8 @@ def check_copy(
     card: DatasetCard, key: str, variant: Variant, root: Path, registry: Registry | None = None
 ) -> Copy:
     """Check the files of one variant under `root`: missing, changed, extra, complete splits."""
-    copy = Copy(card.name, card.version, key, str(root))
+    files: dict[str, FileRecord] = {}
+    copy = Copy(card.name, card.version, key, str(root), files=files)
     if registry is not None:
         registry._index()  # built once, before the threads read it
 
@@ -269,7 +394,7 @@ def check_copy(
             if record is None:
                 copy.missing.append(rel)
                 continue
-            copy.files[rel] = record
+            files[rel] = record
             if record.sha256 != sha:
                 copy.changed.append(rel)
     bad = set(copy.missing) | set(copy.changed)
@@ -466,7 +591,7 @@ def verify_files(
             raise ScanError(f"{card.name}@{card.version}: {rel} is not a file of the card")
         path = Path(copy.root, rel)
         try:
-            stat = path.stat()
+            stat = os.stat(os.path.join(copy.root, rel))  # half the time of `path.stat()`
         except OSError:
             stat = None
         if stat is None or not S_ISREG(stat.st_mode):

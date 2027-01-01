@@ -28,7 +28,7 @@ A card of the older format 2 opens in the same way: `d.card.card` says which for
 | `benchmarks`, `folds(name)` | the official splits: `cls/cifar-10-official@v1` | the folds that are known here |
 | `make_folds`, `new_protocol`, `export` | no | yes |
 
-A dataset with several images per sample asks for `fields`. No function changes a split, each gives
+A dataset with several images or arrays per sample asks for `fields`. No function changes a split, each gives
 a new one, and `changed` says whether it still has the samples and labels of the card.
 
 | Function | What it gives |
@@ -73,7 +73,7 @@ p = d.new_protocol(
 )
 p.check()  # what is missing, [] when nothing is
 p.folds[0].train  # with the fields of the protocol only
-tysirai.evaluate("tysirai/mivolo-v1@v1", p)
+tysirai.evaluate("tysirai/MiVOLO-v2-Age@v1", p)
 p.save()  # now its name is known everywhere
 ```
 

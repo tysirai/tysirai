@@ -85,8 +85,10 @@ from safetensors.torch import load_file
 from tysirai.catalog.cards import ArraySpec
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
+from tysirai.core.node import has_files
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.data.arrays import ArrayError, read_array, read_rows
+from tysirai.data.broken import Place, broken, raise_named
 from tysirai.data.images import rgb
 from tysirai.devices import set_rng_states
 from tysirai.files import replace
@@ -478,7 +480,7 @@ def _train(
         if not (restoring and generation.is_file()):
 
             def first_row() -> Any:
-                few = rows[[0]][recipe.data.media]
+                few = _batch(rows, [0], recipe, array)[recipe.data.media]
                 images = _images(few, recipe, inner, input_name, [0], array=array)
                 return _to(images, accelerator.device)
 
@@ -1665,6 +1667,9 @@ def _model(
             )
     torch.manual_seed(recipe.seed)
     trained = Executor(model.graph, extra_outputs=recipe.read_outputs)  # new random weights
+    if kept := [name for name in trained.keys if has_files(trained.node(name))]:
+        # shortcut: a checkpoint holds tensors only; save the files there once one is trained
+        raise TrainingError(f"the nodes {kept} keep files of their own, which training cannot save")
     if recipe.init == "loaded":
         _copy_nodes(model.executor, trained)
     elif isinstance(recipe.init, Pretrained) and pretrained:
@@ -1744,12 +1749,15 @@ def _filter_targets(
 
     media, target = recipe.data.media, recipe.data.target
     if recipe.data.resize is not None:
-        frames = count(rows[0][media])
+        frames = count(_batch(rows, [0], recipe, array)[media][0])
         return rows.filter(lambda t: fits(t, frames), input_columns=target)
     named = ["sample_id"] if "sample_id" in rows.column_names else []
-    return rows.filter(
-        lambda t, v, *name: fits(t, count(v, *name)), input_columns=[target, media, *named]
-    )
+    try:
+        return rows.filter(
+            lambda t, v, *name: fits(t, count(v, *name)), input_columns=[target, media, *named]
+        )
+    except (OSError, ValueError, SyntaxError) as exc:  # what Pillow raises
+        raise_named(exc, rows, range(len(rows)), _place(recipe))
 
 
 def _single_input(model: GraphModel, objective: Objective | None = None) -> list[str]:
@@ -1809,9 +1817,8 @@ def _data(
     say: Callable[[str], None] | None = None,
 ) -> Any:
     """The rows of `splits`, joined; `say` gets how many rows each `ids` file keeps."""
-    from datasets import concatenate_datasets
-
     from tysirai.data.loaders import load_dataset
+    from tysirai.data.photos import joined
 
     parts = []
     for s in splits:
@@ -1825,7 +1832,7 @@ def _data(
                 say(f"{name} keeps {len(kept)} of the {len(rows)} rows of {s.dataset} {s.split}")
             rows = kept
         parts.append(rows)
-    return parts[0] if len(parts) == 1 else concatenate_datasets(parts)
+    return parts[0] if len(parts) == 1 else joined(parts)
 
 
 def _read_ids(recipe: Recipe, data: Any, val_data: Any) -> dict[str, bytes]:
@@ -2299,7 +2306,25 @@ def _worker_signals(_: int) -> None:
 
 def _batch(rows: Any, key: Any, recipe: Recipe, array: ArraySpec | None) -> Any:
     """`rows[key]`, with the arrays of a parquet column as NumPy arrays."""
-    return rows[key] if array is None else read_rows(rows, key, recipe.data.media)
+    try:
+        return rows[key] if array is None else read_rows(rows, key, recipe.data.media)
+    except Exception as exc:
+        raise_named(exc, rows, range(len(rows))[key] if isinstance(key, slice) else key,
+                    _place(recipe))  # fmt: skip
+
+
+def _place(recipe: Recipe) -> Place:
+    """The splits of the recipe, for the error of a sample that cannot be read."""
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError, find_card
+
+    places = []
+    for s in [*recipe.data.train, *recipe.data.val]:
+        try:
+            places.append(Place.of(find_card(s.dataset).card, s.split))
+        except (CatalogError, CatalogUnavailableError):  # rows given in code
+            places.append(Place(f"{s.dataset} {s.split}"))
+    return Place.any_of(places)
 
 
 def _images(
@@ -2341,7 +2366,7 @@ def _read_images(
     if rows is not None and recipe.data.augment is not None and recipe.data.augment.transforms:
         kept = None  # some draw for every frame (GaussianNoise): fewer frames, another draw
 
-    def tensor(v: Any, name: Any) -> torch.Tensor:
+    def tensor(at: int, v: Any, name: Any) -> torch.Tensor:
         if array is not None:  # before the tensors: rows in torch format hold stored values too
             try:
                 return read_array(v, array, str(name))
@@ -2350,10 +2375,14 @@ def _read_images(
         if isinstance(v, torch.Tensor):
             return v
         if isinstance(v, dict | bytes | bytearray):  # a clip read without decoding
-            return decode_video(v, kept)
+            try:
+                return decode_video(v, kept)
+            except Exception as exc:
+                broken(exc, name or None, at, _place(recipe))
         return pil_to_tensor(rgb(v, str(name)))
 
-    tensors = [tensor(*v) for v in zip(values, names or [""] * len(values), strict=True)]
+    at = rows if rows is not None else range(len(values))
+    tensors = [tensor(*v) for v in zip(at, values, names or [""] * len(values), strict=True)]
     if recipe.data.resize is not None:
         tensors = [resize(t, list(recipe.data.resize), antialias=True) for t in tensors]
     if rows is not None and recipe.data.augment is not None:

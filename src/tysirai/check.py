@@ -345,8 +345,10 @@ def check_evaluation(
     trust_code: bool = False,
     datasets: Sequence[str] | None = None,
     overrides: Mapping[str, Any] | None = None,
+    backend: str | None = None,
 ) -> list[Check]:
     """The checks of `tysirai evaluate NAME --protocol PROTOCOL`."""
+    from tysirai.api import load
     from tysirai.catalog.derived import trusting_code
     from tysirai.catalog.scanner import Registry
     from tysirai.eval import evaluator
@@ -377,7 +379,11 @@ def check_evaluation(
             )
         model = checks.make(
             "model",
-            lambda: evaluator.load_model(name, trust_code=trust_code, overrides=overrides),
+            lambda: (
+                evaluator.load_model(name, trust_code=trust_code, overrides=overrides)
+                if backend is None
+                else load(name, trust_code=trust_code, overrides=overrides, backend=backend)
+            ),
         )
         if model is not None:
             checks.ok("model", model.loaded_from or name)

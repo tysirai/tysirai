@@ -55,6 +55,7 @@ from tysirai.catalog.protocols import (
 from tysirai.catalog.scanner import LISTED, Copy, Registry, verify_files, verify_split
 from tysirai.catalog.selection import Selection, split_name, whole_id
 from tysirai.catalog.tiers import Found, find_card
+from tysirai.data.broken import hides_names
 
 if TYPE_CHECKING:
     from tysirai.eval.protocol import MadeField
@@ -396,21 +397,37 @@ def _group(card: DatasetCard, sample_id: str) -> str:
         raise DataNotFoundError(f"{card.name}: {exc}") from None
 
 
+def iter_rows(data: Any) -> Iterator[dict[str, Any]]:
+    """The rows of a table without media. They are read many at once: one by one, `datasets` takes
+    about eight times as long."""
+    for table in data.with_format("arrow").iter(10_000):
+        yield from table.to_pylist()
+
+
+def read_column(data: Any, name: str) -> list[Any]:
+    """A column without media, read as `iter_rows` does."""
+    return [row[name] for row in iter_rows(data.select_columns([name]))]
+
+
 def _choose(source: SplitSource, rule: Selection, registry: Registry) -> frozenset[str]:
     whole = _read_split(source, registry, rehash=False)
     if source.chosen is not None:  # a fold of the rows of parquet files
         fold = source.chosen
-        whole = whole.select([i for i, sid in enumerate(whole["sample_id"]) if sid in fold])
+        whole = whole.select(
+            [i for i, sid in enumerate(read_column(whole, "sample_id")) if sid in fold]
+        )
     data = _derived(_items(whole, rule.each, source.card), source, only=rule.where)
     if lost := sorted(set(rule.where) - set(data.column_names)):
         raise DataNotFoundError(f"{source.card.name}: this copy has no {lost}")
     taken: set[str] | None = None
     if rule.part is not None:  # before `where`, so the parts do not depend on it
         parts = _parts(source, whole, rule, only=rule.part)
-        taken = {i for i, p in zip(whole["sample_id"], parts, strict=True) if p == rule.part}
+        taken = {
+            i for i, p in zip(read_column(whole, "sample_id"), parts, strict=True) if p == rule.part
+        }
     ids = [
         str(row["sample_id"])
-        for row in data.select_columns(["sample_id", *rule.where])
+        for row in iter_rows(data.select_columns(["sample_id", *rule.where]))
         if rule.fits(row) and (taken is None or _whole(rule, row["sample_id"]) in taken)
     ]
     if not ids:
@@ -440,7 +457,7 @@ def _items(data: Any, each: Sequence[str], card: DatasetCard) -> Any:
     rows: list[int] = []
     items: dict[str, list[Any]] = {"sample_id": [], **{name: [] for name in each}}
     for i, (sample, *lists) in enumerate(
-        zip(data["sample_id"], *(data[name] for name in each), strict=True)
+        zip(*(read_column(data, name) for name in ("sample_id", *each)), strict=True)
     ):
         sizes = {len(values or ()) for values in lists}
         if len(sizes) > 1:
@@ -464,7 +481,10 @@ def contents(source: SplitSource, data: Any) -> list[str | None]:
     of the bytes in a parquet file. None for a sample without an image."""
     import datasets
 
-    card, ids = source.card, [_whole(source.selection, str(i)) for i in data["sample_id"]]
+    card, ids = (
+        source.card,
+        [_whole(source.selection, str(i)) for i in read_column(data, "sample_id")],
+    )
     form = card.variants[source.copy.variant].format
     if form == "image-folder":
         rule, split = card.samples.id, source.split
@@ -494,7 +514,10 @@ def _parts(
     source: SplitSource, data: Any, rule: Selection, only: str | None = None
 ) -> list[str | None]:
     """The part of each sample of `data`; says how many are left out, of the part `only`."""
-    groups = [_group(source.card, _whole(source.selection, str(i))) for i in data["sample_id"]]
+    groups = [
+        _group(source.card, _whole(source.selection, str(i)))
+        for i in read_column(data, "sample_id")
+    ]
     parts, lost = rule.divide(groups, contents(source, data))
     _say_lost({p: n for p, n in lost.items() if only in (None, p)}, source.card.name)
     return parts
@@ -746,7 +769,7 @@ def read_split(source: SplitSource, registry: Registry, *, rehash: bool = False)
     data = _read_split(source, registry, rehash=rehash)
     if source.chosen is not None:
         data = _items(data, source.selection.each if source.selection else (), source.card)
-        ids = data["sample_id"]
+        ids = read_column(data, "sample_id")
         data = data.select([i for i, sid in enumerate(ids) if str(sid) in source.chosen])
     data = _derived(data, source)  # after the selection: only its samples are made
     for name in sorted(source.needs & set(source.card.samples.arrays) & set(data.column_names)):
@@ -858,7 +881,7 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
     """A folder of images: one row per file of the split, the fields from the label reader."""
     import datasets
 
-    from tysirai.data.photos import Photo
+    from tysirai.data.photos import HiddenPhoto, Photo
 
     card, copy, split = source.card, source.copy, source.split
     variant = card.variants[copy.variant]
@@ -918,7 +941,7 @@ def _read_images(source: SplitSource, paths: list[Path]) -> Any:
     data = datasets.Dataset.from_dict(columns)
     for name, kind in card.media.items():
         if kind == "image" and name in names:
-            data = data.cast_column(name, Photo())
+            data = data.cast_column(name, HiddenPhoto() if hides_names(card) else Photo())
     return data.select_columns(["sample_id", *names])
 
 
@@ -927,7 +950,7 @@ def _read_records(source: SplitSource, paths: list[Path]) -> Any:
     of the split, checked like every other file, and so are the files of arrays and scans."""
     import datasets
 
-    from tysirai.data.photos import Photo
+    from tysirai.data.photos import HiddenPhoto, Photo
 
     card, copy, split = source.card, source.copy, source.split
     variant = card.variants[copy.variant]
@@ -961,7 +984,7 @@ def _read_records(source: SplitSource, paths: list[Path]) -> Any:
     data = datasets.Dataset.from_dict(columns)
     for name, kind in card.samples.media.items():
         if kind == "image" and name in variant.columns:
-            data = data.cast_column(name, Photo())
+            data = data.cast_column(name, HiddenPhoto() if hides_names(card) else Photo())
     return data.select_columns(["sample_id", *variant.columns, *more])
 
 
@@ -1070,7 +1093,7 @@ def _divide(loaded: list[tuple[Any, SplitSource]], rule: Selection) -> list[dict
     """The parts of each table; a file that several tables have is in one part only."""
     groups, same = [], []
     for data, source in loaded:
-        ids = (_whole(source.selection, str(i)) for i in data["sample_id"])
+        ids = (_whole(source.selection, str(i)) for i in read_column(data, "sample_id"))
         groups += [_group(source.card, i) for i in ids]
         same += contents(source, data)
     parts, lost = rule.divide(groups, same)
@@ -1148,6 +1171,8 @@ def _join(
 ) -> Any:  # fmt: skip
     import datasets
 
+    from tysirai.data.photos import joined
+
     names = [f"{card.name}@{card.version}" for card in cards]
     fields = list(dict.fromkeys(needs)) or [
         c for c in tables[0].column_names
@@ -1191,7 +1216,7 @@ def _join(
         for key, kind in casts.items():
             table = table.cast_column(key, kind)
         ready.append(table.add_column("dataset", [name] * len(table)))
-    return datasets.concatenate_datasets(ready)
+    return joined(ready)
 
 
 def _load(

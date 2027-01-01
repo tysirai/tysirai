@@ -40,6 +40,7 @@ from tysirai.core.model import (
     untrusted_errors,
     untrusted_types,
 )
+from tysirai.core.node import copy_node
 from tysirai.core.schema import GraphDocument, load_document
 from tysirai.core.schema.nodes import NodeSpec
 from tysirai.core.types import PortTypeError, Tensor, check_compatible
@@ -101,9 +102,8 @@ def compose(
         for inner in component.executor.keys:
             outer = f"{name}{SEP}{inner}"
             if outer in model.executor.keys:  # a node the stack does not use is not built
-                state = component.executor.node(inner).state_dict()
                 try:
-                    model.executor.node(outer).load_state_dict(state)
+                    copy_node(component.executor.node(inner), model.executor.node(outer))
                 except RuntimeError as exc:
                     if not doc.nodes[name].args:
                         raise
@@ -119,6 +119,9 @@ def compose(
         for name, component in components.items()
         if component.provenance is not None  # a local folder has none
     }
+    other = {n: c.backend for n, c in components.items() if c.backend != "torch"}
+    if other:  # part of the identity of a run
+        model.backend = ", ".join(f"{name}={other[name]}" for name in sorted(other))
     return model.eval() if components else model  # trained weights: ready to predict
 
 

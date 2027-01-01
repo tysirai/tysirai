@@ -29,8 +29,9 @@ from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
+from tysirai.data import audit
 from tysirai.data.dataset import Dataset, Split
-from tysirai.data.loaders import RemovedSamplesWarning
+from tysirai.data.loaders import RemovedSamplesWarning, iter_rows, read_column
 from tysirai.data.share import FolderDatasets, HuggingFaceDatasets
 from tysirai.eval.evaluator import evaluate
 from tysirai.eval.protocol import load_protocol, protocol_names
@@ -127,6 +128,21 @@ def test_formats_and_batches(toy: Dataset) -> None:
     loaded = torch.utils.data.DataLoader(s.with_format("torch"), batch_size=3)
     assert [len(b["age"]) for b in loaded] == [3, 3]
     assert s.to_hf() is s._data and s.with_format("numpy").to_hf()[0]["image"].shape == image.shape
+
+
+def test_rows_read_at_once_are_the_rows_one_by_one() -> None:
+    n = 10_001  # more than one block
+    data = datasets.Dataset.from_dict(
+        {
+            ID: [f"s{i}" for i in range(n)],
+            "number": [None if i % 7 == 0 else i / 3 for i in range(n)],
+            "many": [[i, i + 1][: i % 3] for i in range(n)],
+            "parts": [{"a": i, "b": "é"} for i in range(n)],
+        }
+    )
+    for table in (data, data.shuffle(seed=1), data.select([]), data.select(range(3, 50, 7))):
+        assert list(iter_rows(table)) == list(table)
+        assert read_column(table, "many") == list(table["many"])
 
 
 def test_shards_have_each_sample_once(toy: Dataset, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -624,6 +640,31 @@ def test_publish_to_hugging_face(mine: Dataset, monkeypatch: pytest.MonkeyPatch)
     with pytest.raises(HostError, match="is public"):
         mine.publish()
     assert HuggingFaceDatasets(hub).commit("me/pets", None) == "c" * 40
+
+
+@pytest.mark.parametrize("more", [{"val": 0.2}, {"repeats": 2}])
+def test_the_audit_takes_the_training_part_of_a_fold(
+    mine: Dataset, monkeypatch: pytest.MonkeyPatch, more: dict[str, Any]
+) -> None:
+    """The validation part and the parts of another repeat hold test samples of other folds."""
+    name = mine.make_folds("pets/4fold@v1", folds=4, **more)
+
+    def found() -> list[dict[str, Any]]:
+        findings: list[dict[str, Any]] = audit.audit("me/pets")["findings"]
+        return [f for f in findings if f["check"] == "identical_across_folds"]
+
+    monkeypatch.setattr(audit, "contents", lambda source, data: [*data["sample_id"]])
+    assert not found()
+    fold = mine.folds(name)[0]
+    copy, of = fold.test.ids[0], fold.train.ids[0]
+
+    def same(source: Any, data: Any) -> list[str | None]:
+        ids = data["sample_id"]
+        return ["x" if i in (copy, of) else i for i in ids]
+
+    monkeypatch.setattr(audit, "contents", same)
+    (one,) = found()
+    assert one["where"] == name and copy in one["examples"]
 
 
 # --- suites ---------------------------------------------------------------------------------

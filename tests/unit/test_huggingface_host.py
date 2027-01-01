@@ -275,6 +275,33 @@ def test_offline_uses_the_cache(
     assert host.fetch(resolved) == folder
 
 
+def test_only_the_wanted_files_are_downloaded_and_others_added_later(
+    host: HuggingFaceHost, hub: FakeHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import tysirai.hosts.huggingface as hfmod
+
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    resolved = host.resolve("tysirai/toy", "v1")
+    folder = host.fetch(resolved, ["config.json"])
+    assert not (folder / "sub").exists()
+    monkeypatch.setattr(hfmod.hf_constants, "HF_HUB_OFFLINE", True)
+    assert host.resolve("tysirai/toy").files == resolved.files
+    assert host.fetch(resolved, ["config.json"]) == folder
+    with pytest.raises(IntegrityError, match=r"sub/model.bin is missing in the cache"):
+        host.fetch(resolved)
+    assert (folder / "config.json").is_file()  # the failed fetch leaves the cache as it was
+    monkeypatch.setattr(hfmod.hf_constants, "HF_HUB_OFFLINE", False)
+    kept, downloads = (folder / "config.json").stat().st_ino, hub.downloads
+    assert host.fetch(resolved) == folder and hub.downloads == downloads + 1
+    assert (folder / "sub/model.bin").read_text(encoding="utf-8") == "weights"
+    assert (folder / "config.json").stat().st_ino == kept  # not downloaded again
+    (folder / "config.json").write_text("damaged", encoding="utf-8")
+    host.fetch(resolved, ["config.json"])
+    assert (folder / "config.json").read_text(encoding="utf-8") == '{"a": 1}'
+    with pytest.raises(IntegrityError, match="no files of the version"):
+        host.fetch(resolved, ["other.bin"])
+
+
 def _broken(author: str, limit: int) -> list[Any]:
     raise ValueError("the listing cannot be parsed")
 

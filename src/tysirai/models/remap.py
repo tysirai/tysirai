@@ -341,6 +341,7 @@ def rebuild(
     out: str | Path,
     trust_code: bool = False,
     max_bytes: int = MAX_PICKLE_BYTES,
+    backend: str | None = None,
 ) -> Path:
     """Produce `model.safetensors` of a `rebuild` model folder from its original checkpoints.
 
@@ -358,18 +359,23 @@ def rebuild(
     published repository), with `config.json` and `tysirai.json`, so `out` is a model folder
     that `GraphModel.from_pretrained` loads. Every file is staged first; when all are ready they
     replace the files of `out`, and if a replacement fails the previous files are put back.
-    Returns the path of the weights.
+    `backend` names the build, for a card with several. Returns the path of the weights.
     """
-    from tysirai.models.cards import CardError, check_card  # cards imports this module
+    from tysirai.models.cards import (  # cards imports this module
+        CardError,
+        build_folder,
+        check_card,
+    )
 
     if isinstance(checkpoints, str | Path):
         raise TypeError("checkpoints is a list of paths, one per source of the card with a url")
     folder, out = Path(folder), Path(out)
     if out.resolve() == folder.resolve() or folder.resolve() in out.resolve().parents:
         raise ValueError(f"{out}: write the weights outside the model folder")
-    card = check_card(folder, trust_code=trust_code)
-    spec = card.rebuild
-    if card.kind != "rebuild" or spec is None:
+    card = check_card(folder, trust_code=trust_code, partial=True, backend=backend)
+    build = card.build(backend)
+    spec, folder = build.rebuild, build_folder(folder, card, backend)
+    if build.kind != "rebuild" or spec is None:
         raise CardError([f"kind: {card.name}@{card.version} is not a rebuild model"])
     if spec.method != "remap" or spec.sources is None or spec.map is None:
         raise NotImplementedError(
@@ -380,9 +386,9 @@ def rebuild(
         raise RemapError([f"{len(checkpoints)} checkpoints given, the card lists {wanted} sources"])
     given = iter(checkpoints)
     paths = [Path(next(given)) if s.file is None else folder / s.file for s in spec.sources]
-    raw = {name: _read_checked(folder, name, card.files) for name in (CONFIG_NAME, META_NAME)}
+    raw = {name: _read_checked(folder, name, build.files) for name in (CONFIG_NAME, META_NAME)}
     wmap = WeightMap.parse(
-        load_yaml(_read_checked(folder, spec.map, card.files), spec.map, strict=False), spec.map
+        load_yaml(_read_checked(folder, spec.map, build.files), spec.map, strict=False), spec.map
     )
     originals = [read_limited(path, max_bytes) for path in paths]
     wrong = [

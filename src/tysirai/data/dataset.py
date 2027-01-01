@@ -48,12 +48,15 @@ from tysirai.catalog.protocols import (
 from tysirai.catalog.scanner import Registry
 from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import CatalogError, Found, catalog_dirs, find_card, own_root
+from tysirai.data.broken import Place, raise_named
 from tysirai.data.loaders import (
     DataNotFoundError,
     _group,
     _load_one,
     contents,
+    iter_rows,
     load_set,
+    read_column,
 )
 
 if TYPE_CHECKING:
@@ -135,7 +138,7 @@ class Split:
     @property
     def ids(self) -> list[str]:
         """The sample ids, without opening an image."""
-        return [str(i) for i in self._data[ID]]
+        return [str(i) for i in read_column(self._data, ID)]
 
     @property
     def _media(self) -> list[str]:
@@ -160,14 +163,22 @@ class Split:
         if isinstance(key, slice):
             rows = self.__getitems__(range(*key.indices(len(self))))
             return {name: [row[name] for row in rows] for name in (rows[0] if rows else ())}
-        return self._read(self._data[int(key)])
+        i = int(key)
+        return self._read(self._open(i + len(self) if i < 0 else i))
 
     def __getitems__(self, rows: Iterable[int]) -> list[Row]:
         """The samples of a batch, as a `DataLoader` of PyTorch asks for them."""
-        return [self._read(self._data[int(i)]) for i in rows]
+        return [self._read(self._open(int(i))) for i in rows]
 
     def __iter__(self) -> Iterator[Row]:
-        return (self._read(self._data[i]) for i in range(len(self)))
+        return (self._read(self._open(i)) for i in range(len(self)))
+
+    def _open(self, i: int) -> Row:
+        try:
+            row: Row = self._data[i]
+        except Exception as exc:
+            raise_named(exc, self._data, [i], Place.of(self.card, self.name))
+        return row
 
     def _read(self, row: Row) -> Row:
         for step in self._steps:
@@ -222,7 +233,7 @@ class Split:
             return [_group(self.card, i.partition("#")[0]) for i in self.ids]
         if name not in self.fields or name in self._media:
             raise ValueError(f"{name!r} is not a label of this split; it has {self.fields}")
-        values = [*self._data[name]]
+        values = read_column(self._data, name)
         if any(isinstance(v, list) for v in values):
             raise ValueError(f"{name!r} has a list per sample, so it makes no groups")
         return values
@@ -254,7 +265,7 @@ class Split:
     def _labels(self) -> Iterator[_Labels]:
         media = tuple(self._media)
         plain = self._data.select_columns([n for n in self._data.column_names if n not in media])
-        for row in plain:
+        for row in iter_rows(plain):
             labels = _Labels(row)
             labels.media = media
             yield labels
