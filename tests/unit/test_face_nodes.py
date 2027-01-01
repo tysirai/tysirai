@@ -4,6 +4,8 @@ missing face, and the all-faces versions (padding, detection and alignment of ev
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
 
 import numpy as np
 import pytest
@@ -159,8 +161,10 @@ def test_a_pinned_file_is_checked_before_it_is_cached(
 
     monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path))
     body = {"bytes": b"wrong"}
+    opener = SimpleNamespace(open=lambda url, timeout: io.BytesIO(body["bytes"]))
+    handlers: list[Any] = []
     monkeypatch.setattr(
-        pinned.urllib.request, "urlopen", lambda url, timeout: io.BytesIO(body["bytes"])
+        pinned.urllib.request, "build_opener", lambda *h: handlers.extend(h) or opener
     )
     good = hashlib.sha256(b"right").hexdigest()
     rev = "0" * 40
@@ -171,6 +175,7 @@ def test_a_pinned_file_is_checked_before_it_is_cached(
     assert target.read_bytes() == b"right"
     target.write_bytes(b"damaged")  # a damaged entry is downloaded again
     assert pinned.fetch_pinned("a/b", rev, "f.bin", good).read_bytes() == b"right"
+    assert set(handlers) == {pinned._HttpsOnly}  # a redirect stays on https
 
 
 def test_a_busy_server_is_asked_again(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -190,7 +195,8 @@ def test_a_busy_server_is_asked_again(tmp_path: Path, monkeypatch: pytest.Monkey
             raise urllib.error.HTTPError(url, answer, "busy", {}, None)  # type: ignore[arg-type]
         return io.BytesIO(answer)
 
-    monkeypatch.setattr(pinned.urllib.request, "urlopen", urlopen)
+    opener = SimpleNamespace(open=urlopen)
+    monkeypatch.setattr(pinned.urllib.request, "build_opener", lambda *handlers: opener)
     good = hashlib.sha256(b"right").hexdigest()
     assert pinned.fetch_pinned("a/b", "0" * 40, "f.bin", good).read_bytes() == b"right"
     answers[:] = [404]  # a missing file is not asked again

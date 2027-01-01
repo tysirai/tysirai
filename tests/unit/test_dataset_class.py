@@ -667,6 +667,53 @@ def test_a_published_card_of_a_stranger(mine: Dataset, tmp_path: Path) -> None:
         fetch_card("you/pets@v1", host=FolderDatasets(tmp_path / "shared"))
 
 
+def test_an_old_card_stays_until_the_new_one_is_in_place(
+    mine: Dataset, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.data import share
+    from tysirai.hosts.pinned import no_downloads
+
+    mine.publish(to=tmp_path / "shared")
+    host = FolderDatasets(tmp_path / "shared")
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home2"))
+    old = share.fetch_card("me/pets@v1", host=host).catalog
+    real = share.replace
+
+    def refused(source: Path, target: Path) -> None:
+        if Path(source).name == "catalog":  # a virus scanner has a file of the new card open
+            raise PermissionError("in use")
+        real(source, target)
+
+    monkeypatch.setattr(share, "replace", refused)
+    with pytest.raises(PermissionError, match="in use"):
+        share.fetch_card("me/pets@v1", host=host)
+    assert (old / "pets" / "card.yaml").is_file()
+    assert [p.name for p in old.parent.iterdir()] == [old.name]  # and no draft
+    monkeypatch.setattr(share, "replace", real)
+    assert share.fetch_card("me/pets@v1", host=host).catalog == old
+    with no_downloads(), pytest.raises(HostError, match="this check downloads nothing"):
+        share.fetch_card("me/pets@v1", host=host)
+
+
+def test_a_data_file_with_other_content_is_not_kept(
+    mine: Dataset, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    folder = Path(mine.publish(to=tmp_path / "shared", data=True))
+    assert mine.card.listed is not None
+    rel = min(mine.card.listed.names.values())
+    good = (folder / rel).read_bytes()
+    (folder / rel).unlink()  # it can be a link to the file of the user
+    (folder / rel).write_bytes(bytes(len(good)))  # the same size
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home2"))
+    to = tmp_path / "copy"
+    with pytest.raises(HostError, match="is not the file of the card"):
+        tysirai.open_dataset("me/pets@v1", download=True, source=tmp_path / "shared", to=to)
+    assert not (to / rel).exists()
+    (folder / rel).write_bytes(good)  # the next call gets it
+    d = tysirai.open_dataset("me/pets@v1", download=True, source=tmp_path / "shared", to=to)
+    assert len(d.split("train")) and (to / rel).read_bytes() == good
+
+
 class FakeHub:
     """The part of `HfApi` that is used, with one repository."""
 

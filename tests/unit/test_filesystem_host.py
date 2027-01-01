@@ -389,3 +389,24 @@ def test_a_publish_waits_for_a_program_that_reads_a_new_file(tmp_path: Path) -> 
     host._write_manifest = read_by_another  # type: ignore[method-assign]
     host.publish(model, "lab/Net", "v1")
     assert host.versions("lab/Net") == ["v1"]
+
+
+def test_a_check_copies_nothing_from_a_remote_host(tmp_path: Path) -> None:
+    from tysirai.hosts.pinned import no_downloads
+
+    host = FilesystemHost("far", f"memory://far-{uuid.uuid4().hex}", cache=tmp_path / "cache")
+    host.publish(make_folder(tmp_path / "a"), "lab/toy", "v1")
+    with no_downloads():
+        resolved = host.resolve("lab/toy")
+        rel = next(iter(resolved.files))
+        for read in (lambda: host.fetch(resolved), lambda: host.read_file(resolved, rel)):
+            with pytest.raises(HostError, match="this check downloads nothing"):
+                read()
+    folder = host.fetch(resolved)
+    with no_downloads():  # what is in the cache is read
+        assert host.fetch(resolved) == folder
+        assert host.read_file(resolved, rel) == (folder / rel).read_bytes()
+        (folder / rel).write_bytes(b"damaged")
+        with pytest.raises(HostError, match="this check downloads nothing"):
+            host.fetch(resolved)
+        assert (folder / rel).read_bytes() == b"damaged"  # nothing is removed

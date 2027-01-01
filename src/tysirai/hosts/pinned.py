@@ -31,7 +31,7 @@ from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import IntegrityError, check_relative
 from tysirai.hosts.names import redact
 
-__all__ = ["fetch_hub", "fetch_pinned", "fetch_url", "no_downloads"]
+__all__ = ["fetch_hub", "fetch_pinned", "fetch_url", "no_downloads", "refuse_offline"]
 
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -65,7 +65,8 @@ def offline_note() -> str:
     return f"; {why}, so only the cached versions are seen"
 
 
-def _refuse_offline(name: str) -> None:
+def refuse_offline(name: str) -> None:
+    """Raise `HostError` inside `no_downloads`: `name` would be downloaded."""
     if _offline:
         raise HostError(f"{name} is not in the cache, and this check downloads nothing")
 
@@ -84,17 +85,39 @@ class _HttpsOnly(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-def _download(url: str, attempts: int = 3) -> bytes:
-    """The body at `url`; a busy server (HTTP 429 or 5xx) is asked again after 2 s, then 4 s."""
+def _open(url: str, attempts: int = 3) -> Any:
+    """The answer of `url`; a busy server (HTTP 429 or 5xx) is asked again after 2 s, then 4 s."""
+    opener = urllib.request.build_opener(_HttpsOnly)
     for attempt in range(attempts):
         try:
-            with urllib.request.urlopen(url, timeout=60) as response:
-                return response.read()
+            return opener.open(url, timeout=60)
         except urllib.error.HTTPError as exc:
             if attempt == attempts - 1 or not (exc.code == 429 or exc.code >= 500):
                 raise
         time.sleep(2 ** (attempt + 1))
     raise AssertionError("unreachable")
+
+
+def _save(url: str, target: Path, sha256: str, name: str) -> Path:
+    """Put the file at `url` in place as `target`, in one step. It is streamed and hashed on the
+    way, up to 64 GiB; redirects stay on `https`."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
+    digest, size = hashlib.sha256(), 0
+    try:
+        with _open(url) as response, tmp.open("wb") as out:
+            while chunk := response.read(2**20):
+                size += len(chunk)
+                if size > _MAX_URL_BYTES:
+                    raise ValueError(f"{url} is larger than {_MAX_URL_BYTES} bytes")
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != sha256:
+            raise ValueError(f"{name} does not match its SHA-256")
+        replace(tmp, target)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return target
 
 
 def _digest(path: Path) -> str:
@@ -119,18 +142,9 @@ def fetch_pinned(repository: str, revision: str, path: str, sha256: str) -> Path
     target = cache_dir() / "external" / repository / revision / path
     if target.is_file() and _digest(target) == sha256:
         return target
-    _refuse_offline(f"{repository}/{path}")
+    refuse_offline(f"{repository}/{path}")
     url = f"https://github.com/{repository}/raw/{revision}/{path}"
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
-    try:
-        tmp.write_bytes(_download(url))
-        if _digest(tmp) != sha256:
-            raise ValueError(f"{repository}@{revision}/{path} does not match its SHA-256")
-        replace(tmp, target)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return target
+    return _save(url, target, sha256, f"{repository}@{revision}/{path}")
 
 
 def fetch_url(url: str, sha256: str) -> Path:
@@ -153,25 +167,8 @@ def fetch_url(url: str, sha256: str) -> Path:
     target = cache_dir() / "external" / "url" / sha256 / name
     if target.is_file() and _digest(target) == sha256:
         return target
-    _refuse_offline(url)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    tmp = target.with_name(f".{target.name}.{uuid.uuid4().hex}.tmp")
-    digest, size = hashlib.sha256(), 0
-    try:
-        opener = urllib.request.build_opener(_HttpsOnly)
-        with opener.open(url, timeout=60) as response, tmp.open("wb") as out:
-            while chunk := response.read(2**20):
-                size += len(chunk)
-                if size > _MAX_URL_BYTES:
-                    raise ValueError(f"{url} is larger than {_MAX_URL_BYTES} bytes")
-                digest.update(chunk)
-                out.write(chunk)
-        if digest.hexdigest() != sha256:
-            raise ValueError(f"{url} does not match its SHA-256")
-        replace(tmp, target)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return target
+    refuse_offline(url)
+    return _save(url, target, sha256, url)
 
 
 def fetch_hub(repository: str, revision: str, path: str, sha256: str) -> Path:
