@@ -13,6 +13,7 @@ Built on: timm, huggingface_hub (through `tysirai.hosts.pinned`), torch.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from typing import Any, ClassVar
 
 import torch
@@ -122,6 +123,22 @@ class HubEncoder(Node):
 
         path = fetch_hub(self.model_id, self.revision, self.file, self.sha256)
         return load_checkpoint(path, max_bytes=MAX_BIN)
+
+    def original(self) -> dict[str, torch.Tensor]:
+        """The tensors of the pinned file as it has them, under their names in it."""
+        from tysirai.hosts.pinned import fetch_hub
+        from tysirai.models.safety import load_checkpoint
+
+        path = fetch_hub(self.model_id, self.revision, self.file, self.sha256)
+        return load_checkpoint(path, max_bytes=MAX_BIN)
+
+    def changes(
+        self, original: dict[str, torch.Tensor]
+    ) -> dict[str, tuple[str, Callable[[torch.Tensor], torch.Tensor]]]:
+        """The tensors of the network that `build` computes from one of the file: the name in the
+        network, the name in the file and the function. A tensor with another name or dtype is
+        none of them."""
+        return {}
 
     def load(self) -> torch.nn.Module:
         """The network with the pinned weights, built once, on the node's device."""

@@ -126,6 +126,14 @@ pack, whose cards name their scorer (decision 62, item 12)."""
 Metric = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*(@[a-z0-9_.]+)?$")]
 
 
+def scores_missing(family: str, metric: str) -> bool:
+    """Whether a sample without an answer is in the value of the metric, so that its weight in an
+    average is the number of all samples (#717)."""
+    from tysirai.eval.metrics.card import card_for
+
+    return card_for(family, metric).missing in ("wrong", "worst", "lowest")
+
+
 def pack_card(family: str, name: str) -> MetricCard | None:
     """The card of a pack metric `name` of `family`, if one names a scorer."""
     try:
@@ -1054,10 +1062,9 @@ class Protocol(_Strict):
 
         Of the folds of a dataset, `<metric>_std` is the standard deviation over them (with
         `n - 1`). With `folds: pooled`, the values are `pooled`, the scores of `pooled_scores`."""
-        from tysirai.eval.metrics.card import card_for
 
         def weight(score: Any, metric: str) -> int:
-            if card_for(self.family, metric).missing in ("wrong", "worst", "lowest"):
+            if scores_missing(self.family, metric):
                 return int(getattr(score, "total", score.n))
             return int(score.n)
 

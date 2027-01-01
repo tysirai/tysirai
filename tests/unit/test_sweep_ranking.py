@@ -149,6 +149,7 @@ def test_without_select_there_is_a_reason_and_no_ranking(tmp_path: Path) -> None
         ("data.val.0.split", ["val", "dev"]),
         ("select.metric", ["accuracy", "f1_macro"]),
         ("data.target", ["text", "other"]),
+        ("data.val_limit", [3, 5]),
     ],
 )
 def test_scores_of_different_validations_are_not_ranked(

@@ -230,6 +230,7 @@ def _comparable(recipes: Sequence[Recipe]) -> str | None:
         "select.metric": lambda r: r.select and r.select.metric,
         "select.mode": lambda r: r.select and r.select.mode,
         "data.val": lambda r: r.data.val,
+        "data.val_limit": lambda r: r.data.val_limit,
         "data.target": lambda r: r.data.target,
         # the column by which the `ids` files of `data.val` select their rows
         "data.id": lambda r: r.data.id if any(s.ids for s in r.data.val) else None,

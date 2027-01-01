@@ -162,6 +162,7 @@ def join_folds(
             for data in by_fold[e.name].record["identity"]["data"]
             if data["name"] == e.name
         ],
+        "limit": None,
         "tysirai": __version__,
     }  # fmt: skip
     records = {e.name: by_fold[e.name].predictions(e.name) for e in protocol.datasets}

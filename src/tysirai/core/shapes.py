@@ -105,7 +105,9 @@ def _walk(
             if name in parts:
                 outputs, note = _module(parts[name], dict(given))
             else:
-                outputs, note = _dry_run(spec.type, json.dumps(spec.args), given, ports)
+                outputs, note = _dry_run(
+                    spec.type, json.dumps(spec.args, sort_keys=True), given, ports
+                )
             known |= {f"{name}:{port}": value for port, value in outputs.items()}
             shapes = {port: list(shape[1:]) for port, (shape, _) in outputs.items()}
             dtypes = {port: dtype for port, (_, dtype) in outputs.items()}

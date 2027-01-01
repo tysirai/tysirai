@@ -31,7 +31,7 @@ from tysirai.catalog.source import core_root
 from tysirai.catalog.tiers import catalog_dirs
 from tysirai.core.schema import load_yaml
 from tysirai.eval.metrics.card import card_for
-from tysirai.eval.protocol import Protocol, ProtocolError, load_protocol
+from tysirai.eval.protocol import Protocol, ProtocolError, load_protocol, scores_missing
 from tysirai.hosts.names import RefError, check_version
 from tysirai.runs.store import Run
 
@@ -126,6 +126,13 @@ def _shared(suite: Suite, protocols: dict[str, Protocol]) -> list[str]:
     return suite.metrics or same
 
 
+def _size(protocol: Protocol, metric: str, run: Run) -> int:
+    """The samples that the value of the metric is about: all, when a missing answer is in it."""
+    every = scores_missing(protocol.family, metric)
+    found = run.metrics["datasets"].values()
+    return sum(int(d.get("total", d["n"]) if every else d["n"]) for d in found)
+
+
 def evaluate_suite(model: Any, suite: Suite | str, **options: Any) -> SuiteResult:
     """Evaluate a model on each protocol of a suite, and average. `options` are those of
     `tysirai.evaluate`; a run that exists is used again. Every protocol is read before the first
@@ -148,7 +155,6 @@ def evaluate_suite(model: Any, suite: Suite | str, **options: Any) -> SuiteResul
         assert run is not None  # None is for a shard
         runs[name] = run
     scores: dict[str, dict[str, float | None]] = {}
-    sizes: dict[str, int] = {}
     for name, run in runs.items():
         averages = run.metrics["averages"]
         if len(averages) != 1:
@@ -158,11 +164,12 @@ def evaluate_suite(model: Any, suite: Suite | str, **options: Any) -> SuiteResul
             )
         (values,) = averages.values()
         scores[name] = {m: values[m] for m in metrics}
-        sizes[name] = sum(int(d["n"]) for d in run.metrics["datasets"].values())
     average: dict[str, float | None] = {}
     for m in metrics:
-        weights = sizes if suite.average == "weighted" else dict.fromkeys(runs, 1)
-        per = [(scores[name][m], weights[name]) for name in runs]
+        per = [
+            (scores[name][m], _size(protocols[name], m, run) if suite.average == "weighted" else 1)
+            for name, run in runs.items()
+        ]
         total = sum(n for _, n in per)
         average[m] = (
             None if total == 0 or any(v is None for v, _ in per)

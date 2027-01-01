@@ -12,7 +12,7 @@ from tysirai.core.executor import Executor
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
-from tysirai.core.types import Port, Tensor
+from tysirai.core.types import Port, Tensor, register_unit
 from tysirai.nodes.glue import Merge
 from tysirai.runtime.stream import StreamExecutor
 
@@ -165,3 +165,45 @@ def test_rows_given_as_a_graph_input_keep_their_items() -> None:
     }
     with pytest.raises(ValueError, match="carries rows of a split"):
         StreamExecutor(Graph.build(doc))
+
+
+def test_a_package_registers_its_own_unit() -> None:
+    from tysirai.core.graph import register_input_type
+
+    unit = register_unit("splittest-object")
+    rows = type("ObjectRows", (Rows,), {"unit": unit, "__module__": __name__})
+    register_node("splittest.ObjectRows@1")(rows)
+    doc = document()
+    split = next(node for node in doc["nodes"].values() if node["type"] == "splittest.Rows@1")
+    split["type"] = "splittest.ObjectRows@1"
+    graph = Graph.build(doc)
+    assert graph.units["double"] == unit and graph.units["merge"] is None
+    x = torch.tensor([[1.0, 2.0, 0.0, 0.0], [3.0, 4.0, 5.0, 6.0]])
+    assert torch.equal(
+        Executor(graph)(x=x)["out"].nan_to_num(),
+        Executor(Graph.build(document()))(x=x)["out"].nan_to_num(),
+    )
+
+    port = Tensor("B", "D", semantic="features")
+    register_input_type("splittest_objects", port, unit=unit)
+    register_input_type("splittest_objects", port, unit=unit)  # the same again: no change
+    with pytest.raises(ValueError, match=r"'splittest_objects' is registered .*'splittest-object'"):
+        register_input_type("splittest_objects", port, unit="face")
+    with pytest.raises(ValueError, match="'image' is registered"):
+        register_input_type("image", port)
+    doc["inputs"]["objects"] = "splittest_objects"
+    doc["nodes"]["merge"]["inputs"]["values"] = "objects"  # rows of the same unit
+    Graph.build(doc)
+
+
+def test_a_type_of_a_package_that_is_not_installed_is_named() -> None:
+    doc = document()
+    doc["inputs"]["objects"] = "otherpackage_objects"
+    split = next(node for node in doc["nodes"].values() if node["type"] == "splittest.Rows@1")
+    split["type"] = "otherpackage.Rows@1"
+    with pytest.raises(GraphError) as error:
+        Graph.build(doc)
+    text = str(error.value)
+    assert "unknown input type 'otherpackage_objects'" in text
+    assert "unknown node type 'otherpackage.Rows@1'" in text
+    assert text.count("known when that package is installed") == 2
