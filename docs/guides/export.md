@@ -13,6 +13,8 @@ tysirai export tysirai/CRNN-STR@v1 --to tflite     # into CRNN-STR-v1-tflite/
 
 The folder gets `model.onnx` (and `model.tflite`) and `tysirai-export.json`.
 
+To build the network again in another framework by hand, `--to layers` writes [every operation of it](../reference/layers.md).
+
 ## 1. What is exported
 
 A graph is more than a network: it resizes and normalizes the images before the network, and decodes its outputs after it (CTC or attention decoding to text, for example). The export takes the part in between, the one that runs as tensors from end to end:
@@ -147,7 +149,7 @@ For the CRNN, the predictions are compared as text, before the normalization of 
 ## 7. Without a local install
 
 1. **GitHub workflow.** In the repository, open Actions, then "Export a model", then "Run workflow". Give the pinned model name and the format. The workflow runs `tysirai export` on a GitHub runner (CPU) and keeps the folder (the files and `tysirai-export.json`) as an artifact of the run, named after the model and the format. An export that fails the check fails the run and keeps nothing.
-2. **MCP tool.** `tysirai mcp --root FOLDER --allow-export` offers an `export` tool to agents ([MCP server](mcp.md)): `model` (pinned) and `to` (`onnx` or `tflite`). It runs the same export in the background and writes the folder to `exports/<job>/` under the first root; `run_status` gives its progress and, when done, the manifest.
+2. **MCP tool.** `tysirai mcp --root FOLDER --allow-export` offers an `export` tool to agents ([MCP server](mcp.md)): `model` (pinned) and `to` (`onnx`, `tflite` or `layers`). It runs the same export in the background and writes the folder to `exports/<job>/` under the first root; `run_status` gives its progress and, when done, the manifest.
 
 ## 8. A demo in the browser
 

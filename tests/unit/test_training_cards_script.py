@@ -47,6 +47,15 @@ def test_a_run_that_stopped_early_is_refused(tmp_path: Path) -> None:
         training_cards.record(_run(tmp_path, 3), "org/m", "v1", "recipes/r.yaml", "a" * 40)
 
 
+def test_a_run_ended_by_its_recipe_is_complete(tmp_path: Path) -> None:
+    run = _run(tmp_path, 3)
+    train = json.loads((run / "train.json").read_text())
+    early = {"step": 3, "of": 4, "reason": "patience"}
+    (run / "train.json").write_text(json.dumps({**train, "steps": 3, "stopped_early": early}))
+    doc = training_cards.record(run, "org/m", "v1", "recipes/r.yaml", "a" * 40)
+    assert doc["stopped_early"] == early and doc["loss"]["final"] == pytest.approx(1 / 3)
+
+
 def test_an_epoch_run_is_checked_against_the_steps_it_ran(tmp_path: Path) -> None:
     run = _run(tmp_path, 4)
     (run / "recipe.json").write_text(json.dumps({"recipe": "recipe/1", "steps": None, "epochs": 2}))

@@ -12,7 +12,7 @@ import torch
 
 from tysirai.core import executor
 from tysirai.core.compat.dtr import weight_map
-from tysirai.core.executor import RESERVED, ExecutionError, Executor
+from tysirai.core.executor import RESERVED, ExecutionError, Executor, _check_values
 from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
@@ -278,6 +278,37 @@ def test_the_port_check_names_the_node_and_the_port() -> None:
     model.executor.check_ports = True
     with pytest.raises(ExecutionError, match=r"node 's' \(test.Scale@1\): input 'x'"):
         model(x=torch.zeros(2, 4, 4))
+
+
+def test_the_inputs_go_to_the_device_of_what_a_node_holds() -> None:
+    # `meta` stands for a second device: the test needs no GPU
+    norm = {"type": "torch.nn.BatchNorm1d", "args": {"num_features": 2, "affine": False}}
+    ex = Executor(
+        Graph.build(doc({"y": "n:out"}, {"n": {**norm, "inputs": {"x": "x"}}}), part=True)
+    )
+    ex.place({"n": "cpu"})
+    ex.to("meta")  # buffers and no parameters
+    assert ex(x=torch.ones(3, 2))["y"].device.type == "meta"
+
+    nodes = {
+        "act": {"type": "torch.nn.ReLU", "inputs": {"x": "x"}},
+        "proj": {"type": "torch.nn.Linear", "args": {"in_features": 2, "out_features": 2},
+                 "inputs": {"x": "act:out"}},
+    }  # fmt: skip
+    ex = Executor(Graph.build(doc({"y": "proj:out"}, nodes), part=True))
+    ex.to("meta")
+    ex.place({"act": "cpu"})  # a placed node before one that is not placed, and no default
+    assert ex(x=torch.ones(3, 2))["y"].device.type == "meta"
+
+
+def test_uint8_is_no_index() -> None:
+    port = {"p": Tensor("B", dtype="int64")}
+    for dtype in (torch.int64, torch.int32):
+        _check_values("n", "test", "input", port, {"p": torch.zeros(2, dtype=dtype)})
+    with pytest.raises(ExecutionError, match="uint8"):
+        _check_values("n", "test", "input", port, {"p": torch.zeros(2, dtype=torch.uint8)})
+    half = {"p": torch.zeros(2, dtype=torch.float16)}
+    _check_values("n", "test", "input", {"p": Tensor("B", dtype="float32")}, half)
 
 
 def test_the_names_of_the_weights_do_not_depend_on_torch(

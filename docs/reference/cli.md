@@ -14,7 +14,7 @@ command. Exit codes: 0 success, 1 invalid graph or model, 2 usage error.
 | `tysirai doctor [STACK]` | Check the machine and a stack before a run (device, packages, weights, a dry run with the time per node, input and output); print a fix for each problem. Without a stack, the machine and the versions only, for a bug report. | [Pipelines](../guides/pipelines.md) |
 | `tysirai models get NAME` | Download a model into the local cache; print its folder and resolved version. | [Using a published model](../start/using-models.md) |
 | `tysirai models check NAME` | Run a model on its fidelity set; exit with 1 and list the outputs that differ. | [Fidelity sets](fidelity.md) |
-| `tysirai export NAME` | Export the network of a model to ONNX or TensorFlow Lite (`--to tflite`) and check it on the fidelity set; `--precision fp16` or `int8` for a smaller ONNX file (needs the `onnx` or `tflite` extra). | [Exporting a model](../guides/export.md) |
+| `tysirai export NAME` | Export the network of a model to ONNX or TensorFlow Lite (`--to tflite`) and check it on the fidelity set; `--precision fp16` or `int8` for a smaller ONNX file (needs the `onnx` or `tflite` extra). `--to layers` writes the [list of every operation](layers.md), `--blocks` also the outputs after each block. | [Exporting a model](../guides/export.md) |
 | `tysirai models rebuild NAME --original FILE` | Make the weights of a rebuild model from its original files. | [Rebuild repositories](../guides/rebuild.md) |
 
 ## 2. Data, evaluation and training

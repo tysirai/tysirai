@@ -429,7 +429,8 @@ def test_export_writes_under_the_first_root_then_run_status_reads_it(
         kwargs["say"]("checking the ONNX file on the fidelity set")
         out.mkdir(parents=True)
         (out / "model.onnx").write_bytes(b"x")
-        return exporting.ExportResult(out, out / "model.onnx", {"format": "onnx"})
+        manifest = {"format": kwargs["to"], "operations": [{}] * 500}
+        return exporting.ExportResult(out, out / "model.onnx", manifest)
 
     monkeypatch.setattr(exporting, "export", export)
     with pytest.raises(ToolError, match="--allow-export"):
@@ -447,7 +448,7 @@ def test_export_writes_under_the_first_root_then_run_status_reads_it(
         tools.evaluate(model_name(root), "str/benchmark@v1")  # export does not open evaluate
 
     done = _finished(tools, tools.export(model_name(root))["job"])
-    assert done["state"] == "done" and done["manifest"] == {"format": "onnx"}
+    assert done["state"] == "done" and done["manifest"] == {"format": "onnx"}  # no operations
     assert Path(done["file"]).parent == root.resolve() / "exports" / done["job"]
     assert done["progress"] == ["checking the ONNX file on the fidelity set"]
     assert calls[0]["trust_code"] is False and calls[0]["to"] == "onnx"
