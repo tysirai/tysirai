@@ -44,7 +44,7 @@ print(out["text"], out["cut"])
 ```
 
 The dtype is that of the repository, and an answer has at most 128 tokens; `cut` marks an answer that
-reached them. A repository without a chat template needs a graph with its own `input_mode`. Such a
+reached this limit before it ended. A repository without a chat template needs a graph with its own `input_mode`. Such a
 model is saved without its weights only, and one from a local folder is not saved.
 
 ## 2. Nodes
@@ -69,7 +69,7 @@ model is saved without its weights only, and one from a local folder is not save
     - `max_batch` splits a batch into chunks of at most that many conversations, in order. It bounds the memory; since the composition of a batch can change the numerics, it is part of the graph.
     - `device_map` places the model over all visible GPUs with `transformers` (through `accelerate`), for a model too large for one GPU; the device the graph was moved to is then ignored, and the model is never moved. Left out, nothing changes: the graph and its hash stay the same.
     - A pre-quantized repository, such as `Qwen/Qwen3-VL-32B-Instruct-FP8`, loads quantized, as its configuration at the pinned commit says; `dtype` is then the dtype of the layers left unquantized.
-    - `vlm.External@3` is `vlm.External@2` with the files fetched by TysirAI: the SHA-256 of the weights, the tokenizer and the chat template are in the graph, and a changed file is refused. It refuses a processor that pads a batch on another side than `padding_side`, since its answers in a batch would be wrong. `tysirai.load` of a repository makes this node (Section 1.1).
+    - `vlm.External@3` is `vlm.External@2` with the files fetched by TysirAI: the SHA-256 of the weights, the tokenizer and the chat template are in the graph, and a changed file is refused. For a decoder-only model with a text prompt, it refuses a processor that pads a batch on another side than `padding_side`, since its answers in a batch would be wrong. `tysirai.load` of a repository makes this node (Section 1.1).
 3. The weights are loaded on the first call, on the device the graph was moved to. They are not part of the graph's state dict: the repository and the commit identify them. Complexity reports still count their parameters and bytes.
 4. `str.WordParser` turns an answer into one word:
     - `strip`: the answer without the surrounding white space; the protocol's normalization does the rest.

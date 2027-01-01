@@ -3,6 +3,7 @@ words: no network and no download."""
 
 from __future__ import annotations
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Any
@@ -125,6 +126,21 @@ def test_a_question_for_each_image(hub: FakeHub, library: dict[str, Any], tmp_pa
     assert again(images=IMAGES, questions=["what is it ?", "why"])["text"] == out["text"]
     with pytest.raises(ValueError, match="saved without its weights"):
         model.save_pretrained(tmp_path / "full", full=True)
+
+
+def test_a_vocabulary_that_is_not_json_is_part_of_the_graph(
+    hub: FakeHub, library: dict[str, Any], tmp_path: Path
+) -> None:
+    files = hub.commits[NEW]
+    del files["tokenizer.json"]
+    files["tokenizer.model"] = b"pieces"
+    folder = tmp_path / "local"
+    folder.mkdir()
+    for name, data in files.items():
+        (folder / name).write_bytes(data)
+    for name in (f"lab/Model@{NEW}", f"file://{folder.as_posix()}"):
+        found = tysirai.load(name).document.nodes["model"].args["source"]["files"]
+        assert found["tokenizer.model"] == hashlib.sha256(b"pieces").hexdigest()
 
 
 def test_a_changed_template_is_refused(hub: FakeHub, library: dict[str, Any]) -> None:

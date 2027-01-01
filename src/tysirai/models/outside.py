@@ -124,7 +124,8 @@ def write_draft(folder: Path, about: Mapping[str, Any]) -> Path:
 
 
 ANSWER = 128
-"""Tokens of an answer at most; the output `cut` marks an answer that reached them."""
+"""Tokens of an answer at most; the output `cut` marks one that reached them before it
+ended."""
 
 
 def _has_template(folder: Path) -> bool:
