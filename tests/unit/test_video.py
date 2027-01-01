@@ -156,13 +156,13 @@ def test_a_parquet_video_column_is_read_without_decoding(
 def test_the_evaluator_decodes_a_clip_read_without_decoding() -> None:
     from PIL import Image
 
-    from tysirai.eval.evaluator import _to_tensor
+    from tysirai.eval.evaluator import to_tensor
 
     data = clip(13, 32, 32)
     want = decode_video(data)
-    assert _to_tensor({"bytes": data, "path": None}).equal(want)  # a row of a video column
-    assert _to_tensor(data).equal(want)
-    image = _to_tensor(Image.new("L", (5, 4), 7))  # an image is still converted to RGB
+    assert to_tensor({"bytes": data, "path": None}).equal(want)  # a row of a video column
+    assert to_tensor(data).equal(want)
+    image = to_tensor(Image.new("L", (5, 4), 7))  # an image is still converted to RGB
     assert image.shape == (3, 4, 5) and int(image.max()) == 7
 
 

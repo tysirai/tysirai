@@ -1056,6 +1056,14 @@ def _score(metric: str, value: float | None) -> str:
     return f"{value:.3f}"  # years, pixels and scores as they are
 
 
+def _head(metric: str, title: str) -> str:
+    """The title of the column of a metric, with the symbol of its physical unit."""
+    from tysirai.eval.metrics.card import unit_symbol
+
+    unit = unit_symbol(metric) or unit_symbol(metric.removesuffix("_std"))
+    return f"{title} ({unit})" if unit else title
+
+
 def _show_scores(result: dict[str, Any]) -> None:
     titles = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED", "mae": "MAE"}
     titles |= {"epsilon_error": "Epsilon-error", "class_accuracy": "Accuracy", "one_off": "One-off"}
@@ -1065,7 +1073,7 @@ def _show_scores(result: dict[str, Any]) -> None:
         key=lambda m: (list(titles).index(m) if m in titles else len(titles), m),
     )
 
-    table = Table("Group", *(titles.get(m, m.upper()) for m in shown))
+    table = Table("Group", *(_head(m, titles.get(m, m.upper())) for m in shown))
     for group, values in averages.items():
         table.add_row(escape(group), *(_score(m, values[m]) if m in values else "" for m in shown))
     console.print(table)
@@ -1101,7 +1109,7 @@ def evaluate_suite_command(
         typer.echo(json.dumps(made, indent=2))
         return
     metrics = list(made["average"])
-    table = Table("Protocol", *metrics, "Run")
+    table = Table("Protocol", *(_head(m, m) for m in metrics), "Run")
     for protocol, scores in made["scores"].items():
         shown = [_score(m, scores[m]) for m in metrics]
         table.add_row(escape(protocol), *shown, made["runs"][protocol])
@@ -2018,11 +2026,13 @@ def leaderboard_build(
     if as_json:
         typer.echo(json.dumps({"out": report["out"], "rows": report["rows"]}, indent=2))
         return
+    unit = report["unit"]  # the symbol of a physical unit, or None
     table = Table(
-        "Rank", "Group", "Model", Column("Primary", justify="right"),
+        "Rank", "Group", "Model",
+        Column(f"Primary ({unit})" if unit else "Primary", justify="right"),
         Column("Interval", justify="right"), "Run",
     )  # fmt: skip
-    scale = 1 if report["lower_is_better"] else 100  # errors in their unit, else percent
+    scale = 1 if unit or report["lower_is_better"] else 100  # errors in their unit, else percent
     for row in report["rows"]:
         # null: every resample gives the same value, so there is no interval
         interval = " to ".join(f"{scale * bound:.2f}" for bound in row["ci"] or [])

@@ -166,18 +166,18 @@ def test_the_training_gives_the_row_of_a_broken_clip(monkeypatch: pytest.MonkeyP
 
 def test_the_evaluation_names_a_broken_image_or_clip(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(BrokenSampleError, match=r"^lab/Toy@v1 test, sample test/2: cannot be read"):
-        evaluator._read_rows(rows("image", png(), png(cut=True)), 0, 4, 4, "x", None, HERE)
+        evaluator.read_batch(rows("image", png(), png(cut=True)), 0, 4, 4, "x", None, HERE)
     pytest.importorskip("av")
-    _, clips = evaluator._read_rows(rows("video", b"?", b"no clip"), 2, 4, 2, "x", None, HERE)
+    _, clips = evaluator.read_batch(rows("video", b"?", b"no clip"), 2, 4, 2, "x", None, HERE)
     with pytest.raises(BrokenSampleError, match=r"^lab/Toy@v1 test, sample test/2: cannot be read"):
-        evaluator._to_tensor(clips[0])
+        evaluator.to_tensor(clips[0])
 
     def absent(*_: Any) -> None:
         raise ImportError("pip install 'tysirai[video]'")
 
     monkeypatch.setattr("tysirai.data.video.decode_video", absent)
     with pytest.raises(ImportError, match="pip install"):
-        evaluator._to_tensor(clips[0])
+        evaluator.to_tensor(clips[0])
 
 
 def test_the_evaluation_names_a_broken_audio_clip(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -217,7 +217,7 @@ def test_an_error_that_names_the_sample_stays(monkeypatch: pytest.MonkeyPatch) -
     deep = io.BytesIO()
     Image.new("I;16", (4, 4), 40000).save(deep, "PNG")
     with pytest.raises(ImageDepthError, match=r"^test/2 is not an 8-bit image"):
-        evaluator._read_rows(rows("image", png(), deep.getvalue()), 0, 4, 4, "x", None, HERE)
+        evaluator.read_batch(rows("image", png(), deep.getvalue()), 0, 4, 4, "x", None, HERE)
 
 
 @pytest.mark.parametrize("workers", [0, 1])

@@ -86,8 +86,8 @@ def score_generated(
 ) -> tuple[list[dict[str, Any]], None]:
     """The records of the sets of one dataset; `drawn` holds the samples of all sets."""
     from tysirai.data.broken import Place
-    from tysirai.eval.evaluator import EvaluationError, _read_rows, _to_tensor
     from tysirai.eval.metrics.generation import set_metrics
+    from tysirai.eval.prefix import EvaluationError, read_batch, to_tensor
     from tysirai.train.features import encoded, source_identity
 
     spec = protocol.generation
@@ -108,13 +108,13 @@ def score_generated(
 
     def reference() -> Iterable[list[torch.Tensor]]:
         for at in range(0, n, batch_size):
-            _, values = _read_rows(data, at, n, batch_size, media, array, place)
-            yield [_to_tensor(v) for v in values]
+            _, values = read_batch(data, at, n, batch_size, media, array, place)
+            yield [to_tensor(v) for v in values]
 
     def generated(rows: Any) -> Iterable[list[torch.Tensor]]:
         for at in range(0, len(rows), batch_size):
             yield [
-                torch.as_tensor(v) if array is not None else _to_tensor(v)
+                torch.as_tensor(v) if array is not None else to_tensor(v)
                 for v in rows[at : at + batch_size]["sample"]
             ]
 

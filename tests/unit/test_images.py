@@ -11,7 +11,7 @@ import pytest
 
 from tysirai.data.images import ImageDepthError, rgb
 from tysirai.data.photos import DamagedImageWarning, Photo, beside
-from tysirai.eval.evaluator import EvaluationError, _read_mask, _read_rows, _to_tensor
+from tysirai.eval.evaluator import EvaluationError, _read_mask, read_batch, to_tensor
 from tysirai.service import read_image
 
 RAMP = np.linspace(0, 255, 96).astype(np.uint8).reshape(8, 12)
@@ -26,7 +26,7 @@ def test_an_8_bit_image_keeps_the_pixels_of_pillow(tmp_path: Path, mode: str) ->
         assert saved.mode == mode
         want = np.asarray(saved.convert("RGB"))
         assert np.array_equal(np.asarray(rgb(saved)), want)
-        assert np.array_equal(_to_tensor(saved).permute(1, 2, 0).numpy(), want)
+        assert np.array_equal(to_tensor(saved).permute(1, 2, 0).numpy(), want)
     assert np.array_equal(read_image(file)[0].permute(1, 2, 0).numpy(), want)
 
 
@@ -42,7 +42,7 @@ def test_more_than_8_bits_is_refused(tmp_path: Path, suffix: str, dtype: type, t
         read_image(file)
     rows = datasets.Dataset.from_dict({"sample_id": ["test/7"], "image": [str(file)]})
     with pytest.raises(ImageDepthError, match=r"^test/7 is not an 8-bit"):
-        _read_rows(rows.cast_column("image", datasets.Image()), 0, 1, 1, "image")
+        read_batch(rows.cast_column("image", datasets.Image()), 0, 1, 1, "image")
     with PIL.open(file) as image, pytest.raises(ImageDepthError, match=rf"xray\.{suffix} is not"):
         rgb(image)  # no name given: its file
 

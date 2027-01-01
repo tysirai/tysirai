@@ -2011,8 +2011,10 @@ def board_file(spec: str) -> Path:
 
 def leaderboard_build(spec: str, out: Path, runs: Sequence[Path] = ()) -> dict[str, Any]:
     """Build a board from the runs of `runs` (default: the run store): one checked run per
-    model. Gives `out`, `rows`, `skipped` and `lower_is_better` of the primary metric."""
+    model. Gives `out`, `rows`, `skipped`, and `lower_is_better` and `unit` (the symbol of a
+    physical unit, or None) of the primary metric."""
     from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.eval.metrics.card import unit_symbol
     from tysirai.eval.protocol import ProtocolError
     from tysirai.hosts.names import RefError
     from tysirai.runs.leaderboard import BoardError, build_board, load_board
@@ -2032,6 +2034,7 @@ def leaderboard_build(spec: str, out: Path, runs: Sequence[Path] = ()) -> dict[s
         "rows": report.rows,
         "skipped": list(report.skipped),
         "lower_is_better": board.primary.lower_is_better,
+        "unit": unit_symbol(board.primary.metric),
     }
 
 

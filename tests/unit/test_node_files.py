@@ -68,7 +68,7 @@ def test_a_run_tells_another_file_and_another_build(
     tmp_path: Path, classifier_doc: dict[str, Any]
 ) -> None:
     """Neither changes the state dict. A model without them keeps the identity of its old runs."""
-    from tysirai.eval.evaluator import model_identity, weights_hash
+    from tysirai.eval.prefix import model_identity, weights_hash
     from tysirai.runs.store import canonical_hash
 
     folder = _saved(tmp_path / "m")

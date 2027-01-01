@@ -183,7 +183,7 @@ def _published_weights(model: GraphModel, files: Mapping[str, str]) -> str:
     import os
     import uuid
 
-    from tysirai.eval.evaluator import weights_hash
+    from tysirai.eval.prefix import weights_hash
 
     key = hashlib.sha256(json.dumps(sorted(files.items())).encode()).hexdigest()
     file = cache_dir() / "weights" / f"{key}.txt"

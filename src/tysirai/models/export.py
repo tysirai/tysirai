@@ -893,11 +893,11 @@ def _calibration(
 
 def _pixels(model: GraphModel, cut: Cut, rows: Any) -> Iterator[np.ndarray]:
     """What the network reads for each row, a batch of one."""
-    from tysirai.eval.evaluator import _to_tensor
+    from tysirai.eval.prefix import to_tensor
 
     (name,) = model.graph.document.inputs
     for row in rows:
-        values: dict[str, Any] = {name: _to_tensor(row["image"])[None]}
+        values: dict[str, Any] = {name: to_tensor(row["image"])[None]}
         with torch.inference_mode():
             for node in cut.before:
                 model.executor.step(node, values)
