@@ -1,10 +1,11 @@
 """Hosts and external services, reached through interfaces.
 
 - `names`: logical names (`tysirai/CRNN-STR@v1`) and explicit addresses.
-- `base`: the `Store` (with the optional `FileReader`), `Publisher`, `Archive`, `Tracker` and
-  `Launcher` interfaces.
+- `base`: the `Store` (with the optional `FileReader` and `OutsideReader`), `Publisher`,
+  `Archive`, `Tracker` and `Launcher` interfaces.
 - `config`: hosts of the user configuration, in resolution order.
 - `integrity`: SHA-256 of files.
+- `outside`: repositories of other libraries, at one commit.
 """
 
 from tysirai.hosts.base import (
