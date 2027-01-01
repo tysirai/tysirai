@@ -736,6 +736,60 @@ def test_a_checkpoint_that_cannot_be_replaced_is_kept(
     assert [p.name for p in tmp_path.iterdir()] == ["step-000000001"]
 
 
+def _steps(run: Path) -> list[int]:
+    return sorted(int(p.name[5:]) for p in (run / "checkpoints").iterdir())
+
+
+def test_a_run_is_resumed_with_another_number_of_checkpoints(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train import checkpoint
+
+    whole = _recipe(tmp_path, steps=12, checkpoint_every=2)
+    train(whole, tmp_path / "whole", data=_data(), device="cpu")
+    out = tmp_path / "run"
+    train(whole, out, data=_data(), device="cpu", stop_after=8)
+    assert _steps(out) == [2, 4, 6, 8]
+    fewer = _recipe(tmp_path, steps=12, checkpoint_every=2, checkpoint_keep=2)
+    real, there = checkpoint.save, []
+
+    def save(folder: Path, *args: Any, **kwargs: Any) -> Path:
+        there.append(_steps(out))
+        return real(folder, *args, **kwargs)
+
+    monkeypatch.setattr(checkpoint, "save", save)
+    train(fewer, out, data=_data(), device="cpu", resume=True)
+    assert there == [[6, 8], [8, 10]]  # deleted before the first one is written
+    assert _steps(out) == [10, 12] and _losses(out) == _losses(tmp_path / "whole")
+    with pytest.raises(ValueError, match="greater than or equal to 2"):
+        _recipe(tmp_path, checkpoint_keep=1)
+
+
+def test_a_checkpoint_that_cannot_be_deleted_waits_for_the_next_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai.train import checkpoint
+
+    paths = [tmp_path / f"step-{i:09d}" for i in (1, 2)]
+    for path in paths:
+        path.mkdir()
+        (path / checkpoint.STATE).touch()
+    real = checkpoint.os.replace
+
+    def refuse(source: Path, target: Path) -> None:
+        if Path(source) == paths[0]:
+            raise PermissionError(13, "held")
+        real(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(checkpoint.os, "replace", refuse)
+        checkpoint.delete(paths, tmp_path)
+    assert [p.name for p in tmp_path.iterdir()] == ["step-000000001"]
+    (tmp_path / ".step-000000002.gone").mkdir()  # a stop in the middle of a deletion
+    checkpoint.delete(paths[:1], tmp_path)
+    assert not list(tmp_path.iterdir())
+
+
 def test_a_damaged_last_checkpoint_resumes_from_the_one_before(tmp_path: Path) -> None:
     from tysirai.train import checkpoint
 
@@ -875,6 +929,46 @@ def test_a_batch_read_ahead_gives_the_same_training(tmp_path: Path) -> None:
     a = GraphModel.from_pretrained(ahead).state_dict()
     b = GraphModel.from_pretrained(loop).state_dict()
     assert all(torch.equal(a[k], b[k]) for k in a)
+
+
+def test_a_resume_with_a_random_transform_is_exact(tmp_path: Path) -> None:
+    graph = {
+        "schema": "graph/1", "inputs": {"images": "image"},
+        "nodes": {
+            "prepare": {"type": "cls.ImagePreprocess@1", "args": {"resize": 4, "crop": 4},
+                        "inputs": {"images": "images"}},
+            "flat": {"type": "torch.nn.Flatten", "inputs": {"x": "prepare:pixels"}},
+            "head": {"type": "cls.LinearHead@1", "args": {"in_features": 48, "num_classes": 3},
+                     "inputs": {"features": "flat:out"}},
+        },
+        "outputs": {"logits": "head:logits"},
+    }  # fmt: skip
+    recipe = _recipe(
+        tmp_path, steps=6, loss={"type": "cross_entropy", "logits": "head:logits"},
+        data={"train": [{"dataset": "toy/T@v1", "split": "train"}], "target": "label"},
+    )  # fmt: skip
+    (tmp_path / "graph.json").write_text(json.dumps(graph), encoding="utf-8")
+
+    def rows(labels: list[int]) -> Any:
+        def darker(batch: dict[str, Any]) -> dict[str, Any]:  # the check of the labels draws too
+            made = [np.uint8(np.array(i) * float(torch.rand(()))) for i in batch["image"]]
+            return {"image": [PIL.fromarray(i) for i in made], "label": batch["label"]}
+
+        images = [PIL.new("RGB", (4, 4), (80 * (i % 3), 90, 120)) for i in range(len(labels))]
+        return datasets.Dataset.from_dict({"image": images, "label": labels}).with_transform(darker)
+
+    data = rows([0, 1, 2] * 8)
+    whole = train(recipe, tmp_path / "whole", data=data, device="cpu")
+    for out in ("parts", "wrong"):
+        train(recipe, tmp_path / out, data=data, device="cpu", stop_after=3)
+    parts = train(recipe, tmp_path / "parts", data=data, device="cpu", resume=True)
+    assert _losses(tmp_path / "parts") == _losses(tmp_path / "whole")
+    a = GraphModel.from_pretrained(whole).state_dict()
+    b = GraphModel.from_pretrained(parts).state_dict()
+    assert all(torch.equal(a[k], b[k]) for k in a)
+    with pytest.raises(TrainingError, match="row 23: label 7 does not fit"):
+        train(recipe, tmp_path / "wrong", data=rows([0, 1, 2] * 7 + [0, 1, 7]), device="cpu",
+              resume=True)  # fmt: skip
 
 
 def test_order_pair_gives_each_seed_and_epoch_its_own_order(tmp_path: Path) -> None:

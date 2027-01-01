@@ -63,7 +63,11 @@ class Slot:
 
 
 class GraphModel(nn.Module):
-    """A graph and its weights, runnable as a `torch.nn.Module`."""
+    """A graph and its weights, runnable as a `torch.nn.Module`.
+
+    The constructor is for a graph that you trust: a node type can be the path of any class or
+    function, and building it imports and runs it. For a file of someone else use `tysirai.build`
+    or `from_pretrained`, which refuse such types unless `trust_code=True`."""
 
     def __init__(self, source: Graph | GraphDocument | str | Path | Mapping[str, Any]) -> None:
         super().__init__()
@@ -269,6 +273,26 @@ def untrusted_types(doc: GraphDocument, registry: Registry | None = None) -> lis
             continue
         found.add(spec.type)
     return sorted(found)
+
+
+def untrusted_errors(doc: GraphDocument) -> list[str]:
+    """An error for each node of `doc` whose type is code that resolving it would import. A
+    name with a version and a name that cannot be parsed are not: the registry refuses them
+    before any import."""
+
+    def is_path(type_: str) -> bool:
+        try:
+            return parse_type_name(type_).version is None
+        except ValueError:
+            return False
+
+    risky = {t for t in untrusted_types(doc) if is_path(t)}
+    return [
+        f"nodes.{name}.type: {spec.type!r} is no node type, but code that building it would run; "
+        f"pass trust_code=True if you trust it{REGISTRY.close_names(spec.type)}"
+        for name, spec in doc.nodes.items()
+        if spec.type in risky
+    ]
 
 
 def verify_folder(folder: Path) -> dict[str, Any]:

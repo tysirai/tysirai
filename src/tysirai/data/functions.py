@@ -6,6 +6,7 @@ Built on: Pillow, and scipy for a MATLAB file.
 
 from __future__ import annotations
 
+import csv
 import datetime as dt
 import io
 import re
@@ -101,6 +102,29 @@ def read_wider_subset(data: bytes) -> dict[str, list[dict[str, str]]]:
         )
         for name, found in zip(names[0], lists[0], strict=True)
     }
+
+
+_NIH14 = (
+    "Atelectasis", "Cardiomegaly", "Effusion", "Infiltration", "Mass", "Nodule", "Pneumonia",
+    "Pneumothorax", "Consolidation", "Edema", "Emphysema", "Fibrosis", "Pleural_Thickening",
+    "Hernia",
+)  # fmt: skip
+
+
+@register_function("findings.nih14@1")
+def read_nih14(data: bytes) -> dict[str, list[dict[str, str]]]:
+    """The findings of `Data_Entry_2017_v2020.csv` of NIH ChestX-ray14: for each image one row
+    with a column per finding, `1` found and `0` not found. The file has the names in one cell,
+    `Mass|Edema`, or `No Finding`, which is `0` for all 14."""
+    out: dict[str, list[dict[str, str]]] = {}
+    for row in csv.DictReader(io.StringIO(data.decode("utf-8-sig"), newline="")):
+        image, names = row["Image Index"], {*row["Finding Labels"].split("|")}
+        if names != {"No Finding"} and not names <= {*_NIH14}:
+            raise ValueError(f"{image}: unexpected findings {sorted(names)}")
+        found = [{name: str(int(name in names)) for name in _NIH14}]
+        if out.setdefault(image, found) != found:
+            raise ValueError(f"{image}: two rows with different findings")
+    return out
 
 
 @register_function("age.matlab_date@1")

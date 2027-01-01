@@ -22,7 +22,7 @@ which at least one has the right SHA-256, is a copy. The scan reports, for each 
 
 | Column | Meaning |
 |---|---|
-| Complete splits | Splits whose files are all present and correct; only these can be loaded. |
+| Complete splits | Splits whose files are all present and correct; only these can be loaded. When a file of no split, such as a table of labels, is changed, no split is complete, since any split can use it. A missing one, such as a README, changes nothing. |
 | Missing | Files of the card not found in the folder. |
 | Changed | Files found whose SHA-256 differs from the card; the scan exits with 1, unless the folder is a complete copy of another version of the same dataset that holds exactly those files (versions can share file paths). |
 | Extra | Files next to the files of the copy, with the same suffix, that the card does not list. |

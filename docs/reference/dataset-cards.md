@@ -234,6 +234,34 @@ test/1	camelyon16_test_029
 2. It lists every sample of the splits that a board resamples; a build stops at a sample that is not
    listed. The other splits can be left out.
 3. A card has `samples.cluster` or `clusters.tsv`, not both.
+4. When the lists of a card name the samples of each split, `tysirai.catalog.groups` finds the groups
+   that are in two splits, without the data. A card whose file names are hidden cannot answer;
+   `tysirai data audit` gives the same numbers on a local copy.
+
+### 8.1 Samples that are removed
+
+When a person takes back the consent, or a file is wrong, an optional `removed.tsv` beside the card
+leaves these samples out, without a new version of the card:
+
+```text
+sample	reason	version
+3f9a0c2be1d47705	withdrawn	1
+81c2e07754ab09d3	error	2
+```
+
+1. `sample` is the code of the file for a card of the format 3, and the `sample_id` for others.
+2. `reason` is `withdrawn`, `duplicate` or `error`. The list is public: write there no name, no date
+   and nothing else that can tell who asked. For a person with several samples, list each sample.
+3. `version` counts the changes of the list from 1. A change adds rows with the next number.
+4. A removed sample is in no split, fold, protocol or part. A warning says how many are left out. The
+   sizes in the card stay those of the release.
+5. A run whose test samples are concerned records `removed`, the version of the list and the number
+   of samples, and gets another id than a run made before. `compare` refuses the two, since their
+   samples differ. The other runs keep their id. `training.json` of a trained model has the version.
+6. For a card of the format 3, a copy without the removed files can still be read, so they can be
+   deleted from the disk. For other cards, the files of the split must be complete.
+7. The code and the size of the file stay in the list of the card. When a readable file name itself
+   must go, the card needs a new version.
 
 ## 9. Makers
 
@@ -364,8 +392,9 @@ samples:
    A `.bin` file has the values only, little endian; at most one axis of its `shape` is `null`.
 2. `tysirai train` and `tysirai evaluate` give the model the same float32 tensor: the stored
    shape, times `scale`. The input of the graph has the type `tensor`.
-3. A missing cell keeps its stored value: it is not scaled and not filled. The graph decides what
-   to do with it.
+3. A missing cell keeps its stored value: it is not scaled and not filled. The node
+   `array.Prepare@1` fills it ([training](../guides/training.md), section 8). `tysirai train` and
+   its `--check` warn when the graph has no such node with the missing value of the card.
 4. An array whose type or shape is not the one of the card, or with a value that is not finite and
    not declared missing, stops the run and is named.
 5. `tysirai train` writes the unit and the missing value of its data into `training.json`
@@ -651,6 +680,11 @@ sha256:                               # the files beside the card that belong to
    The function takes the bytes of the file and returns the rows of each `{name}`, so the other
    options of the file are not used with it. With `rows: many`, an image that the file names without
    a row has an empty list, such as a photo without a face; it is not a missing label.
+
+   The label file of NIH ChestX-ray14 has several names in one cell, such as `Mass|Edema`.
+   `findings.nih14@1` gives each image one row with a column for each of the 14 findings, `1` found
+   and `0` not found, so `columns: {findings: [Atelectasis, Cardiomegaly, ...]}` gives the list in
+   the order that the card names. The layer has `range: [0, 1]`.
 5. `protocols.yaml`, beside the card, has the protocols of the dataset. `tysirai evaluate MODEL
    --protocol org/dataset/age@v2` runs one. `tysirai data scan FOLDER --protocol age@v2` checks
    only the files that it needs, and records nothing; the exit code is 0 when one folder has all.
@@ -796,6 +830,9 @@ train.column_names  # ["sample_id", "image", "age"]
 6. For a label with names, such as a gender, an ethnicity or a diagnosis, `classes` lists them in
    the order of the outputs of the model, which gives one probability per class. `metrics` are then
    those of single labels, such as `accuracy` and `auroc` ([protocols](protocols.md), Section 15).
+   When an image can have several of them, such as findings, `prediction` is `multilabel:probs`, the
+   label is a list of 0 and 1 in the order of `classes`, and `metrics` are `auroc_mean` and
+   `auroc_<class>` (Section 12 there).
    A sample without one of these labels stops the evaluation; `where` leaves it out.
 7. `target` can have several labels: a sample then has all of them. As a list, `[age, gender]`, they
    are only loaded. With a mapping, each label also says how it is measured:
@@ -859,6 +896,22 @@ fields:
 | `when` | For `apply` on an image or an array: `each` (default) runs the function each time a sample is read, `once` runs it one time and keeps the images in the cache folder. |
 
 A missing value, or a value that `bins` and `map` do not name, gives no value.
+
+**Sensitive labels.** A field that is made from an image and a label shows the label to the model.
+When the label is sensitive, the protocol is refused, unless it names the label:
+
+```yaml
+face-age@v1:
+  inputs: {images: crop_by_gender}   # a field made from `image` and `gender`
+  allow_sensitive: [gender]
+```
+
+A label is sensitive when the card marks it with `sensitive: true`, or when it says who a person is:
+the types of `face`, `person` and `speaker` for the gender, sex, race, ethnicity, country, identity,
+name and birth. The run records such labels in `sensitive_inputs` of its protocol. A `protocol/2` file of a pack
+follows the same rule, and names them in `sensitive_inputs` itself. A target, the
+groups of `by` and the conditions of `where` need no permission, since the model does not read them.
+A recipe has the same key, in `data` ([training](../guides/training.md), Section 1.3).
 
 Your own function is in a Python file beside the protocol file:
 

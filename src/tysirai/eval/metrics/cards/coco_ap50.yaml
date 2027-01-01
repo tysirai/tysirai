@@ -1,0 +1,27 @@
+metric: metric/1
+name: coco_ap50
+version: 1
+title: Average precision of COCO at IoU 0.50
+definition: Mean of the highest precision at 101 recall levels, a prediction finding a box at an IoU of at
+  least 0.50; at most 100 predictions per image, box sizes without the +1 pixel, and a prediction on an
+  image without a box is a false positive.
+formula: '\mathrm{AP} = \frac{1}{101} \sum_{r} \max_{k:\, F_k / G \ge r} \frac{F_k}{k}'
+symbols:
+  'r': 'recall level: 0, 0.01, ..., 1; a level that is not reached counts 0'
+  'k': 'number of predictions, from the highest score of the set'
+  'F_k': 'boxes found by the first k predictions at an IoU of at least 0.50'
+  'G': 'number of boxes'
+families:
+- detection
+direction: higher
+unit: share
+range:
+- 0
+- 1
+paper_scale: 100
+aggregate: curve
+missing: scored
+built_on: numpy
+reference: COCO detection evaluation, pycocotools.cocoeval 2.0.11
+aliases:
+- AP50

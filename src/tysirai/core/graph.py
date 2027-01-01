@@ -153,7 +153,10 @@ class Graph:
         part: bool = False,
     ) -> Graph:
         """Load, bind and validate a graph. Raises `GraphError` listing every problem. The
-        outputs of a `part` of a graph (a module) may have no semantic tag."""
+        outputs of a `part` of a graph (a module) may have no semantic tag.
+
+        For a graph that you trust: a node type that is the path of a class or a function is
+        imported here. `validate` and `tysirai.build` refuse such types."""
         doc = source if isinstance(source, GraphDocument) else load_document(source)
         return _Builder(doc, registry or REGISTRY, part).run()
 
@@ -502,10 +505,19 @@ class _Builder:
                 self.err(f"params.{public}: node {node!r} has no argument {arg!r}")
 
 
-def validate(source: GraphDocument | str | Path | Mapping[str, Any]) -> list[str]:
-    """Validate a graph; return the list of problems (empty if valid)."""
+def validate(
+    source: GraphDocument | str | Path | Mapping[str, Any], *, trust_code: bool = False
+) -> list[str]:
+    """Validate a graph; return the list of problems (empty if valid). Unless `trust_code=True`,
+    a node type that is not registered and no plain `torch.nn` class is a problem, and its module
+    is not imported."""
+    from tysirai.core.model import untrusted_errors
+
     try:
-        Graph.build(source)
+        doc = source if isinstance(source, GraphDocument) else load_document(source)
+        if not trust_code and (refused := untrusted_errors(doc)):
+            return refused
+        Graph.build(doc)
     except SchemaError as exc:
         return list(exc.errors)
     except GraphError as exc:

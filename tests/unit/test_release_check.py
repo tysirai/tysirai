@@ -106,3 +106,14 @@ def test_a_model_published_twice_is_refused(tmp_path: Path) -> None:
     )
     with pytest.raises(SystemExit, match="more than once"):
         release._rows(tmp_path)
+
+
+def test_counts_added_after_the_published_board_are_not_a_difference() -> None:
+    """The images without a face of a detection board (#964)."""
+    counts = {"images_without_face": 4, "predictions_without_face": 9}
+    old = {"faces": {"n": 3, "ap": 0.5}}
+    new = {"faces": {**old["faces"], **counts}}
+    assert release.compare(board(row(datasets=new)), board(row(datasets=old))) == []
+    changed = {"faces": {**new["faces"], "predictions_without_face": 8}}
+    assert len(release.compare(board(row(datasets=new)), board(row(datasets=changed)))) == 1
+    assert len(release.compare(board(row(datasets=old)), board(row(datasets=new)))) == 1

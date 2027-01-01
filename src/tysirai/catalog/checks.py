@@ -307,7 +307,8 @@ def _check_sizes(card: DatasetCard, check: Check) -> None:
     whole = sizes.keys() == card.splits.keys()
     if card.files is not None and name != "files":  # an alternative can lack samples
         media, whole = {str(card.alternatives[name].field): "image"}, False
-        if any(n > sizes.get(k, 0) for k, n in count.found.items()):
+        too_many = any(n > sizes.get(k, 0) for k, n in count.found.items())
+        if count.result == "passed" and too_many:
             raise ValueError(f"{name}: count: found {count.found}, the card has {sizes}")
         sizes = count.found
     elif count.result == "passed" and count.found != sizes:

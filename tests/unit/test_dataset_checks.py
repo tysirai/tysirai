@@ -321,6 +321,10 @@ def test_a_card_of_the_format_3(tmp_path: Path) -> None:
     crops["steps"]["count"]["found"] = {"train": 81, "test": 100}
     with pytest.raises(ValueError, match="the card has"):
         _load(tmp_path, data)
+    crops["steps"]["count"] |= {"result": "failed", "issue": 7}  # this difference is the record
+    crops["steps"]["loader"]["crop"]["compared"] = 181
+    crops["steps"]["labels"]["class"]["missing"] = 101
+    _load(tmp_path, data)
     data["checks"] = [{**release, "variant": "hub"}]
     with pytest.raises(ValueError, match="no such variant"):
         _load(tmp_path, data)

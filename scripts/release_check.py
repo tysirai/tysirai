@@ -69,6 +69,25 @@ def _published(args: argparse.Namespace, name: str) -> Path:
     )
 
 
+EMPTY_IMAGES = ("images_without_face", "predictions_without_face")
+"""Counts of a detection dataset that rows published before them do not have (#964)."""
+
+
+def _known(new: dict[str, Any], old: dict[str, Any]) -> dict[str, Any]:
+    """The rebuilt row without the `EMPTY_IMAGES` counts that the published row lacks."""
+    if "datasets" not in new:
+        return new
+    datasets = {
+        name: {
+            k: v
+            for k, v in scores.items()
+            if k not in EMPTY_IMAGES or k in old.get("datasets", {}).get(name, {})
+        }
+        for name, scores in new["datasets"].items()
+    }
+    return {**new, "datasets": datasets}
+
+
 def _same(a: Any, b: Any) -> bool:
     if isinstance(a, float) or isinstance(b, float):
         return (
@@ -101,7 +120,8 @@ def compare(
     problems = [f"{m}: not on the published board" for m in sorted(set(rebuilt) - set(published))]
     problems += [f"{m}: not rebuilt" for m in sorted(set(published) - set(rebuilt))]
     for model in sorted(set(rebuilt) & set(published)):
-        new, old = rebuilt[model], published[model]
+        old = published[model]
+        new = _known(rebuilt[model], old)
         for key in COMPARED:
             if (key == "rank_group" and not groups) or (key == "ci" and not intervals):
                 continue

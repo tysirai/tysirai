@@ -23,6 +23,11 @@ at the first answer token. The probabilities of the classes sum to 1.
                        "choices": ["meningioma", "glioma", "pituitary tumor"]},
               "inputs": {"images": "images"}}
 
+A model that starts its answer with another word ("The image shows...") leaves almost no probability
+to the counted answers, and the score still looks normal. `vlm.YesNoScore@2` and
+`vlm.ChoiceScore@2` give the same `probs` and two more outputs (#953): `mass`, the probability that
+all counted spellings hold together, and `first`, the most likely first token as text.
+
 The models are loaded as by `vlm.External@1`: a repository at a pinned commit, safetensors only,
 no code of the repository run.
 
@@ -36,10 +41,10 @@ from typing import Any, ClassVar
 import torch
 
 from tysirai.core.registry import register_node
-from tysirai.core.types import Port, Tensor
+from tysirai.core.types import Port, Tensor, Text, register_tag
 from tysirai.vlm.generate import External
 
-__all__ = ["NO", "YES", "ChoiceScore", "YesNoScore"]
+__all__ = ["NO", "YES", "ChoiceScore", "ChoiceScore2", "YesNoScore", "YesNoScore2"]
 
 YES = ("Yes", "yes", "YES", " Yes", " yes")
 NO = ("No", "no", "NO", " No", " no")
@@ -132,17 +137,24 @@ class YesNoScore(External):
             out.append(logits.log_softmax(-1))
         return torch.cat(out)
 
+    def _scored(
+        self, tokenizer: Any, log_p: torch.Tensor | None, counted: list[int], probs: torch.Tensor
+    ) -> dict[str, Any]:
+        """The outputs of the node: `counted` are the tokens of all answers, and `log_p` the
+        log-probabilities of the first token of each conversation (None without an image)."""
+        return {"probs": probs}
+
     def forward(self, **inputs: Any) -> dict[str, Any]:
         pictures = self._pictures(inputs["images"])
         if not pictures:
-            return {"probs": torch.zeros(0, len(self.questions))}
+            return self._scored(None, None, [], torch.zeros(0, len(self.questions)))
         model, processor = self.load()
         yes, no = self.answer_ids(processor.tokenizer)
         chats = [self._conversation(p, q) for p in pictures for q in self.questions]
         log_p = self._next_log_probs(model, processor, chats)
         scores = log_p[:, yes].logsumexp(-1) - log_p[:, no].logsumexp(-1)
         probs = scores.sigmoid().view(len(pictures), len(self.questions))
-        return {"probs": probs.cpu()}
+        return self._scored(processor.tokenizer, log_p, [*yes, *no], probs.cpu())
 
 
 LETTERS = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
@@ -202,13 +214,69 @@ class ChoiceScore(YesNoScore):
     def forward(self, **inputs: Any) -> dict[str, Any]:
         pictures = self._pictures(inputs["images"])
         if not pictures:
-            return {"probs": torch.zeros(0, len(self.choices))}
+            return self._scored(None, None, [], torch.zeros(0, len(self.choices)))
         model, processor = self.load()
         letters = self.letter_ids(processor.tokenizer)
         chats = [self._conversation(p, self.questions[0]) for p in pictures]
         log_p = self._next_log_probs(model, processor, chats)
         scores = torch.stack([log_p[:, ids].logsumexp(-1) for ids in letters], dim=-1)
-        return {"probs": scores.softmax(-1).cpu()}
+        counted = [i for ids in letters for i in ids]
+        return self._scored(processor.tokenizer, log_p, counted, scores.softmax(-1).cpu())
+
+
+MASS = register_tag("answer.mass")
+FIRST = register_tag("answer.first")
+
+
+def _first_token(
+    tokenizer: Any, log_p: torch.Tensor | None, counted: list[int]
+) -> tuple[torch.Tensor, list[str]]:
+    """Per conversation, the probability of the `counted` tokens together and the most likely
+    token as text."""
+    if log_p is None:
+        return torch.zeros(0), []
+    mass = log_p[:, counted].exp().sum(-1).clamp(max=1).cpu()
+    return mass, [tokenizer.decode([i]) for i in log_p.argmax(-1).tolist()]
+
+
+@register_node("vlm.YesNoScore@2", roles={"backbone": "vlm", "head": "multilabel"})
+class YesNoScore2(YesNoScore):
+    """`vlm.YesNoScore@1` with two more outputs per image and question: `mass`, the probability of
+    all counted spellings of yes and no together at the first answer token, and `first`, the most
+    likely first token. `probs` is the same."""
+
+    outputs: ClassVar[dict[str, Port]] = {
+        **YesNoScore.outputs,
+        "mass": Tensor("B", "K", semantic=MASS),
+        "first": Text("B", "K", semantic=FIRST),
+    }
+
+    def _scored(
+        self, tokenizer: Any, log_p: torch.Tensor | None, counted: list[int], probs: torch.Tensor
+    ) -> dict[str, Any]:
+        mass, first = _first_token(tokenizer, log_p, counted)
+        k = len(self.questions)
+        rows = [first[i : i + k] for i in range(0, len(first), k)]
+        return {"probs": probs, "mass": mass.view(-1, k), "first": rows}
+
+
+@register_node("vlm.ChoiceScore@2", roles={"backbone": "vlm", "head": "zero_shot"})
+class ChoiceScore2(ChoiceScore):
+    """`vlm.ChoiceScore@1` with two more outputs per image: `mass`, the probability of all option
+    letters together at the first answer token, and `first`, the most likely first token. `probs`
+    is the same."""
+
+    outputs: ClassVar[dict[str, Port]] = {
+        **ChoiceScore.outputs,
+        "mass": Tensor("B", semantic=MASS),
+        "first": Text("B", semantic=FIRST),
+    }
+
+    def _scored(
+        self, tokenizer: Any, log_p: torch.Tensor | None, counted: list[int], probs: torch.Tensor
+    ) -> dict[str, Any]:
+        mass, first = _first_token(tokenizer, log_p, counted)
+        return {"probs": probs, "mass": mass, "first": first}
 
 
 def _keeps_logits(model: Any) -> bool:

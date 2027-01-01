@@ -703,6 +703,37 @@ def test_the_seeds_of_a_row(env: dict[str, Any]) -> None:  # noqa: F811
         assert json.loads(line)["seeds"] == seeds
 
 
+def test_the_input_of_a_row(env: dict[str, Any]) -> None:  # noqa: F811
+    as_published(env)
+    run(env)
+    for seen in (None, {"pixels": 512, "view": "full frame"}):
+        out = env["tmp"] / f"board{seen is None}"
+        model = PublishedModel(ModelCard.parse(CARD), dict(FILES), "r1", None, seen)
+        build(env, out, models=lambda name, model=model: model)
+        (line,) = (out / "results.jsonl").read_text(encoding="utf-8").splitlines()
+        assert json.loads(line).get("input") == seen
+
+
+def test_the_input_comes_from_the_graph(tmp_path: Path) -> None:
+    from tysirai.runs.leaderboard.build import _input_of
+
+    flair = {"type": "retina.FLAIRPreprocess@1", "args": {"size": 512}}
+    crop = {"type": "histo.Preprocess@2", "args": {"resize": 256, "crop": 224}}
+    other = {"type": "cls.LinearHead@1", "args": {"in_features": 8, "num_classes": 2}}
+
+    def seen(**nodes: dict[str, Any]) -> dict[str, Any] | None:
+        wired = {k: {**n, "inputs": {"images": "images"}} for k, n in nodes.items()}
+        graph = {"schema": "graph/1", "task": "t", "inputs": {"images": "image"}, "nodes": wired,
+                 "outputs": {"x": f"{next(iter(nodes))}:x"}}  # fmt: skip
+        (tmp_path / "config.json").write_text(json.dumps(graph), encoding="utf-8")
+        return _input_of(tmp_path)
+
+    assert seen(pre=flair, head=other) == {"pixels": 512, "view": "full frame"}
+    assert seen(pre=crop) == {"pixels": 224, "view": "center crop"}
+    assert seen(head=other) is None
+    assert seen(a=flair, b=crop) is None  # which one the encoder reads is not known
+
+
 def test_the_seeds_come_from_the_record_of_the_version(monkeypatch: pytest.MonkeyPatch) -> None:
     from tysirai.runs.leaderboard.build import _seeds
 
