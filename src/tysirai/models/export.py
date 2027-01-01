@@ -179,12 +179,16 @@ def _check_key(graph: Graph, key: str, what: str) -> None:
 
 
 def _last_tensors(graph: Graph, refs: Iterable[str]) -> list[str]:
-    """From the public outputs, step back over the nodes whose output is not a tensor; a node that
-    reads several values gives an end for each."""
+    """From the public outputs, step back over the nodes that give something else than tensors (a
+    decoder gives text, and maybe its scores); one that reads several values gives an end for
+    each."""
+    read = [r for n in graph.nodes.values() for r in n.inputs.values()]
+    used = {r for r in (*read, *graph.document.outputs.values()) if ":" in r}
+    python = {r.split(":", 1)[0] for r in used if graph.output_port(r).kind != "tensor"}
     found: list[str] = []
     for ref in refs:
-        if ":" in ref and graph.output_port(ref).kind != "tensor":
-            found += _last_tensors(graph, graph.nodes[ref.split(":", 1)[0]].inputs.values())
+        if (node := ref.split(":", 1)[0]) in python and ":" in ref:
+            found += _last_tensors(graph, graph.nodes[node].inputs.values())
         else:
             found.append(ref)
     return list(dict.fromkeys(found))
