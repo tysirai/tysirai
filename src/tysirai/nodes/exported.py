@@ -16,6 +16,7 @@ from typing import Any, ClassVar
 import numpy as np
 import torch
 
+from tysirai.core.model import check_node_file
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import ELLIPSIS, Port, Tensor
@@ -60,11 +61,13 @@ class ExportedNetwork(Node):
     def save_files(self, folder: Path) -> list[str]:
         if self._data is None:
             raise RuntimeError(f"{self.file} was not loaded: there is no network to save")
+        check_node_file(folder, self.file)
         (folder / self.file).parent.mkdir(parents=True, exist_ok=True)
         (folder / self.file).write_bytes(self._data)
         return [self.file]
 
     def load_files(self, folder: Path) -> None:
+        check_node_file(folder, self.file)
         self._data, self._run = (folder / self.file).read_bytes(), None
 
     def runner(self, data: bytes) -> Runner:  # pragma: no cover - abstract

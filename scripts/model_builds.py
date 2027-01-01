@@ -66,6 +66,8 @@ def converted(model: GraphModel, made: ExportResult, kind: str) -> GraphModel:
     document["outputs"] = {k: renamed.get(v, v) for k, v in document["outputs"].items()}
     params = (document.get("params") or {}).items()  # the file has the settings of its network
     document["params"] = {k: v for k, v in params if v.split(".")[0] not in about["network"]}
+    if document.get("runtime"):
+        document["runtime"] = _runtime(document["runtime"], nodes, renamed)
     args = {"file": about["file"], "input": about["input"]["name"], "outputs": ports}
     nodes[name] = {"type": NODES[kind], "args": args, "inputs": {"x": about["input"]["from"]}}
     build = GraphModel(document)
@@ -75,6 +77,26 @@ def converted(model: GraphModel, made: ExportResult, kind: str) -> GraphModel:
         else:
             copy_node(model.executor.node(node), build.executor.node(node))
     return build.eval()
+
+
+def _runtime(runtime: dict[str, Any], kept: dict[str, Any], renamed: dict[str, str]) -> Any:
+    """The serving profile without what it says about the nodes inside the exported network."""
+
+    def there(port: str) -> bool:
+        return ":" not in port or port in renamed or port.split(":")[0] in kept
+
+    out = dict(runtime)
+    out["edges"] = {
+        renamed.get(k, k): v for k, v in (runtime.get("edges") or {}).items() if there(k)
+    }
+    out["taps"] = [renamed.get(k, k) for k in runtime.get("taps") or [] if there(k)]
+    out["nodes"] = {k: v for k, v in (runtime.get("nodes") or {}).items() if k in kept}
+    out["placement"] = {
+        k: v
+        for k, v in (runtime.get("placement") or {}).items()
+        if any(n == k or n.startswith(f"{k}__") for n in kept)
+    }
+    return out
 
 
 def add_builds(source: Path, out: Path, kinds: Sequence[str], version: str) -> ModelCard:

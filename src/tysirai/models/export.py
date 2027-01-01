@@ -277,8 +277,8 @@ def export(
         raise ExportError("the calibration needs at least 1 sample")
     say = say or (lambda message: None)
     # resolved once: the model and its fidelity set come from the same version
-    folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
-    model = load(pinned, hosts=hosts, trust_code=trust_code)
+    folder, resolved, pinned = _fetch(name, hosts, "torch", stacklevel=3)
+    model = load(pinned, hosts=hosts, trust_code=trust_code, backend="torch")
     card = model.card
     if card is None or card.fidelity is None:
         raise ExportError(f"{name}: no card with a fidelity set, so the export cannot be checked")
@@ -710,7 +710,7 @@ def load_export(folder: Path, *, trust_code: bool = False) -> GraphModel:
     file = folder / name
     if (found := _sha256(file)) != digest:
         raise ExportError(f"{name}: its SHA-256 is {found}, {MANIFEST} says {digest}")
-    model = load(pinned, trust_code=trust_code)
+    model = load(pinned, trust_code=trust_code, backend="torch")  # the build that was exported
     if (model.provenance or {}).get("files") != files:
         raise ExportError(f"{pinned} has other files than the model that was exported")
     cut = find_cut(model.graph, model.executor, start, ends)

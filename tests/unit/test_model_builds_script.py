@@ -13,16 +13,18 @@ import pytest
 import torch
 
 import tysirai
-from tysirai.core.model import GraphModel
+from tysirai.core.model import GraphModel, IntegrityError
 from tysirai.hosts.exporters.huggingface import check_readme, export_readme
 from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import check_card, make_card
+from tysirai.models.export import export
 from tysirai.models.fidelity import (
     FidelityReport,
     OutputResult,
     check_model,
     make_fidelity_set,
 )
+from tysirai.nodes.exported import OnnxNetwork
 
 pytest.importorskip("onnxscript")
 pytest.importorskip("onnxruntime")
@@ -84,6 +86,42 @@ def test_an_onnx_build_is_made_checked_and_loaded(
         GraphModel(other.document)(x=X)
     with pytest.raises(FileExistsError):
         script.add_builds(source, out, ["onnx"], "v2")
+
+
+def test_a_build_of_a_model_with_a_serving_profile_and_another_default(
+    script: ModuleType, classifier_doc: dict[str, Any], tmp_path: Path
+) -> None:
+    classifier_doc["params"] = {"classes": "head.num_classes"}
+    classifier_doc["runtime"] = {
+        "taps": ["head:logits", "act:out", "x"],
+        "edges": {"head:logits": {}, "proj:out": {}},
+        "placement": {"head": "cpu"},
+    }
+    source, out = _source(tmp_path / "toy", classifier_doc), tmp_path / "new"
+    card = script.add_builds(source, out, ["onnx"], "v2")
+    name = f"file://{out.as_posix()}"
+    runtime = tysirai.load(name, backend="onnx").document.runtime
+    assert runtime is not None and runtime.taps == ["network:logits", "x"]
+    assert list(runtime.edges) == ["network:logits"] and not runtime.placement
+    # only this build is here, as after `load(..., backend="onnx")`: it has no parameter
+    alone = shutil.copytree(out, tmp_path / "alone")
+    shutil.rmtree(alone / "backends" / "torch")
+    assert check_card(alone, partial=True, backend="onnx").interface.params
+    card.model_copy(update={"default_backend": "onnx"}).save(out)
+    made = export(name, tmp_path / "again", to="onnx")  # the PyTorch build is exported
+    assert made.manifest["network"] == ["proj", "act", "head"]
+
+
+@pytest.mark.parametrize("file", ["../outside.onnx", "/outside.onnx", "a/../../b.onnx"])
+def test_a_network_outside_the_model_folder_is_refused(file: str, tmp_path: Path) -> None:
+    (tmp_path / "outside.onnx").write_bytes(b"x")
+    (tmp_path / "model").mkdir()
+    node = OnnxNetwork(file, "x", {"y": {"name": "y"}})
+    with pytest.raises(IntegrityError, match="invalid file path"):
+        node.load_files(tmp_path / "model")
+    node._data = b"x"
+    with pytest.raises(IntegrityError, match="invalid file path"):
+        node.save_files(tmp_path / "model")
 
 
 @pytest.mark.skipif(

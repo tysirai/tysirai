@@ -641,9 +641,11 @@ def check_card(
             card = card.model_copy(update={"taxonomy": record})
         elif card.taxonomy != record and main == card.backend():  # it is that of the default
             problems.append("taxonomy: the record differs from the one derived from the graph")
-        if record.misfit and card.blueprint_note is None and not legacy:
+        # an exported network has no roles: a blueprint describes the default build
+        if record.misfit and card.blueprint_note is None and not legacy and main == card.backend():
             problems += [f"taxonomy: {m}; give the reason in blueprint_note" for m in record.misfit]
-    for part in ("inputs", "outputs", "params"):
+    parts = ("inputs", "outputs", "params") if main == card.backend() else ("inputs", "outputs")
+    for part in parts:
         got, want = getattr(card.interface, part), getattr(expected, part)
         for key in sorted(set(got) | set(want)):
             if key not in want:
