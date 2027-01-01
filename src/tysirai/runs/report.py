@@ -15,7 +15,8 @@
           - {name: tysirai/Qwen3-VL-8B-STR@v2, label: Qwen3-VL-8B, published: true}
 
 A column is a dataset of the protocol, a group of it (the mean over its datasets), or `mean`
-(the mean over the datasets of the averaged groups, the primary value of a board). A `label` is
+(the mean over the datasets of the averaged groups, the primary value of a board). Of a protocol
+with `folds: pooled`, both are the score of all folds together, as in the run. A `label` is
 LaTeX and is written as it is; without one, the name is escaped. In each column the best value is
 bold and the second best is underlined, by the direction of the metric card and on the values as
 printed, so equal numbers look equal.
@@ -57,6 +58,7 @@ from tysirai.eval.metrics.card import cards_named, unit_symbol
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import score_records
 from tysirai.hosts.names import RefError, parse_ref
+from tysirai.runs.compare import _pooled
 from tysirai.runs.leaderboard.build import (
     PublishedModel,
     _choose,
@@ -264,9 +266,13 @@ def _score_published(
 
 
 def _columns(protocol: Protocol) -> dict[str, list[str]]:
-    """The datasets behind each column that a table of `protocol` can have."""
+    """The datasets behind each column that a table of `protocol` can have; `MEAN` stands for the
+    pooled score of the folds."""
     groups = {g: [d.name for d in protocol.datasets if d.group == g] for g in protocol.groups}
     averaged = [d.name for d in protocol.datasets if protocol.groups[d.group].average]
+    if _pooled(protocol, averaged):
+        groups |= {g: [MEAN] for g, about in protocol.groups.items() if about.average}
+        averaged = [MEAN]
     return {
         **({MEAN: averaged} if averaged else {}),
         **{g: names for g, names in groups.items() if names},
@@ -374,7 +380,10 @@ def build_report(
     problems += _different_data(chosen, [part])
     problems += _different_cards(chosen, [part])
     problems += _old_cards(chosen, [part])
-    scores = {name: by[part.ref].metrics["datasets"] for name, _, by in chosen}
+    scores = {name: dict(by[part.ref].metrics["datasets"]) for name, _, by in chosen}
+    if columns.get(MEAN) == [MEAN]:  # the folds are of one dataset, so of one group
+        for name, _, by in chosen:
+            scores[name][MEAN] = next(iter(by[part.ref].metrics["averages"].values()))
     from_board = [n for n, is_published in names.items() if is_published]
     if from_board and spec.published is not None:
         if chosen:

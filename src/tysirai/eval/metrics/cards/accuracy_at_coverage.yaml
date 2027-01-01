@@ -1,0 +1,24 @@
+metric: metric/1
+name: accuracy_at_coverage
+title: Accuracy at a coverage
+definition: Accuracy on the c percent of the samples with the highest probability of the predicted class, rounded up to a whole sample. Samples with one probability are taken together; a sample without a prediction comes last and is wrong.
+formula: '\mathrm{accuracy}@\mathrm{cov}_c = 1 - \frac{E_n}{n}, \quad n = \left\lceil \frac{c\,N}{100} \right\rceil'
+symbols:
+  'N': 'number of samples'
+  'c': 'share of the samples that are answered, in percent'
+  'n': 'number of samples that are answered'
+  'E_n': 'errors among the n samples with the highest probability of the predicted class; samples with one probability each count for the mean error of them all'
+families:
+- multiclass
+pattern: accuracy@cov([1-9][0-9]?|100)
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: curve
+missing: worst
+built_on: numpy
+reference: Geifman et al. 2019, Bias-Reduced Uncertainty Estimation for Deep Neural Classifiers
+aliases:
+- selective accuracy

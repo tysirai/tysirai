@@ -194,6 +194,9 @@ def test_a_row_of_one_model_per_fold(
     assert (probe["model"], probe["version"]) == ("lab/probe", "v1")
     assert probe["models"] == row_of_two and "models" not in zero
     assert set(probe["datasets"]) == {"Tones-fold1", "Tones-fold2"}
+    # the error when every sample is answered: none of 4, then 1 of 6 (#965)
+    curves = [probe["datasets"][f"Tones-fold{k}"]["error_at_coverage"] for k in (1, 2)]
+    assert [c[-1] for c in curves] == [0, pytest.approx(1 / 6)]
     assert probe["ci"][0] <= probe["primary"] <= probe["ci"][1]
     assert probe["training"] == ["lab/Other@v1"] and probe["test_overlap"] is None
     board = json.loads((setup["out"] / "board.json").read_text(encoding="utf-8"))

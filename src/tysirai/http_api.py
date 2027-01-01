@@ -8,7 +8,9 @@
 2. Every call needs the token of the server, except `GET /api/health`: the header
    `Authorization: Bearer TOKEN`, or the cookie that `GET /ui?token=TOKEN` sets for the page.
    The token is made at start and written to `<home>/api-PORT.token` (`TYSIRAI_HOME`); the
-   token is checked before the body of a request is read, and a body is at most `MAX_BODY`.
+   token is checked before the body of a request is read, and a body is JSON
+   (`Content-Type: application/json`) of at most `MAX_BODY`. With the cookie, a request that
+   changes something has to come from the page of this server (`Origin`).
 3. The server listens on 127.0.0.1 unless another host is given; it speaks plain HTTP, so
    another machine reaches it through an SSH tunnel. It sends no dataset image.
 4. The long commands (evaluate, train, export, downloads, scans) are jobs (`tysirai.jobs`):
@@ -36,6 +38,7 @@ import threading
 import time
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
@@ -154,27 +157,43 @@ def create_app(token: str, max_jobs: int = 1) -> FastAPI:
         # bytes: compare_digest refuses str with characters outside ASCII
         return given is not None and secrets.compare_digest(given.encode(), token.encode())
 
-    def given_token(request: Request) -> str | None:
+    def header_token(request: Request) -> str | None:
         header = request.headers.get("authorization", "")
-        if header.lower().startswith("bearer "):
-            return header[7:].strip()
-        return request.cookies.get(COOKIE)
+        return header[7:].strip() if header.lower().startswith("bearer ") else None
+
+    def given_token(request: Request) -> str | None:
+        header = header_token(request)
+        return header if header is not None else request.cookies.get(COOKIE)
+
+    def own_page(request: Request) -> bool:
+        """Whether a browser sent the request from a page of this address, port included."""
+        try:
+            origin = urlsplit(request.headers.get("origin", "")).netloc
+        except ValueError:
+            return False
+        return origin != "" and origin == request.headers.get("host")
 
     def refused(status: int, message: str) -> JSONResponse:
         return JSONResponse({"error": message, "problems": []}, status_code=status)
 
     @app.middleware("http")
     async def guard(request: Request, call_next: Any) -> Response:
-        """The token and the size of the body, before the body is read."""
+        """The token, the origin, and the size and type of the body, before the body is read."""
         path = request.scope["path"]  # what the router reads; the URL holds the Host header
         if path.startswith("/api/") and path != "/api/health":
             if not allowed(given_token(request)):
                 return refused(401, "a token is needed: Authorization: Bearer TOKEN")
+            reads = request.method in ("GET", "HEAD", "OPTIONS")
+            if not reads and header_token(request) is None and not own_page(request):
+                return refused(403, "the request does not come from the page of this server")
             if "transfer-encoding" in request.headers:  # a chunked body has no length to check
                 return refused(411, "send the request body with a Content-Length")
             size = request.headers.get("content-length", "0")
             if not size.isdigit() or int(size) > MAX_BODY:
                 return refused(413, f"a request body is at most {MAX_BODY} bytes")
+            kind = request.headers.get("content-type", "").partition(";")[0].strip().lower()
+            if int(size) > 0 and kind != "application/json":
+                return refused(415, "send the request body as JSON: Content-Type: application/json")
         answer: Response = await call_next(request)
         return answer
 

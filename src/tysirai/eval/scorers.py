@@ -17,6 +17,9 @@ answer scored as the card says, and it joins the scores of the dataset (`PackSco
 The 95% interval of a dataset whose card names a cluster (the patient of an X-ray) draws whole
 clusters, as the boards and `compare` do (#919). The scores say what was drawn (`Drawn`).
 
+The groups of a protocol (`groups_by`: hospital, sex, age) are scored by the same scorer, each on
+its own records, so the scores of a group are those of a run on its samples alone (`Grouped`).
+
 shortcut: the per-sample values of the boards are still branches of the board build (issue
 #485, step 3).
 
@@ -36,9 +39,18 @@ import numpy as np
 
 if TYPE_CHECKING:
     from tysirai.catalog.cards import Cluster, ClusterList
-    from tysirai.eval.protocol import DatasetEntry, Protocol
+    from tysirai.eval.protocol import DatasetEntry, GroupsBy, Protocol
 
-__all__ = ["SCORERS", "PackScores", "RecordFile", "Scorer", "count_records", "score_records"]
+__all__ = [
+    "SCORERS",
+    "Grouped",
+    "PackScores",
+    "RecordFile",
+    "Scorer",
+    "count_records",
+    "groups_problem",
+    "score_records",
+]
 
 Records = Collection[dict[str, Any]]
 """The records of one dataset: a list, or a `RecordFile`."""
@@ -238,6 +250,117 @@ class PackScores:
         return getattr(self.scores, name)
 
 
+@dataclass(frozen=True)
+class Grouped:
+    """The scores of a dataset, and those of its groups of samples (`Protocol.groups_by`)."""
+
+    scores: Any
+    groups_by: dict[str, dict[str, Any]]
+
+    def as_dict(self) -> dict[str, object]:
+        return {**self.scores.as_dict(), "groups_by": self.groups_by}
+
+    def __getattr__(self, name: str) -> Any:  # `get`, `n` and the rest of the scores
+        return getattr(self.scores, name)
+
+
+def groups_problem(protocol: Protocol, layers: Collection[str], data: Any) -> str | None:
+    """Why the samples of `data` cannot be split into the groups of the protocol: a layer that
+    the card (its `layers`) or the copy does not have, or a value that names no group. Asked
+    before a model runs."""
+    for layer in protocol.group_layers:
+        if layer not in layers or layer not in data.column_names:
+            return f"the dataset has no layer {layer!r} (groups_by)"
+    for spec in protocol.groups_by:
+        try:
+            for values in zip(*(data[layer] for layer in spec.layers), strict=True):
+                spec.group(dict(zip(spec.layers, values, strict=True)))
+        except ValueError as exc:
+            return f"groups_by: {spec.key}: {exc}"
+    return None
+
+
+def _label_counts(protocol: Protocol, labels: list[Any]) -> dict[str, int] | None:
+    """The samples of each class, or the positive ones for a multi-label protocol: a metric of a
+    group with few of them says little."""
+    if protocol.multilabel is not None:
+        return {
+            name: sum(y[k] == 1 for y in labels)
+            for k, name in enumerate(protocol.multilabel.classes)
+        }
+    if protocol.multiclass is not None:
+        classes = enumerate(protocol.multiclass.classes)
+        return {name: sum(y == k for y in labels) for k, name in classes}
+    if protocol.binary is not None:
+        return {str(k): sum(y == k for y in labels) for k in (0, 1)}
+    return None
+
+
+def _by_group(
+    protocol: Protocol,
+    spec: GroupsBy,
+    records: list[dict[str, Any]],
+    score: Callable[[Records], Any],
+) -> dict[str, Any]:
+    """The scores of each group, and three numbers on the primary metric: the worst group, the
+    gap between the best and the worst, and the mean over the groups. A group that is small or
+    has no value (one class has no AUROC) is in `left_out`: reported, not compared."""
+    from tysirai.eval.metrics.card import card_for
+
+    parts: dict[str, list[dict[str, Any]]] = {}
+    for record in records:
+        parts.setdefault(spec.group(record.get("layers", {})), []).append(record)
+    primary = protocol.primary
+    groups: dict[str, dict[str, Any]] = {}
+    values: dict[str, float] = {}
+    for name in spec.in_order(parts):
+        part = parts[name]
+        # a sample that the prefix dropped is not scored
+        seen = [r for r in part if not protocol.prefix_found or r.get("found", True)]
+        small = len(seen) < protocol.min_group
+        found: dict[str, Any] = {"samples": len(part), "small": small}
+        counts = _label_counts(protocol, _column(seen, "label"))
+        if counts is not None:
+            found["labels"] = counts
+        try:
+            scores = score(part)
+        except ValueError as exc:  # the dataset was scored: a fault of this group only
+            # a board publishes it, and the message can quote a label: only a reason without one
+            why = getattr(exc, "reason", "the samples of this group cannot be scored")
+            groups[name] = {**dict.fromkeys(protocol.metrics), **found, "problem": why}
+            continue
+        groups[name] = {**scores.as_dict(), **found}
+        value = scores.get(primary)
+        if value is not None and not small:
+            values[name] = value
+    out: dict[str, Any] = {"metric": primary, "worst": None, "gap": None, "mean": None}
+    if values:
+        lower = card_for(protocol.family, primary).direction == "lower"
+        worst = (max if lower else min)(values, key=lambda name: values[name])
+        out["worst"] = {"group": worst, "value": values[worst]}
+        out["mean"] = float(np.mean(list(values.values())))
+        if len(values) > 1:
+            out["gap"] = max(values.values()) - min(values.values())
+    out["left_out"] = [name for name in groups if name not in values]
+    return {**out, "groups": groups}
+
+
+def _group_line(found: dict[str, dict[str, Any]], digits: str) -> str:
+    """The groups in the line of the log: `; by hospital: worst south 0.61, gap ...`."""
+    out = ""
+    for key, by in found.items():
+        shown = "no group to compare"
+        if by["worst"] is not None:
+            name = by["worst"]["group"]  # a value of the data: one line, no control character
+            name = " ".join("".join(c if c.isprintable() else " " for c in name).split())
+            shown = f"worst {name} {by['worst']['value']:{digits}}"
+            shown += "" if by["gap"] is None else f", gap {by['gap']:{digits}}"
+            shown += f", mean {by['mean']:{digits}}"
+        left = f", {len(by['left_out'])} left out" if by["left_out"] else ""
+        out += f"; by {key}: {shown}{left}"
+    return out
+
+
 def _pack_value(protocol: Protocol, metric: str, records: Records) -> float | None:
     from tysirai.eval.metrics.card import pack_values
     from tysirai.eval.protocol import pack_card
@@ -249,18 +372,21 @@ def _pack_value(protocol: Protocol, metric: str, records: Records) -> float | No
     return float(np.mean(kept)) if kept else None
 
 
+def _card_cluster(entry: DatasetEntry) -> Cluster | ClusterList | None:
+    from tysirai.catalog.tiers import find_card
+
+    try:
+        return find_card(entry.dataset).card.cluster
+    except LookupError as exc:  # without the card, the unit of the interval is unknown
+        raise ValueError(f"{entry.name}: {exc}") from exc
+
+
 def _clusters(
-    entry: DatasetEntry, records: Records, cluster: Cluster | ClusterList | Literal["card"] | None
+    entry: DatasetEntry, records: Records, cluster: Cluster | ClusterList | None
 ) -> tuple[str, Clusters]:
     """What the interval draws: its unit, and the cluster number of each record."""
-    from tysirai.catalog.tiers import find_card
     from tysirai.eval.stats import cluster_index
 
-    if cluster == "card":
-        try:
-            cluster = find_card(entry.dataset).card.cluster
-        except LookupError as exc:  # without the card, the unit of the interval is unknown
-            raise ValueError(f"{entry.name}: {exc}") from exc
     trials = entry.trials is not None
     if cluster is None:
         return "trial" if trials else "sample", None
@@ -294,6 +420,34 @@ def score_records(
     the cluster of the dataset card, for the interval; by default the card is read from the
     catalogs."""
     scorer = SCORERS[protocol.family]
+    if cluster == "card":
+        cluster = _card_cluster(entry) if scorer.interval else None
+    scores = _score(protocol, entry, records, cluster)
+    if protocol.family == "text":  # the line of the STR runs since 0.1.0, kept as it is
+        line = f"word accuracy {100 * scores.word_accuracy:.2f} ({scores.n})"
+    else:
+        value = scores.get(protocol.primary)
+        shown = "none" if value is None else format(value, scorer.digits)
+        line = f"{protocol.primary} {shown} ({scorer.counted(scores, records)})"
+    if protocol.groups_by and len(records):
+        # shortcut: the records of the dataset are in memory while its groups are scored
+        kept = list(records)
+        found = {
+            spec.key: _by_group(protocol, spec, kept, lambda r: _score(protocol, entry, r, cluster))
+            for spec in protocol.groups_by
+        }
+        return Grouped(scores, found), line + _group_line(found, scorer.digits)
+    return scores, line
+
+
+def _score(
+    protocol: Protocol,
+    entry: DatasetEntry,
+    records: Records,
+    cluster: Cluster | ClusterList | None,
+) -> Any:
+    """The scores of some records of a dataset: all of them, or those of a group."""
+    scorer = SCORERS[protocol.family]
     if scorer.interval:
         unit, clusters = _clusters(entry, records, cluster)
         scores = scorer.score(protocol, entry, records, clusters)
@@ -307,9 +461,5 @@ def score_records(
         if clash := sorted(set(protocol.pack_metrics) & scores.as_dict().keys()):
             raise ValueError(f"metrics: {clash} are fields of the {protocol.family} scores")
         values = {m: _pack_value(protocol, m, records) for m in protocol.pack_metrics}
-        scores = PackScores(scores, values, list(protocol.metrics))
-    if protocol.family == "text":  # the line of the STR runs since 0.1.0, kept as it is
-        return scores, f"word accuracy {100 * scores.word_accuracy:.2f} ({scores.n})"
-    value = scores.get(protocol.primary)
-    shown = "none" if value is None else format(value, scorer.digits)
-    return scores, f"{protocol.primary} {shown} ({scorer.counted(scores, records)})"
+        return PackScores(scores, values, list(protocol.metrics))
+    return scores

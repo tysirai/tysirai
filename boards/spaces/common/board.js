@@ -428,6 +428,37 @@ function groupTable(rows, dataset, grouping) {
   return { headers: ["Model", ...names.map((g) => shown[g] || g)], rows: cells };
 }
 
+/** The colors of the error curves (style.css): more could not be told apart. */
+const CURVE_COLORS = 8;
+
+/** The error of the models on the 5%, 10%, ... 100% of a test set that they are surest of
+ * (`error_at_coverage`, #965), in percent, for the `rows` that have it. `slot` is the color: 1 to
+ * 8 for the first rows of `all`, the whole board, so a filter changes no color; 0 for the rest. */
+function errorCurves(all, rows, dataset) {
+  const errors = (r) => (r.datasets[dataset] || {}).error_at_coverage || [];
+  const colored = all.filter((r) => errors(r).length).slice(0, CURVE_COLORS);
+  return rows.filter((r) => errors(r).length).map((r) => ({
+    model: modelCell(r).text,
+    cell: modelCell(r),
+    slot: colored.indexOf(r) + 1,
+    points: errors(r).map((e, i, own) => ({ x: Math.round((100 * (i + 1)) / own.length), y: pct(e) })),
+  }));
+}
+
+/** Every second value of the curves (10%, 20%, ...), a row per model. */
+function curveTable(curves) {
+  const kept = (c) => c.points.filter((_, i) => i % 2 === 1);
+  return {
+    headers: ["Model", ...(curves.length ? kept(curves[0]).map((p) => `${p.x}%`) : [])],
+    rows: curves.map((c) => [c.cell, ...kept(c).map((p) => num(p.y))]),
+  };
+}
+
+/** The step of an axis from 0 to `max` percent with at most five steps. */
+function tickStep(max) {
+  return [1, 2, 5, 10].find((s) => max / s <= 5) || 20;
+}
+
 const X_AXES = {
   "Parameters (M)": ["parameters", 1e6],
   GFLOPs: ["flops", 1e9],
@@ -559,7 +590,8 @@ const ASCENDING = ["Rank", "Group", "Board rank", "Read right by", "Answered rig
 const Board = {
   space, LIVE, ALL, X_AXES, AGE_GROUPS, ASCENDING, editions, revision, fileUrl,
   revisionUrl, refsUrl, parseJsonl, groupOrder, datasetOrder, ciHeader, types, typeTitle,
-  families, regimes, filterRows, table, datasetTable, groupings, groupTable, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
+  families, regimes, filterRows, table, datasetTable, groupings, groupTable,
+  errorCurves, curveTable, tickStep, yAxes, points, summary, datasetCards, cardUrl, datasetLinks,
   datasetsTable, protocolRefs, asShown, readByTable, hardestTable, sampleTable, errorsTable, confusionTable,
 };
 

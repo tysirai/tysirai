@@ -43,6 +43,7 @@ import numpy as np
 
 from tysirai.eval.metrics.classification import multiclass_metrics as _accuracy_f1
 from tysirai.eval.metrics.multilabel import class_aurocs
+from tysirai.eval.metrics.selective import SELECTIVE, error_curve, selective
 
 __all__ = [
     "CALIBRATION_METRICS",
@@ -81,6 +82,8 @@ def _metric(name: str, p: np.ndarray, y: np.ndarray) -> float:
         from tysirai.eval.metrics import calibration
 
         return calibration.ece(p, y) if name == "ece" else calibration.brier(p, y)
+    if SELECTIVE.fullmatch(name):
+        return selective(name, p, y)
     predicted = p.argmax(axis=1)
     if name == "quadratic_kappa":
         return quadratic_kappa(y, predicted, p.shape[1])
@@ -122,6 +125,9 @@ class MulticlassScores:
     values: dict[str, float | None] = field(default_factory=dict)
     interval: tuple[float, float] | None = None
     """95% bootstrap interval of the primary metric."""
+    curve: list[float] = field(default_factory=list)
+    """The error on the 5%, 10%, ... 100% of the samples with the highest confidence, for a
+    protocol with a metric of `tysirai.eval.metrics.selective`."""
     no_face: int | None = None
     """Samples that the protocol leaves out, since its prefix found nothing in them."""
 
@@ -135,6 +141,8 @@ class MulticlassScores:
         out |= self.values
         if self.interval is not None:
             out[f"{self.primary}_interval"] = list(self.interval)
+        if self.curve:
+            out["error_at_coverage"] = self.curve
         return out
 
 
@@ -187,7 +195,9 @@ def score_multiclass(
         )
         if not np.isnan(draws).all():
             interval = resampled_ci(draws)
-    return MulticlassScores(kept, total, primary, total - kept, values, interval)
+    asked = next((m for m in metrics if SELECTIVE.fullmatch(m)), None)
+    curve = [] if asked is None else error_curve(fill_missing(probs, truth, answered, asked), truth)
+    return MulticlassScores(kept, total, primary, total - kept, values, interval, curve)
 
 
 def fill_missing(
@@ -196,7 +206,8 @@ def fill_missing(
     """`probs` with the rows of the samples without a prediction (`answered` False) replaced
     as the card of `metric` says: `wrong`, a probability of 1 on the class after the label;
     `worst`, on the class farthest from the label for `quadratic_kappa`, and for `auroc` a score
-    of -1 on the class of the label and 2 on every other."""
+    of -1 on the class of the label and 2 on every other. For the metrics of `selective`, a wrong
+    class with a confidence below every probability: it is the last answer, not the surest."""
     from tysirai.eval.metrics.card import card_for
 
     missing = ~np.asarray(answered, dtype=bool)
@@ -207,7 +218,10 @@ def fill_missing(
     rows = np.flatnonzero(missing)
     truth = np.asarray(labels)[rows]
     worst = card_for("multiclass", metric).missing == "worst"
-    if worst and metric == "auroc":
+    if SELECTIVE.fullmatch(metric):
+        out[rows] = -2.0
+        out[rows, (truth + 1) % k] = -1.0
+    elif worst and metric == "auroc":
         out[rows] = 2.0
         out[rows, truth] = -1.0
     else:
