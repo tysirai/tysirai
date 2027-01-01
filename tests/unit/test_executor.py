@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import json
 import weakref
+from pathlib import Path
 from typing import Any, ClassVar
 
 import pytest
 import torch
 
-from tysirai.core.executor import ExecutionError, Executor
+from tysirai.core import executor
+from tysirai.core.compat.dtr import weight_map
+from tysirai.core.executor import RESERVED, ExecutionError, Executor
 from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
+from tysirai.core.schema import load_document
 from tysirai.core.types import Port, Tensor
 
 CALLS = {"double": 0, "half": 0}
@@ -273,3 +278,39 @@ def test_the_port_check_names_the_node_and_the_port() -> None:
     model.executor.check_ports = True
     with pytest.raises(ExecutionError, match=r"node 's' \(test.Scale@1\): input 'x'"):
         model(x=torch.zeros(2, 4, 4))
+
+
+def test_the_names_of_the_weights_do_not_depend_on_torch(
+    tmp_path: Path, classifier_doc: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    x = torch.randn(2, 16)
+    plain = GraphModel(classifier_doc).eval()
+    wanted, names = plain(x=x), set(plain.state_dict())
+    assert any(n.startswith("executor.nodes.proj.") for n in names)
+    old = plain.save_pretrained(tmp_path / "old")
+
+    # a newer torch that has an attribute with the name of a node
+    monkeypatch.setattr(torch.nn.ModuleDict, "proj", lambda self: None, raising=False)
+    newer = GraphModel.from_pretrained(old).eval()
+    assert set(newer.state_dict()) == names
+    assert all(torch.equal(v, wanted[k]) for k, v in newer(x=x).items())
+
+    # a file with the other form of the key, in both directions
+    monkeypatch.setattr(executor, "RESERVED", RESERVED | {"proj"})
+    suffixed = GraphModel.from_pretrained(old).eval()
+    assert any(n.startswith("executor.nodes.proj_node.") for n in suffixed.state_dict())
+    assert all(torch.equal(v, wanted[k]) for k, v in suffixed(x=x).items())
+    other = suffixed.save_pretrained(tmp_path / "other")
+    monkeypatch.setattr(executor, "RESERVED", RESERVED)
+    back = GraphModel.from_pretrained(other).eval()
+    assert set(back.state_dict()) == names
+    assert all(torch.equal(v, wanted[k]) for k, v in back(x=x).items())
+
+
+def test_a_reserved_name_keeps_its_suffix(classifier_doc: dict[str, Any]) -> None:
+    text = load_document(classifier_doc).to_json().replace('"proj', '"training')
+    doc = load_document(json.loads(text))
+    names = set(Executor(Graph.build(doc)).state_dict())
+    assert any(n.startswith("nodes.training_node.") for n in names)
+    rules = [r["rename"]["to"] for r in weight_map(doc)["rules"]]
+    assert r"nodes.training_node.\1" in rules

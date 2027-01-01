@@ -30,6 +30,9 @@ output folder holds:
 10. `graph.json`: the graph, written when the run starts, so its checkpoints can be evaluated
    (`tysirai.train.progress`). With an `objective`, also `generation.json`, as in `model/`, so
    they can be sampled (`tysirai.sampling`).
+11. `classes.json`, with `loss.class_weight` or `data.sample`: the training rows of each class
+   and the weights of `class_weight` (`tysirai.train.balance`), written at the first step, so a
+   resume after these numbers changed is refused; `train.json` gives them as `classes`.
 
 With `seeds`, each seed runs into its own folder `seed-<seed>/`, as a recipe with that `seed`.
 
@@ -81,13 +84,14 @@ from tysirai.catalog.cards import ArraySpec
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document, parse_raw
-from tysirai.data.arrays import ArrayError, read_array
+from tysirai.data.arrays import ArrayError, read_array, read_rows
 from tysirai.data.images import rgb
 from tysirai.devices import set_rng_states
 from tysirai.files import replace
 from tysirai.sampling import GENERATION
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
+from tysirai.train.balance import balanced_draws, class_weights, count_classes, empty_classes
 from tysirai.train.losses import (
     counted,
     lost_characters,
@@ -102,6 +106,7 @@ from tysirai.train.recipe import (
     Pretrained,
     Recipe,
     TrainSplit,
+    sensitive_media,
     training_data,
     val_on_test,
 )
@@ -239,6 +244,10 @@ def _train(
     )
     of_cards = [*(recipe.data.train * of_card), *(recipe.data.val * val_of_card)]
     spec = _array_spec(recipe, of_cards)  # refused before a file is written
+    try:
+        sensitive_media(of_cards, recipe.data.media, recipe.data.allow_sensitive)
+    except ValueError as exc:
+        raise TrainingError(str(exc)) from exc
     array, val_array = spec if of_card else None, spec if val_of_card else None
     out = Path(out)
     if recipe.data.augment is not None and recipe.data.augment.transforms:  # refused before data
@@ -345,6 +354,12 @@ def _train(
         (out / "data-in-code").touch()
     (input_name,) = _single_input(model, recipe.objective)
     _check_sensors(model, recipe, of_cards)
+    if spec is not None and main:
+        from tysirai.nodes.arrays import unhandled_missing
+
+        warned = unhandled_missing(model.document, spec.missing, recipe.data.media)
+        if warned is not None:
+            say(f"warning: {warned}")
     rows = data if data is not None else _data(recipe.data.train, recipe, lists)
     checked = val_data
     if checked is None and recipe.data.val:
@@ -482,6 +497,7 @@ def _train(
         if main:
             _cut_log(log, step)
             _cut_val(val_log, step)
+            _prune(ckpt_dir, val_log, recipe)  # a full disk: room before the next one is written
         say(f"resumed at step {step} from {last.name}")
     elif resume:
         if main:
@@ -497,12 +513,24 @@ def _train(
     end = total if stop_after is None else min(total, step + stop_after)
     model.train()
     share = device_batch * micro  # rows of a step for one process
-    # bce counts some labels of a row and not others, so its parts are weighted by their
-    # counted labels (losses.counted). The column is read alone, without the images, unless
-    # a transform of the dataset (with_transform) may need the other columns
+    # bce counts some labels of a row and not others, and class weights give the rows other
+    # shares, so the parts are weighted by what they count (losses.counted). Torch averages mixed
+    # rows over their number, also with class weights: equal parts. The column is read alone,
+    # without the images, unless a transform of the dataset (with_transform) may need the others
     custom = getattr(rows, "format", {}).get("type") == "custom"
-    labels = rows[recipe.data.target] if kind == "bce" and not custom else None
-    weight = 0
+    rule = None if recipe.loss is None else recipe.loss.class_weight
+    uneven = kind == "bce" or (rule is not None and not recipe.mixes)
+    sampled = recipe.data.sample is not None
+    labels: Any = None
+    if sampled:  # read once, for the draws of every epoch
+        # a transform of the dataset may draw from the generator of the steps
+        with torch.random.fork_rng(devices=[]):
+            labels = list(rows[recipe.data.target])
+    elif uneven and not custom:
+        labels = rows[recipe.data.target]
+    weight = 0.0
+    class_weight: list[float] | None = None
+    balance = rule is not None or sampled  # the classes are counted at the first batch
     opened = log.open("a", encoding="utf-8", newline="\n") if main else contextlib.nullcontext()
     if track is None and resume and (out / "mlflow.json").is_file():
         track = "mlflow"  # the curves of a tracked run go on in its MLflow run
@@ -524,13 +552,18 @@ def _train(
 
     def rows_of(at: int) -> tuple[int, torch.Tensor, list[int]]:
         """The epoch of step `at`, the rows of the step, and those of this process. They depend
-        on the seed and the epoch only, so a batch can be read before its step."""
+        on the seed and the epoch only, so a batch can be read before its step. With
+        `data.sample` they are draws (`balanced_draws`): the row is `draw % len(rows)`."""
         epoch, index = divmod(at, batches_per_epoch)
         if epoch not in orders:
             if len(orders) > 1:  # this epoch and the next one, which is read ahead
                 orders.pop(min(orders))
             generator = torch.Generator().manual_seed(_order_seed(recipe, epoch))
-            orders[epoch] = torch.randperm(len(rows), generator=generator)
+            orders[epoch] = (
+                torch.randperm(len(rows), generator=generator)
+                if not sampled
+                else balanced_draws(labels, generator)
+            )
         picked = orders[epoch][index * recipe.batch_size : (index + 1) * recipe.batch_size]
         return epoch, picked, picked[rank * share : (rank + 1) * share].tolist()
 
@@ -539,6 +572,7 @@ def _train(
         epoch, _, mine = rows_of(at)
         few = mine[start : start + device_batch]
         if features is not None:
+            few = [i % len(rows) for i in few]
             return (None if loss_fn is None else rows[few][recipe.data.target]), None
         return parts[epoch, few]
 
@@ -599,7 +633,7 @@ def _train(
             while step < end:
                 began = time.perf_counter()
                 epoch, picked, mine = rows_of(step)
-                if kind == "bce":  # every process knows the whole step: no exchange needed
+                if uneven:  # every process knows the whole step: no exchange needed
                     step_labels = (
                         [labels[i] for i in picked.tolist()]
                         if labels is not None
@@ -615,7 +649,9 @@ def _train(
                         images = _to(cpu_images, accelerator.device)
                     else:  # the outputs of the frozen nodes, read from the cache
                         images = {
-                            r: torch.from_numpy(np.asarray(v[few])).to(accelerator.device)
+                            r: torch.from_numpy(np.asarray(v[[i % len(rows) for i in few]])).to(
+                                accelerator.device
+                            )
                             for r, v in features.items()
                         }
                     parents = None
@@ -638,24 +674,41 @@ def _train(
                                         inner, rows, recipe, input_name, accelerator.device, array
                                     )
                                 if not recipe.data.filter_targets:  # those that fit were kept
-                                    warned = check_targets(rows, recipe, inner, scores.shape, sizes)
+                                    # a random transform of the dataset draws here: a resume has
+                                    # the random state from after the check of the first start
+                                    with (
+                                        torch.random.fork_rng(devices=[])
+                                        if restoring
+                                        else contextlib.nullcontext()
+                                    ):
+                                        warned = check_targets(
+                                            rows, recipe, inner, scores.shape, sizes
+                                        )
                                     if warned is not None:
                                         say(f"warning: {warned}")
                                 if checked is not None and not val_custom:
                                     check_targets(
                                         checked, recipe, inner, scores.shape, what="validation"
                                     )
+                            if balance:
+                                balance = False
+                                class_weight = _balance(
+                                    recipe, rows, scores.shape[-1], out, restoring, main
+                                )
+                                loss_fn = make_loss(
+                                    kind, inner, recipe.scored, uncertain, smoothing, class_weight
+                                )
                             if parents is not None:  # a probability for each class
                                 classes = torch.eye(scores.shape[-1], device=scores.device)
                                 targets = parents @ classes[torch.as_tensor(targets).long()]
                             loss = scores if loss_fn is None else loss_fn(scores, targets)
-                            if kind != "bce":  # every sample counts: equal parts
+                            if not uneven:  # every sample counts: equal parts
                                 loss = loss / micro
-                            else:  # weighted by its share of the counted labels of the step, times
-                                # the processes, since DDP averages the gradients
+                            else:  # weighted by its share of what the step counts, times the
+                                # processes, since DDP averages the gradients
                                 if start == 0:
-                                    weight = counted(kind, step_labels, uncertain)
-                                here = counted(kind, targets, uncertain)
+                                    weight = counted(kind, step_labels, uncertain, class_weight)
+                                here = counted(kind, targets, uncertain, class_weight)
                                 loss = loss * (here * world / weight if weight else 0.0)
                         accelerator.backward(loss)
                     total_loss += loss.detach()
@@ -676,7 +729,8 @@ def _train(
                     )
                     raise TrainingError(
                         f"step {step + 1}: the loss is {value}; on the last batch of the step, "
-                        f"{found}; its rows: {_row_names(rows, recipe, few)}"
+                        f"{found}; its rows: "
+                        f"{_row_names(rows, recipe, [i % len(rows) for i in few])}"
                     )
                 # the rate of the recipe, whatever the scale of the groups
                 lr = recipe.optimizer.lr * lr_factor(schedule.scheduler.last_epoch)
@@ -750,6 +804,7 @@ def _train(
                             if step == end or stopping or chosen_from:
                                 raise
                             say(f"step {step}: no checkpoint, the training goes on: {exc}")
+                        _prune(ckpt_dir, val_log, recipe)  # after the new one is in place
                     accelerator.wait_for_everyone()  # a resume finds the same checkpoint everywhere
                     say(
                         f"step {step}: loss {value:.4f}; data: {waited / timed:.2f} s of "
@@ -840,6 +895,8 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
         )
         for one in (was, now):  # it permits a run and changes no step; a stricter rule may ask
             one["data"].pop("val_on_test")  # for it after the run started (#876)
+            one["data"].pop("allow_sensitive")
+            one.pop("checkpoint_keep")  # no step either: a full disk may ask for it (#938)
             one.pop("freeze_cache")  # it changes the speed only (#943)
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
@@ -926,6 +983,45 @@ def check_targets(
     return None
 
 
+def _balance(
+    recipe: Recipe, rows: Any, classes: int, out: Path, restoring: bool, main: bool
+) -> list[float] | None:
+    """The weights of the classes for the loss, None with `data.sample`. The count of each class
+    and the weights go to `classes.json`; a resume counts again, and refuses other numbers."""
+    # a transform of the dataset may draw from the generator of the steps
+    with torch.random.fork_rng(devices=[]):
+        found = class_balance(recipe, rows, classes)
+    saved = out / "classes.json"
+    if restoring and saved.is_file():
+        was = json.loads(saved.read_text(encoding="utf-8"))
+        if was != found:
+            raise TrainingError(
+                f"resume: the training rows of the classes changed since the run started: {was}, "
+                f"now {found}; restore the data or train in another folder"
+            )
+    elif main:
+        part = saved.with_name(saved.name + ".tmp")
+        part.write_text(json.dumps(found) + "\n", encoding="utf-8")
+        replace(part, saved)
+    return found.get("weights")
+
+
+def class_balance(recipe: Recipe, rows: Any, classes: int) -> dict[str, Any]:
+    """The training rows of each class, and with `loss.class_weight` the `weights`. A class
+    that cannot be balanced is refused."""
+    rule = None if recipe.loss is None else recipe.loss.class_weight
+    if isinstance(rule, list) and len(rule) != classes:
+        raise TrainingError(
+            f"loss.class_weight: {len(rule)} weights for the {classes} classes of {recipe.scored}"
+        )
+    uncertain = None if recipe.loss is None else recipe.loss.uncertain
+    counts = count_classes(recipe.kind, rows[recipe.data.target], classes, uncertain)
+    if not isinstance(rule, list) and (empty := empty_classes(counts)):
+        what = "data.sample" if rule is None else "loss.class_weight"
+        raise TrainingError(f"{what}: {', '.join(empty)}, so it cannot be balanced")
+    return counts if rule is None else {**counts, "weights": class_weights(rule, counts)}
+
+
 def row_shapes(
     model: GraphModel, rows: Any, recipe: Recipe, input_name: str, device: Any, array: Any
 ) -> Callable[[int], Sequence[int]]:
@@ -933,7 +1029,13 @@ def row_shapes(
     seen: dict[tuple[int, ...], Sequence[int]] = {}
 
     def shape(i: int) -> Sequence[int]:
-        images = _images(rows[[i]][recipe.data.media], recipe, model, input_name, array=array)
+        images = _images(
+            _batch(rows, [i], recipe, array)[recipe.data.media],
+            recipe,
+            model,
+            input_name,
+            array=array,
+        )
         size = tuple(images[0].shape)
         if size not in seen:
             training = model.training
@@ -1187,7 +1289,8 @@ def _prefix_features(
     if len(rows) == 0:
         return "there is no training row"
     executor = model.executor
-    nodes = torch.nn.ModuleDict({executor.keys[n]: executor.node(n) for n in frozen})
+    nodes = torch.nn.ModuleDict()
+    nodes._modules.update({executor.keys[n]: executor.node(n) for n in frozen})  # as Executor
     fingerprint = getattr(rows, "_fingerprint", None)
     read: dict[str, Any] = {
         "outputs": boundary,
@@ -1214,7 +1317,7 @@ def _prefix_features(
             raise _NotCachedError(f"the run reads {used} of the {len(rows)} rows")
         shapes: list[tuple[int, ...]] | None = None
         for start in range(0, len(rows), batch):
-            few = rows[start : start + batch]
+            few = _batch(rows, slice(start, start + batch), recipe, array)
             images = _to(
                 _images(
                     few[recipe.data.media],
@@ -1732,9 +1835,9 @@ def _validate(
     array: ArraySpec | None = None,
 ) -> dict[str, Any]:
     """The scores of the validation rows: for `cross_entropy`, the argmax of the loss logits
-    with the binary metrics (two classes) or `accuracy` and `f1_macro`; for `l1` and `mse`,
-    the MAE of the values; for `bce`, `auroc_mean` and the AUROC of each class (`auroc_<k>`,
-    by class index), on the labels 0 and 1."""
+    with the binary metrics (two classes) or `accuracy` and `f1_macro`, and with
+    `balanced_accuracy`; for `l1` and `mse`, the MAE of the values; for `bce`, `auroc_mean` and
+    the AUROC of each class (`auroc_<k>`, by class index), on the labels 0 and 1."""
     if recipe.objective is not None:
         return _validate_objective(
             model, rows, recipe, input_name, accelerator, batch_size or recipe.batch_size, array
@@ -1753,7 +1856,7 @@ def _validate(
         with torch.no_grad():
             size = batch_size or recipe.batch_size
             for start in range(0, len(rows), size):
-                batch = rows[start : start + size]
+                batch = _batch(rows, slice(start, start + size), recipe, array)
                 truth.extend(batch[recipe.data.target])  # a list or a NumPy column
                 inputs = _images(
                     batch[recipe.data.media],
@@ -1787,11 +1890,16 @@ def _validate(
     n = len(labels)
     if regression:
         return {"n": n, "mae": mae(np.array(predicted), np.array(labels))}
+    p, y = np.array(predicted), np.array(labels)
+    # the mean recall over the classes that are a label, as the protocols score it
+    balanced = {
+        "balanced_accuracy": float(np.mean([(p[y == c] == c).mean() for c in np.unique(y)]))
+    }
     if classes > 2:
-        return {"n": n, **multiclass_metrics(np.array(predicted), np.array(labels))}
+        return {"n": n, **multiclass_metrics(p, y), **balanced}
     names = ["accuracy", "precision", "recall", "f1", "specificity"]
     binary = score_binary([*predicted], labels, metrics=names)
-    return {"n": binary.n, **binary.values}
+    return {"n": binary.n, **binary.values, **balanced}
 
 
 def _validate_objective(
@@ -1811,7 +1919,7 @@ def _validate_objective(
         with torch.no_grad():
             for start in range(0, len(rows), size):
                 few = list(range(start, min(start + size, len(rows))))
-                batch = rows[few]
+                batch = _batch(rows, few, recipe, array)
                 images = _images(
                     batch[recipe.data.media], recipe, model, input_name,
                     names=batch.get("sample_id"), array=array,
@@ -1828,13 +1936,56 @@ def _best(val_log: Path, recipe: Recipe) -> dict[str, Any]:
     """The record of the epoch chosen by `select`: the best value, the earlier epoch on a
     tie; an epoch whose metric is undefined (missing or NaN) is never chosen."""
     assert recipe.select is not None
+    if (best := _best_until(_scored(val_log, recipe), recipe)) is None:
+        raise TrainingError(
+            f"select: no epoch has a value of {recipe.select.metric} in {val_log.name}"
+        )
+    return best
+
+
+def _scored(val_log: Path, recipe: Recipe) -> list[dict[str, Any]]:
+    """The records of the epochs with a value of the metric of `select`."""
+    assert recipe.select is not None
     lines = val_log.read_text(encoding="utf-8").splitlines() if val_log.is_file() else []
+    metric = recipe.select.metric
     records = [json.loads(line) for line in lines]
+    return [r for r in records if r.get(metric) is not None and math.isfinite(r[metric])]
+
+
+def _best_until(
+    scored: list[dict[str, Any]], recipe: Recipe, step: float = math.inf
+) -> dict[str, Any] | None:
+    """The best of the epochs that ended at `step` or before."""
+    assert recipe.select is not None
     metric, sign = recipe.select.metric, 1 if recipe.select.mode == "max" else -1
-    scored = [r for r in records if r.get(metric) is not None and math.isfinite(r[metric])]
-    if not scored:
-        raise TrainingError(f"select: no epoch has a value of {metric} in {val_log.name}")
-    return max(scored, key=lambda r: (sign * r[metric], -r["step"]))
+    past = [r for r in scored if r["step"] <= step]
+    return max(past, key=lambda r: (sign * r[metric], -r["step"]), default=None)
+
+
+def _prune(ckpt_dir: Path, val_log: Path, recipe: Recipe) -> None:
+    """Delete the checkpoints that `checkpoint_keep` does not keep: all but the newest ones and,
+    with `select`, the best epoch as each of these knew it. A resume from the older one, when the
+    newest is damaged, can then still choose the best epoch of its past."""
+    if recipe.checkpoint_keep is None:
+        return
+    found = {s: p for p in checkpoint.newest_first(ckpt_dir) if (s := checkpoint.step_of(p))}
+    keep = set(sorted(found, reverse=True)[: recipe.checkpoint_keep])
+    if recipe.select is not None:
+        scored = _scored(val_log, recipe)
+        keep |= {b["step"] for s in set(keep) if (b := _best_until(scored, recipe, s))}
+    checkpoint.delete([p for s, p in found.items() if s not in keep], ckpt_dir)
+
+
+def checkpoints_of(recipe: Recipe, rows: int) -> int:
+    """How many checkpoints a run on `rows` training rows leaves, if it is not interrupted."""
+    epoch = rows // recipe.batch_size
+    total = recipe.steps or epoch * (recipe.epochs or 0)
+    steps = {total, *range(recipe.checkpoint_every, total + 1, recipe.checkpoint_every)}
+    if recipe.data.val:
+        steps |= set(range(epoch, total + 1, epoch))
+    if recipe.checkpoint_keep is None:
+        return len(steps)
+    return min(len(steps), recipe.checkpoint_keep + (recipe.select is not None))
 
 
 def _cut_val(val_log: Path, step: int) -> None:
@@ -1969,7 +2120,10 @@ class _Parts(torch.utils.data.Dataset[Any]):
 
     def read(self, epoch: int, few: list[int]) -> tuple[Any, Any]:
         data = self.recipe.data
-        batch = self.rows[few]
+        numbers = [i % len(self.rows) for i in few]  # with data.sample, `few` are draws
+        batch = _batch(self.rows, numbers, self.recipe, self.array)
+        if data.augment is not None and data.augment.redraw == "per_run":
+            few = numbers  # one augmentation of a row, however often it is drawn
         images = _read_images(
             batch[data.media], self.recipe, self.ragged, few, epoch, batch.get("sample_id"),
             self.array, self.kept,
@@ -2006,6 +2160,11 @@ def _worker_signals(_: int) -> None:
     for name in ("SIGTERM", "SIGHUP"):
         if hasattr(signal, name):
             signal.signal(getattr(signal, name), second)
+
+
+def _batch(rows: Any, key: Any, recipe: Recipe, array: ArraySpec | None) -> Any:
+    """`rows[key]`, with the arrays of a parquet column as NumPy arrays."""
+    return rows[key] if array is None else read_rows(rows, key, recipe.data.media)
 
 
 def _images(
@@ -2372,9 +2531,10 @@ def training_record(recipe: Recipe, out: Path, model: GraphModel) -> dict[str, A
 
     init = recipe.init if isinstance(recipe.init, str) else "pretrained"
     chosen = named(recipe.data.val) if recipe.select is not None else []
-    spec = _array_spec(recipe)
+    spec, splits = _array_spec(recipe), [*recipe.data.train, *recipe.data.val]
+    read = sensitive_media(splits, recipe.data.media, None)  # refused before the training
     arrays = None if spec is None else {recipe.data.media: model_meaning(model.document, spec)}
-    return training_data(recipe.model, init, named(recipe.data.train), chosen, arrays)
+    return training_data(recipe.model, init, named(recipe.data.train), chosen, arrays, read)
 
 
 def _finish(
@@ -2424,6 +2584,8 @@ def _finish(
         record["ema"] = recipe.ema.model_dump()
     if selected is not None:
         record["selected"] = {"epoch": selected["epoch"], "step": selected["step"]}
+    if (balanced := out / "classes.json").is_file():
+        record["classes"] = json.loads(balanced.read_text(encoding="utf-8"))
     if blob:
         record["graph_blob"] = blob
     ids = out / "ids.json"

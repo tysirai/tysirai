@@ -22,6 +22,8 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
+import re
 import shutil
 import warnings
 from pathlib import Path
@@ -126,6 +128,23 @@ def latest(folder: Path) -> Path | None:
 def newest_first(folder: Path) -> list[Path]:
     """The checkpoints of `folder` that have their state file, from the highest step down."""
     return sorted((p for p in folder.glob("step-*") if (p / STATE).is_file()), reverse=True)
+
+
+def step_of(checkpoint: Path) -> int | None:
+    """The step in the name of a checkpoint folder, None for a folder that `save` did not name."""
+    found = re.fullmatch(r"step-(\d{9,})", checkpoint.name)
+    return int(found[1]) if found else None
+
+
+def delete(checkpoints: list[Path], folder: Path) -> None:
+    """Delete `checkpoints` of `folder`. Each is renamed first, so that a stop in the middle
+    leaves no half checkpoint for a resume to read. One that another program holds open is left
+    for the next call."""
+    for path in checkpoints:
+        with contextlib.suppress(OSError):
+            os.replace(path, folder / f".{path.name}.gone")
+    for gone in folder.glob(".step-*.gone"):  # also what an earlier call could not delete
+        shutil.rmtree(gone, ignore_errors=True)
 
 
 def set_aside(checkpoint: Path) -> None:

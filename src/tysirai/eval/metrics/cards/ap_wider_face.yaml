@@ -4,7 +4,9 @@ version: 1
 title: Average precision, as the evaluation of WIDER FACE
 definition: Area under the precision envelope over 1,000 score thresholds, a prediction matching a face
   at an IoU of at least 0.5 with pixels counted inclusively, scores normalized over the set; `ap@<subset>`
-  counts the faces of a subset and ignores the others.
+  counts the faces of a subset and ignores the others. An image without a face is skipped, so false
+  alarms on it do not count, and the thresholds are steps of the score, so the value depends on how
+  the scores are spread; `coco_ap50` has neither limit.
 formula: '\mathrm{AP} = \sum_{t=1}^{1000} (r_t - r_{t-1}) \max_{u \ge t} p_u, \quad p_t = \frac{F_t}{D_t}, \quad r_t = \frac{F_t}{G}, \quad r_0 = 0'
 symbols:
   't': 'index of the score threshold 1 - t / 1000'

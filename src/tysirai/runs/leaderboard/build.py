@@ -84,6 +84,7 @@ from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import CONFIG_NAME, untrusted_types
 from tysirai.core.schema import SchemaError, load_document
 from tysirai.core.taxonomy import TaxonomyError, TaxonomyRecord, taxonomy_record
+from tysirai.eval.metrics import coco
 from tysirai.eval.metrics.card import card_for, in_family, pack_values, per_sample_of
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
 from tysirai.eval.metrics.multiclass import fill_missing as fill_multiclass
@@ -123,8 +124,8 @@ BUILT_SCHEMAS = frozenset({"board-results/1", BOARD_RESULTS})
 """Schemas of earlier builds that a new build may replace."""
 STATISTICS_METHOD = "percentile bootstrap, samples resampled within each dataset"
 DETECTION_METHOD = (
-    "percentile bootstrap, images resampled within each dataset and AP computed again on each "
-    "resample"
+    "percentile bootstrap, images resampled within each dataset and the metric computed again "
+    "on each resample"
 )
 MULTILABEL_METHOD = (
     "percentile bootstrap, images resampled within each dataset and AUROC computed again on "
@@ -169,6 +170,8 @@ class PublishedModel:
     revision: str | None = None
     seeds: list[int] | None = None
     """The seeds that TysirAI trained the version with; None when no training record says so."""
+    input: dict[str, Any] | None = None
+    """What the encoder sees of an image (`_input_of`)."""
 
 
 def published_model(name: str) -> PublishedModel:
@@ -181,7 +184,30 @@ def published_model(name: str) -> PublishedModel:
     card = ModelCard.load(folder)
     if card.taxonomy is None:  # a model-card/2 card: the record is derived from its graph
         card = card.model_copy(update={"taxonomy": _derived_record(folder)})
-    return PublishedModel(card, dict(resolved.files), resolved.revision, _seeds(name, card))
+    return PublishedModel(
+        card, dict(resolved.files), resolved.revision, _seeds(name, card), _input_of(folder)
+    )
+
+
+_INPUTS = {
+    "retina.FLAIRPreprocess@1": ("size", "full frame"),
+    "histo.Preprocess@2": ("crop", "center crop"),
+}
+"""Preprocessing node to its argument with the pixels of a side, and the part of the image."""
+
+
+def _input_of(folder: Path) -> dict[str, Any] | None:
+    """The input of the encoder, from the graph (#789): `{"pixels": 512, "view": "full frame"}`.
+    None when the graph does not have exactly one node of `_INPUTS`."""
+    try:
+        nodes = load_document(folder / CONFIG_NAME).nodes.values()
+    except SchemaError:
+        return None
+    found = [n for n in nodes if n.type in _INPUTS]
+    if len(found) != 1:
+        return None
+    argument, view = _INPUTS[found[0].type]
+    return {"pixels": found[0].args[argument], "view": view}
 
 
 def _seeds(name: str, card: ModelCard) -> list[int] | None:
@@ -533,6 +559,14 @@ def _row(
         training = _training(card, parts, list(runs.values()))
     complexity = first.record.get("complexity") or {}
     seeds = [m.seeds for _, m in models.values()]
+    # a VLM scored without generation: what its counted answers hold, None when not recorded (#953)
+    mass = {
+        d.name: (runs[p.ref].metrics.get("answer_mass") or {}).get(d.name)
+        for p in parts
+        if p.protocol.family in ("multilabel", "multiclass")
+        and models[p.ref][1].card.model_type == "vlm"
+        for d in p.protocol.datasets
+    }
     org_name, version = name.rsplit("@", 1)
     return {
         "model": org_name,
@@ -546,6 +580,7 @@ def _row(
         "average": average,
         "groups": groups,
         "datasets": datasets,
+        **({"answer_mass": mass} if mass else {}),
         # 0 is "not counted" (torch cannot see inside an ONNX or OpenCV network): unknown, not 0
         "complexity": {
             k: complexity.get(k) or None
@@ -565,6 +600,7 @@ def _row(
         "regime": next((k for k, names_ in (spec.regimes or {}).items() if name in names_), None),
         # None: not trained by TysirAI, or without a record
         "seeds": None if None in seeds else sorted({s for own in seeds for s in own or []}),
+        **({"input": model.input} if model.input else {}),
     }
 
 
@@ -754,26 +790,33 @@ def _per_sample(
 
 def _detection_curves(
     name: str, run: Run, protocol: Protocol, averaged: list[str], metric: str, primary: float
-) -> tuple[list[list[str]], list[tuple[Any, Any]]]:
-    """Sample ids and per-image AP counts (`image_curves`) on each averaged dataset, in sample
-    id order, scored again from the predictions; their mean AP must be the primary value."""
+) -> tuple[list[list[str]], list[tuple[Any, ...]]]:
+    """Sample ids and, on each averaged dataset, what `_resampled_ap` takes: the per-image AP
+    counts (`image_curves`), or the matches of a COCO metric. The images are in sample id order,
+    scored again from the predictions; the mean must be the primary value."""
     import numpy as np
 
     _, _, subset = metric.partition("@")
     ids: list[list[str]] = []
-    curves: list[tuple[Any, Any]] = []
+    curves: list[tuple[Any, ...]] = []
     values = []
     for dataset in averaged:
-        records = sorted(run.predictions(dataset), key=lambda r: str(r["sample_id"]))
+        given = list(run.predictions(dataset))
+        records = sorted(given, key=lambda r: str(r["sample_id"]))
         ids.append([str(r["sample_id"]) for r in records])
         if len(set(ids[-1])) != len(ids[-1]):
             raise BoardError([f"{name}: run {run.id} repeats sample ids in {dataset}"])
-        preds = normalized([np.asarray(r["prediction"], dtype=float) for r in records])
-        faces = [np.asarray(r["label"], dtype=float).reshape(-1, 4) for r in records]
-        keep = [r["subsets"][subset] for r in records] if subset else None
-        image, counts = image_curves(preds, faces, keep)
-        curves.append((image, counts))
-        values.append(float(resampled_ap(image, counts, np.ones((1, len(records))))[0]))
+        if metric in coco.METRICS:  # equal scores keep the order of the run, as in its scores
+            place = {s: i for i, s in enumerate(ids[-1])}
+            matches = coco.match([r["prediction"] for r in given], [r["label"] for r in given])
+            matches = matches.moved(np.array([place[str(r["sample_id"])] for r in given], int))
+            curves.append((matches.counts, matches, metric))
+        else:
+            preds = normalized([np.asarray(r["prediction"], dtype=float) for r in records])
+            faces = [np.asarray(r["label"], dtype=float).reshape(-1, 4) for r in records]
+            keep = [r["subsets"][subset] for r in records] if subset else None
+            curves.append(image_curves(preds, faces, keep))
+        values.append(float(_resampled_ap(curves[-1], np.ones((1, len(records))))[0]))
     again = sum(values) / len(values)
     if not abs(again - primary) <= 1e-9:
         raise BoardError(
@@ -918,6 +961,8 @@ def _resampled_multiclass(part: tuple[Any, ...], weights: Any) -> Any:
 
 
 def _resampled_ap(part: tuple[Any, ...], weights: Any) -> Any:
+    if len(part) == 3:  # a COCO metric (`_detection_curves`)
+        return coco.resampled(part[1], part[2], weights)
     return resampled_ap(part[0], part[1], weights)
 
 

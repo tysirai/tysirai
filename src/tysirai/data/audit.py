@@ -23,6 +23,7 @@ from itertools import combinations
 from pathlib import Path
 from typing import Any
 
+from tysirai.catalog.groups import shared_groups
 from tysirai.catalog.names import known_names
 from tysirai.catalog.protocols import benchmarks_of, fold_codes
 from tysirai.catalog.scanner import Registry
@@ -129,11 +130,11 @@ def audit(
             f"samples of {b} have a file that is identical to one of {a}", shared,
         )  # fmt: skip
         if unit is not None:
-            both = {*one.groups} & {*two.groups}
-            shared = [i for i, g in zip(two.ids, two.groups, strict=True) if g in both]
+            (pair,) = shared_groups({a: one.groups, b: two.groups})
             add(
-                "group_across_splits", "note", f"{a}, {b}", len(shared), len(two.ids),
-                f"samples of {b} are of {len(both):,} units ({unit}) that are also in {a}", shared,
+                "group_across_splits", "note", f"{a}, {b}", len(pair.rows), len(two.ids),
+                f"samples of {b} are of {len(pair.groups):,} units ({unit}) that are also in {a}",
+                (two.ids[i] for i in pair.rows),
             )  # fmt: skip
     _benchmarks(found, splits, add)
 

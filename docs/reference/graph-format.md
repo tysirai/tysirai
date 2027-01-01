@@ -286,7 +286,10 @@ with Server(model, device="cuda", edges=batch) as server:
 
 `GraphModel.from_pretrained(folder)` checks every checksum before reading, and never loads
 pickle files. Like `tysirai.load`, it allows only registered node types and plain `torch.nn`
-classes unless `trust_code=True`.
+classes unless `trust_code=True`. So do `tysirai.core.graph.validate`,
+`tysirai.core.compose.check_stack` and `tysirai.core.shapes.preview`. `Graph.build(document)` and
+`GraphModel(document)` do not check it: they import what the graph names, so use them only for a
+graph that you trust.
 
 ## 9. Stacks
 

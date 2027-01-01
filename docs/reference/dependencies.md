@@ -39,6 +39,7 @@ This page is written by `scripts/dependency_licenses.py` and checked in CI.
 | [pillow](https://python-pillow.org) | MIT-CMU | vision, seg, matlab, cxr, video, vlm, train, data, mcp, generate |
 | [platformdirs](https://github.com/tox-dev/platformdirs) | MIT | core |
 | [pre_commit](https://github.com/pre-commit/pre-commit) | MIT | dev |
+| [pycocotools](https://github.com/ppwwyyxx/cocoapi) | FreeBSD | dev |
 | [pydantic](https://github.com/pydantic/pydantic) | MIT | core |
 | [pytest](https://docs.pytest.org/en/latest/) | MIT | dev |
 | [pytest-cov](https://pytest-cov.readthedocs.io/en/latest/changelog.html) | MIT | dev |

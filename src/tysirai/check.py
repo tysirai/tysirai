@@ -174,6 +174,7 @@ def _one_step(
     import copy
     import json
 
+    from tysirai.nodes.arrays import unhandled_missing
     from tysirai.train import trainer
 
     rows = trainer._data(recipe.data.train, recipe, lists)
@@ -183,6 +184,10 @@ def _one_step(
     few = recipe.batch_size * (4 if recipe.data.filter_targets else 1)
     # the selection needs a defined score, which a few rows may not give: its name is checked below
     one = recipe.model_copy(update={"steps": 1, "epochs": None, "seeds": None, "select": None})
+    # nor have a few rows every class: all of them are counted below
+    one.data = recipe.data.model_copy(update={"sample": None})
+    if recipe.loss is not None:
+        one.loss = recipe.loss.model_copy(update={"class_weight": None})
     with tempfile.TemporaryDirectory(prefix="tysirai-check-", ignore_cleanup_errors=True) as tmp:
         run = Path(tmp) / "run"
         trainer.train(
@@ -203,6 +208,11 @@ def _one_step(
             trainer._adapt(trained_model, recipe.adapter)
         names = trainer.named_without_decay(trained_model)
         checks.ok("no weight decay", f"named by the model: {', '.join(names)}")
+    spec = trainer._array_spec(recipe)
+    if spec is not None:
+        said = unhandled_missing(model.document, spec.missing, recipe.data.media)
+        if said is not None:
+            checks.append(Check("missing values", "warn", said, "add an array.Prepare@1 node"))
     augment = recipe.data.augment
     epochs = recipe.epochs or recipe.steps / max(1, len(rows) // recipe.batch_size)
     if augment is not None and augment.redraw == "per_run" and epochs > 1:
@@ -222,12 +232,35 @@ def _one_step(
         said = checks.make("targets", lambda: _targets(recipe, rows, val, model))
         if said is not None:
             checks.append(said)
+            if recipe.kind in ("cross_entropy", "bce"):
+                checks.make("classes", lambda: _classes(checks, recipe, rows, model))
     place = out.absolute()
     while not place.exists():
         place = place.parent
-    free = shutil.disk_usage(place).free
-    text = f"a checkpoint has {size / 2**20:.0f} MB; {free / 2**30:.0f} GB free in the output disk"
-    checks.append(Check("disk", "ok" if free > 2 * size else "fail", text))
+    checks.append(_disk(recipe, len(rows), size, shutil.disk_usage(place).free, out))
+
+
+def _disk(recipe: Any, rows: int, size: int, free: int, out: Path) -> Check:
+    """Whether the checkpoints of the whole run fit in the output disk, each of `size` bytes, with
+    room for one more: the next one is written before an old one is deleted, and the model comes
+    after the last one. A resumed run has some of them already."""
+    from tysirai.train import checkpoint, trainer
+
+    folders = [out / f"seed-{s}" for s in recipe.seeds] if recipe.seeds else [out]
+    each = trainer.checkpoints_of(recipe, rows)
+    there = sum(min(each, len(checkpoint.newest_first(f / "checkpoints"))) for f in folders)
+    number = each * len(folders)
+    need = (number - there + 1) * size
+    written = f" ({there} are written)" if there else ""
+    text = (
+        f"{number} checkpoints of {size / 2**20:.0f} MB{written} and room for one more need "
+        f"{need / 2**30:.1f} GB; {free / 2**30:.1f} GB free in the output disk"
+    )
+    if free > need:
+        return Check("disk", "ok", text)
+    fewer = recipe.checkpoint_keep is None and each > 3
+    fix = "set checkpoint_keep in the recipe" if fewer else "free some space, or give another --out"
+    return Check("disk", "fail", text, fix)
 
 
 def _restored(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:
@@ -240,6 +273,42 @@ def _restored(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:
     error = trainer.restore_error(model.eval(), recipe, images)
     said = f"prepare, then restore, changes the first row by {error:.2%} of its deviation"
     checks.append(Check("restore", "ok" if error <= 0.1 else "fail", said))
+
+
+def _classes(checks: _Checks, recipe: Any, rows: Any, model: Any) -> None:
+    """The share of each class in the training rows, and whether they can be balanced."""
+    from tysirai.train import trainer
+    from tysirai.train.balance import count_classes
+
+    (name,) = trainer._single_input(model)
+    array = trainer._array_spec(recipe)
+    classes = trainer.row_shapes(model, rows, recipe, name, "cpu", array)(0)[-1]
+    if recipe.loss.class_weight is not None or recipe.data.sample is not None:
+        found = trainer.class_balance(recipe, rows, classes)
+        if "weights" in found:
+            shown = ", ".join(f"{k}: {w:.3g}" for k, w in enumerate(found["weights"]))
+            checks.ok("class weights", shown)
+    counted = count_classes(recipe.kind, rows[recipe.data.target], classes, recipe.loss.uncertain)
+    multilabel = recipe.kind == "bce"
+    counts = counted["positive" if multilabel else "rows"]
+    of = counted["negative"] if multilabel else [len(rows) - n for n in counts]
+    order = sorted(range(classes), key=lambda k: -counts[k])
+    # with many classes, the ends are enough
+    shown = ", ".join(f"{k}: {counts[k] / max(1, counts[k] + of[k]):.1%}" for k in (
+        order if classes <= 10 else [*order[:3], *order[-3:]]
+    ))  # fmt: skip
+    what = "the positives of each class" if multilabel else "each class"
+    said = f"share of {what} in the {len(rows)} training rows, the most common first: {shown}"
+    if classes > 10:
+        said += f" (the 3 most common and the 3 rarest of {classes})"
+    metric = None if recipe.select is None else recipe.select.metric
+    if metric == "accuracy" and max(counts) > 10 * min(counts):
+        other = "balanced_accuracy or f1_macro" if classes > 2 else "balanced_accuracy"
+        fix = f"select {other}; see also loss.class_weight and data.sample"
+        said += "; `accuracy` hardly counts the rare ones"
+        checks.append(Check("classes", "warn", said, fix))
+    else:
+        checks.ok("classes", said)
 
 
 def _targets(recipe: Any, rows: Any, val: Any, model: Any) -> Check:

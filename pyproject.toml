@@ -67,6 +67,7 @@ tflite = ["onnx>=1.22", "onnxscript>=0.7", "onnxruntime>=1.26", "ai-edge-litert>
 dev = [
     "pytest>=8",
     "pytest-cov>=5",
+    "pycocotools>=2.0.10",  # the reference of the COCO metrics in the tests
     "soundfile>=0.12",  # the audio tests decode synthetic WAV files
     "ruff>=0.6",
     "mypy>=1.11",

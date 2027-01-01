@@ -54,12 +54,14 @@ import math
 import shutil
 import threading
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections import Counter
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from statistics import median
 from typing import Any, overload
 
 import numpy as np
@@ -77,9 +79,9 @@ from tysirai.core.graph import Graph
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
-from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array
+from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array, read_rows
 from tysirai.data.images import rgb
-from tysirai.data.loaders import SplitSource, read_split, resolve_split, split_ids
+from tysirai.data.loaders import SplitSource, read_split, removal, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
 from tysirai.eval.complexity import METHOD, complexity
 from tysirai.eval.generated import draw_sets, encoder_of, score_generated
@@ -131,7 +133,8 @@ def _read_rows(
     data: Any, start: int, n: int, batch_size: int, media_name: str, array: ArraySpec | None = None
 ) -> tuple[dict[str, Any], list[Any]]:
     """The rows of one batch and their media, with the images decoded and the arrays read."""
-    rows = data[start : min(start + batch_size, n)]
+    at = slice(start, min(start + batch_size, n))
+    rows = data[at] if array is None else read_rows(data, at, media_name)
     media = rows[media_name]
     for i, value in enumerate(media):
         if array is not None:
@@ -188,6 +191,54 @@ def _note_cut(result: Mapping[str, Any], indices: list[int], cut: set[int] | Non
     if len(flags) != len(indices):
         raise EvaluationError(f"{CUT!r} is not one value per sample")
     cut.update(i for i, flag in zip(indices, flags, strict=True) if flag)
+
+
+MASS, FIRST = "answer:mass", "answer:first"
+"""The outputs of a graph that scores answers without generation (`vlm.YesNoScore@2`,
+`vlm.ChoiceScore@2`): how much probability the counted answers hold together, and the most
+likely first token."""
+
+
+def _note_mass(
+    result: Mapping[str, Any], indices: list[int], asked: dict[int, dict[str, Any]] | None
+) -> None:
+    """Add to `asked` the mass and the first token of each sample of `indices`: one value, or
+    one per question. A mass that is not finite is not noted (one of several: None)."""
+    if asked is None or MASS not in result:
+        return
+    mass = result[MASS].detach().cpu().double().tolist()
+    first = result.get(FIRST)
+    if len(mass) != len(indices) or (first is not None and len(first) != len(indices)):
+        raise EvaluationError(f"{MASS!r} or {FIRST!r} is not given for each sample")
+    for j, i in enumerate(indices):
+        seen = {"mass": mass[j], **({} if first is None else {"first": first[j]})}
+        if isinstance(mass[j], list):
+            finite = [math.isfinite(m) for m in mass[j]]
+            seen = {
+                k: [x if ok else None for x, ok in zip(v, finite, strict=True)]
+                for k, v in seen.items()
+            }
+        elif not math.isfinite(mass[j]):
+            continue
+        asked[i] = seen
+
+
+def _answer_mass(records: Iterable[Mapping[str, Any]]) -> dict[str, Any]:
+    """Over all questions of a dataset: the median mass, the share of questions with a mass
+    below 0.5, and the five most frequent first tokens with their share."""
+    masses: list[float] = []
+    first: Counter[str] = Counter()
+    for r in records:
+        for key, add in (("mass", masses.extend), ("first", first.update)):
+            if key in r:
+                values = r[key] if isinstance(r[key], list) else [r[key]]
+                add([v for v in values if v is not None])
+    n = len(masses)
+    return {
+        "median": median(masses) if n else None,
+        "below_half": sum(m < 0.5 for m in masses) / n if n else None,
+        "first": {token: count / first.total() for token, count in first.most_common(5)},
+    }
 
 
 def _predict(
@@ -339,6 +390,7 @@ def _predict_scores(
     prefix: GraphModel | None = None,
     sample_ids: list[str] | None = None,
     cache: PrefixCache | None = None,
+    asked: dict[int, dict[str, Any]] | None = None,
 ) -> tuple[list[list[float] | None], list[bool] | None, torch.Tensor | None]:
     """Multi-label or single-label predictions for a list of images, after the prefix: one score
     per class of the protocol (or `None` when one is not finite), the samples where the prefix
@@ -363,6 +415,7 @@ def _predict_scores(
             )
         for i, row in zip(indices, scores.detach().cpu().double().tolist(), strict=True):
             out[i] = row if all(math.isfinite(v) for v in row) else None  # a failure, not scored
+        _note_mass(result, indices, asked)
         if sample is None and isinstance(batch, torch.Tensor):
             sample = batch
     return out, found, sample
@@ -588,6 +641,8 @@ class _Batch:
     cache: PrefixCache | None
     cut: set[int] = field(default_factory=set)
     """The samples whose answer was cut by its token limit, filled by the predictions."""
+    asked: dict[int, dict[str, Any]] = field(default_factory=dict)
+    """Per sample, the mass and the first token of its answers, filled by the predictions."""
 
 
 _Made = tuple[list[dict[str, Any]], torch.Tensor | None]
@@ -614,7 +669,7 @@ def _records_detection(b: _Batch) -> _Made:
 def _records_scores(b: _Batch) -> _Made:
     ids, protocol = list(b.rows["sample_id"]), b.protocol
     scores, found, batch = _predict_scores(
-        b.model, protocol, b.media, b.device, b.prefix, ids, b.cache
+        b.model, protocol, b.media, b.device, b.prefix, ids, b.cache, b.asked
     )
     labels = b.rows[protocol.target]
     if protocol.is_multiclass:  # a class number as given: the scorer refuses fractions
@@ -627,6 +682,7 @@ def _records_scores(b: _Batch) -> _Made:
             record["found"] = found[i]
             if protocol.prefix_found and not found[i]:
                 record["prediction"] = None  # not a prediction for this sample
+                b.asked.pop(i, None)
         records.append(record)
     return records, batch
 
@@ -690,6 +746,9 @@ batch by batch."""
 
 _ANSWERS = frozenset({"vqa", "text", "number", "binary"})
 """The families whose records mark a cut answer (`"cut": true`)."""
+
+_SCORED = frozenset({"multilabel", "multiclass"})
+"""The families whose records hold the mass and the first token of a scored answer."""
 
 
 def _check_masks(entry: Any, srcs: list[SplitSource], masks: list[Any], registry: Registry) -> None:
@@ -1523,6 +1582,7 @@ def run_identity(
                 "files": [  # in reading order
                     [rel, sha] for src in srcs for rel, sha in src.files.items()
                 ],
+                **removal(srcs),
             }
             for entry, srcs in sources
         ],
@@ -1776,6 +1836,8 @@ def _evaluate_into(
     scores: dict[str, Any] = {}
     marks_cut = CUT in model.graph.document.outputs and protocol.family in _ANSWERS
     cut: dict[str, int] = {}  # per dataset, the answers cut by their token limit
+    marks_mass = MASS in model.graph.document.outputs and protocol.family in _SCORED
+    answer_mass: dict[str, Any] = {}  # per dataset, what the counted answers hold
     sample_input: dict[str, Any] | None = None
     caches: dict[str, str] = {}
     if oracle.oracles(model):  # refused before any entry is scored
@@ -1912,6 +1974,8 @@ def _evaluate_into(
                         made, batch = _RECORDS[protocol.family](b)
                     for i in b.cut:
                         made[i]["cut"] = True
+                    for i, seen in b.asked.items():
+                        made[i] |= seen
                     _append_part(part, made)  # saved at once, also when the next batch fails
                     done += len(made)
                     progress.update(done)
@@ -1951,6 +2015,14 @@ def _evaluate_into(
             cut[entry.name] = sum(r.get("cut", False) for r in RecordFile(target))
             if cut[entry.name]:
                 say(f"{entry.name}: {cut[entry.name]} of {n} answers were cut by their token limit")
+        if marks_mass:  # from the records, as the cut answers
+            held = answer_mass[entry.name] = _answer_mass(RecordFile(target))
+            if held["median"] is not None and held["median"] < 0.5:
+                say(
+                    f"{entry.name}: warning: the counted answers hold a median of "
+                    f"{held['median']:.2g} of the probability of the first token; the most "
+                    f"likely first tokens are {held['first']}"
+                )
     if shard is not None:
         return None
     if made_with and samples is None:
@@ -1961,6 +2033,7 @@ def _evaluate_into(
         "datasets": {name: s.as_dict() for name, s in scores.items()},
         "averages": protocol.averages(scores, pooled_scores(protocol, work / "predictions")),
         **({"cut": cut} if marks_cut else {}),  # only counted: the scores do not change
+        **({"answer_mass": answer_mass} if marks_mass else {}),  # the same
     }
     write_json(work / "metrics.json", metrics)
     # an oracle stack has the cost of the stack without the component, and the counts read the

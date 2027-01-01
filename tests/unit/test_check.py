@@ -133,6 +133,40 @@ def test_a_recipe_that_passes_the_check_trains(place: Path) -> None:
     assert result.exit_code == 0, result.output
 
 
+@pytest.mark.parametrize("place", [[0] * 11 + [1], [0] * 9 + [1, 2, 2]], indirect=True)
+def test_the_check_shows_the_shares_of_the_classes(
+    place: Path, request: pytest.FixtureRequest
+) -> None:
+    missing = request.node.callspec.params["place"].count(2) == 0
+    by = _train(place, _recipe(place, select={"metric": "accuracy"}))[1]
+    (found,) = by["classes"]
+    shares = "0: 91.7%, 1: 8.3%, 2: 0.0%" if missing else "0: 75.0%, 2: 16.7%, 1: 8.3%"
+    assert shares in found["detail"]
+    assert found["status"] == ("warn" if missing else "ok")  # 11 times, and 9 times
+    if missing:
+        assert found["fix"].startswith("select balanced_accuracy or f1_macro;")
+    assert _train(place, _recipe(place))[1]["classes"][0]["status"] == "ok"  # by f1_macro
+    loss = {"type": "cross_entropy", "logits": "head:logits", "class_weight": "balanced"}
+    code, by = _train(place, _recipe(place, loss=loss))
+    if missing:  # a run would stop at its first step
+        assert code == 1 and "class 2 has no training row" in by["classes"][0]["detail"]
+    else:
+        assert code == 0 and by["class weights"][0]["detail"] == "0: 0.444, 1: 4, 2: 2"
+
+
+@pytest.mark.parametrize("place", [[0] * 11 + [1]], indirect=True)
+def test_the_check_names_a_metric_that_two_classes_have(place: Path) -> None:
+    text = (place / "graph.json").read_text(encoding="utf-8")
+    assert text.count('"num_classes": 3') == 1
+    text = text.replace('"num_classes": 3', '"num_classes": 2')
+    (place / "graph.json").write_text(text, encoding="utf-8")
+    rows = [{"dataset": "lab/Toy@v1", "split": "train"}]  # the val split has a third class
+    data = {"train": rows, "val": rows, "media": "image", "target": "label"}
+    by = _train(place, _recipe(place, data=data, select={"metric": "accuracy"}))[1]
+    (found,) = by["classes"]
+    assert found["status"] == "warn" and found["fix"].startswith("select balanced_accuracy; see")
+
+
 def test_the_check_names_the_trained_weights_without_decay(
     place: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -155,6 +189,26 @@ def test_the_check_names_the_trained_weights_without_decay(
         said.append(by["no weight decay"][0]["detail"])
     assert "mid" in said[0] and "head" in said[0]
     assert "mid" not in said[1] and "head" in said[1]
+
+
+def test_the_check_counts_the_checkpoints_of_the_run(
+    place: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai import check
+    from tysirai.train.recipe import Recipe
+
+    size = 2**30
+    for changes, number, fix in [
+        ({"epochs": 50}, 50, "set checkpoint_keep in the recipe"),  # one after each validation
+        ({"epochs": 50, "seeds": [1, 2]}, 100, "set checkpoint_keep in the recipe"),
+        ({"epochs": 50, "checkpoint_keep": 2}, 3, "free some space"),
+        ({"epochs": None, "steps": 7, "checkpoint_every": 2}, 5, "set checkpoint"),  # 2 3 4 6 7
+    ]:
+        recipe = Recipe.load(_recipe(place, **changes))
+        found = check._disk(recipe, 12, size, (number + 1) * size, place / "new")
+        assert found.status == "fail" and (found.fix or "").startswith(fix[:14])
+        assert found.detail.startswith(f"{number} checkpoints of 1024 MB and room for one more")
+        assert check._disk(recipe, 12, size, (number + 1) * size + 1, place / "new").status == "ok"
 
 
 def test_the_check_warns_of_one_draw_for_the_whole_run(place: Path) -> None:

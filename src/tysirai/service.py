@@ -156,7 +156,7 @@ def validate(
                 from tysirai.core.shapes import preview
 
                 try:
-                    found = preview(flat, shapes)
+                    found = preview(flat, shapes, trust_code=trust_code)
                 except ValueError as exc:
                     raise UsageError(str(exc)) from None
                 notes = [f"nodes.{n}: {v['note']}" for n, v in found.items() if v["note"]]
@@ -1103,7 +1103,7 @@ def protocol_check(name: str, *, trust_code: bool = False) -> dict[str, Any]:
     from dataclasses import replace
 
     from tysirai.catalog.derived import bases, closure, trusting_code
-    from tysirai.catalog.protocols import ProtocolFileError, fold_codes, parts_of, test_sets
+    from tysirai.catalog.protocols import ProtocolFileError, kept_codes, parts_of, test_sets
     from tysirai.catalog.scanner import Registry, ScanError
     from tysirai.data.loaders import DataNotFoundError, read_split, resolve_split
     from tysirai.eval.protocol import (
@@ -1179,8 +1179,8 @@ def protocol_check(name: str, *, trust_code: bool = False) -> dict[str, Any]:
                 if sizes[key] is None:
                     sizes[key] = sum(
                         card.splits[split].size
-                        if split in card.splits
-                        else len(fold_codes(source.found, split))
+                        if split in card.splits and card.removed is None
+                        else len(kept_codes(source.found, split))
                         for split in splits
                     )
     return {
@@ -1258,7 +1258,7 @@ def data_show(name: str) -> dict[str, Any]:
     ]
     for key, layer in card.layers.items():
         fields.append(
-            {"name": key, "type": layer.type, "from": "card", "sensitive": layer.sensitive}
+            {"name": key, "type": layer.type, "from": "card", "sensitive": layer.is_sensitive}
         )
     for key, listed in card.alternative_lists.items():
         fields.append(
@@ -1649,23 +1649,30 @@ def check_training(
 
 
 def sweep(
-    path: Path,
+    path: Path | None,
     out: Path,
     *,
     devices: Sequence[str] | None = None,
     trust_code: bool = False,
     progress: Say = None,
+    show: bool = False,
 ) -> dict[str, Any]:
     """Train every configuration of a sweep file (`sweep/1`: a recipe and the values of some
     of its fields) into `out`, one process per configuration and one at a time per device;
-    complete configurations are skipped. Gives the summary of `out/sweep.json`."""
-    from tysirai.train.sweep import SweepError, run_sweep
+    complete configurations are skipped. Gives the summary of `out/sweep.json`, with the
+    ranking of the configurations. With `show`, only the summary of the last sweep is read, and
+    `path` can be None."""
+    from tysirai.train.sweep import SweepError, read_summary, run_sweep
 
-    for device in devices or ():
-        _check_device(device)
-    if not path.is_file():
-        raise UsageError(f"no file {path}")
     try:
+        if show:
+            return read_summary(out)
+        if path is None:
+            raise SweepError("give a sweep file, or `show` to read the last result")
+        for device in devices or ():
+            _check_device(device)
+        if not path.is_file():
+            raise UsageError(f"no file {path}")
         return run_sweep(
             path, out, devices=list(devices) if devices else [None], trust_code=trust_code,
             say=progress or (lambda _: None),
@@ -1919,7 +1926,8 @@ def runs_score(run_id: str, metrics: list[str]) -> dict[str, Any]:
     again._folder = protocol._folder
     out: dict[str, Any] = {"id": run.id, "protocol": protocol.ref, "datasets": {}}
     with _raised(failed=(OSError, ValueError)):
-        for entry in again.datasets:
+        # a run of `evaluate --datasets` has some of the datasets only
+        for entry in again.subset(list(run.metrics["datasets"])).datasets:
             scores, _ = score_records(again, entry, run.predictions(entry.name))
             out["datasets"][entry.name] = scores.as_dict()
     return out

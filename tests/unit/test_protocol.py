@@ -232,6 +232,7 @@ def test_the_identity_of_a_protocol_ignores_unused_later_fields() -> None:
     )
     age = load_protocol("age/agedb@v1").identity()
     assert age["clip"] == [0.0, 120.0] and "classes" not in age and "target_std" not in age
+    assert "sensitive_inputs" not in age
 
 
 def test_the_identity_of_a_prefix_ignores_an_unset_valid() -> None:
