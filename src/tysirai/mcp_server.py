@@ -257,7 +257,7 @@ class Tools:
         document, with `slots` filled by pinned models or model folders under the roots. A
         valid stack is kept as `stack:<server>-N` for `run`; its ports and its components (with
         their licenses) are returned. An invalid one gives its errors."""
-        from tysirai.api import load
+        from tysirai.api import load, read_graph
         from tysirai.core.compose import ORACLE, compose
         from tysirai.core.graph import GraphError
         from tysirai.core.model import IntegrityError, UntrustedCodeError, untrusted_types
@@ -284,6 +284,9 @@ class Tools:
                 else "not stated: the model has no card"
             )
             return loaded
+
+        def read(name: str) -> Any:  # of a component that an oracle replaces
+            return read_graph(self._model_folder(name)[1])
 
         def check(ref: str) -> None:
             if ref.startswith("file://"):
@@ -324,7 +327,7 @@ class Tools:
                     f"nodes that fetch their own weights go in a pinned model: {fetching}"
                 )
             with self._loading:  # one cache fill at a time, as for run
-                model = compose(doc, open_model, slots=slots).eval()
+                model = compose(doc, open_model, slots=slots, open_document=read).eval()
         except (SchemaError, GraphError) as exc:
             return {"valid": False, "errors": list(exc.errors)}
         except (
