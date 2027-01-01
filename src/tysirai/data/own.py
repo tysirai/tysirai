@@ -24,6 +24,7 @@ import re
 import shutil
 import tempfile
 from collections.abc import Collection, Iterable, Mapping, Sequence
+from glob import escape
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -103,20 +104,22 @@ def _split_files(path: Path) -> dict[str, list[str]] | None:
     def split_of(word: str) -> str | None:
         return next((split for split, names in SPLITS.items() if word.lower() in names), None)
 
-    folders = [p.name for p in sorted(path.iterdir()) if p.is_dir() and p.name[0] not in "._"]
-    found: dict[str, list[str]] = {}
-    for name in folders:
-        if (split := split_of(name)) is not None:
-            found.setdefault(split, []).append(f"{name}/**")
-    if found:
-        if other := [name for name in folders if split_of(name) is None]:
-            raise ValueError(f"{path}: the folders {other[:5]} are beside those of the splits")
+    inside = (p.relative_to(path) for p in sorted(path.rglob("*")) if p.is_dir())
+    folders = [p for p in inside if not any(part[0] in "._" for part in p.parts)]
+    named = [p for p in folders if split_of(p.name) is not None]
+    tops = [p for p in named if not any(other in p.parents for other in named)]
+    if tops:
+        found: dict[str, list[str]] = {}
+        for top in tops:
+            found.setdefault(split_of(top.name) or "", []).append(f"{escape(top.as_posix())}/**")
+        known = {*tops, *(parent for top in tops for parent in top.parents)}
+        if other := [p for p in folders if p not in known and not {*tops} & {*p.parents}]:
+            names = [p.as_posix() for p in other[:5]]
+            raise ValueError(f"{path}: the folders {names} are beside those of the splits")
         return found
     for file in path.rglob("*"):
-        *parents, _ = file.relative_to(path).parts
-        table = file.suffix.lower() in KINDS
-        words = [*parents, *(re.split(r"[-._ ]", file.stem)[:1] if table or not parents else [])]
-        if any(split_of(word) for word in words):
+        named_here = file.suffix.lower() in KINDS or file.parent == path
+        if named_here and file.is_file() and split_of(re.split(r"[-._ ]", file.stem)[0]):
             return None
     return {"train": ["**"]}
 

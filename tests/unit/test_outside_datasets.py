@@ -178,21 +178,24 @@ def _images(root: Path, *names: str) -> Path:
     return root
 
 
+@pytest.mark.parametrize("above", ["", "data/", "my [1] set/data/"])
 @pytest.mark.parametrize("splits", [(), ("train", "test")])
 def test_a_class_with_the_name_of_a_split_is_a_class(
-    hub: FakeHub, tmp_path: Path, splits: tuple[str, ...]
+    hub: FakeHub, tmp_path: Path, splits: tuple[str, ...], above: str
 ) -> None:
     classes = ("bullet train", "car", "crash test")
-    files = [f"{s}/{c}/{i}.png" for s in splits or (".",) for c in classes for i in range(2)]
+    files = [f"{above}{s}/{c}/{i}.png" for s in splits or (".",) for c in classes for i in range(2)]
     d = from_files(_images(tmp_path / "mine", *files), "me/mine")
     assert d.splits == dict.fromkeys(splits or ("train",), 6)
     assert [*(d.card.layers["label"].values or {})] == [*classes]
 
 
 def test_a_folder_beside_the_splits_is_an_error(hub: FakeHub, tmp_path: Path) -> None:
-    root = _images(tmp_path / "mine", "train/a/0.png", "test/a/0.png", "more/a/0.png")
-    with pytest.raises(ValueError, match=r"\['more'\] are beside"):
+    root = _images(tmp_path / "up/mine", "train/a/0.png", "test/a/0.png", "more/a/0.png")
+    with pytest.raises(ValueError, match=r"\['more', 'more/a'\] are beside"):
         from_files(root, "me/mine")
+    with pytest.raises(ValueError, match=r"\['mine/more', 'mine/more/a'\] are beside"):
+        from_files(tmp_path / "up", "me/mine")
 
 
 TABLES = [("train.csv", "test.csv"), ("data/train-0.csv", "data/test-0.csv")]
