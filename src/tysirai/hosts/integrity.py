@@ -94,16 +94,50 @@ def chosen(files: dict[str, str], names: Collection[str] | None) -> dict[str, st
 
 def absent_files(folder: str | Path, expected: dict[str, str]) -> dict[str, str]:
     """The files of `expected` that are not in `folder`. Those that are there are checked, as
-    `check_files` does."""
-    absent = {rel: d for rel, d in expected.items() if not (Path(folder) / rel).is_file()}
+    `check_files` does; something else in the place of one is an `IntegrityError` too."""
+    absent = {rel: d for rel, d in expected.items() if _found(Path(folder), rel) is None}
     check_files(folder, {rel: d for rel, d in expected.items() if rel not in absent})
     return absent
+
+
+def _found(folder: Path, rel: str) -> Path | None:
+    """What is in the place of the file `rel`: itself, or a file or a link where one of its
+    folders would be."""
+    place = folder
+    for part in Path(rel).parts[:-1]:
+        place /= part
+        if os.path.lexists(place) and (place.is_symlink() or not place.is_dir()):
+            return place
+    return folder / rel if os.path.lexists(folder / rel) else None
+
+
+def _check_place(folder: Path, place: Path) -> None:
+    """Raise when writing or deleting `place` would act outside `folder`, through a link."""
+    root, parent = os.path.realpath(folder), os.path.realpath(place.parent)
+    if parent != root and not parent.startswith(root + os.sep):
+        raise IntegrityError(f"{place.relative_to(folder).as_posix()!r} is outside the folder")
+
+
+def remove_damaged(folder: Path, expected: dict[str, str]) -> None:
+    """Delete the files of `expected` that fail their check, and keep every other file."""
+    for rel, digest in expected.items():
+        try:
+            absent_files(folder, {rel: digest})
+        except IntegrityError:
+            if (place := _found(folder, rel)) is None:
+                continue  # another process removed it
+            _check_place(folder, place)
+            if place.is_dir() and not place.is_symlink():
+                shutil.rmtree(place)
+            else:
+                place.unlink()
 
 
 def _add_files(tmp: Path, target: Path, expected: dict[str, str]) -> None:
     """Move the files of the checked download `tmp` that `target` does not have into it, one by
     one. Another process may add the same ones: a file is there whole or not at all."""
     for rel in absent_files(target, expected):
+        _check_place(target, target / rel)
         (target / rel).parent.mkdir(parents=True, exist_ok=True)
         try:
             replace(tmp / rel, target / rel)

@@ -68,6 +68,7 @@ from tysirai.hosts.integrity import (
     chosen,
     commit_folder,
     manifest,
+    remove_damaged,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
 from tysirai.hosts.pinned import offline_note
@@ -328,18 +329,19 @@ class HuggingFaceHost:
         if target.is_dir():
             try:
                 absent = absent_files(target, wanted)
-                if not absent:
-                    return target
-                if self._offline():
-                    raise IntegrityError(
-                        f"{resolved.repo}@{resolved.version}: {min(absent)} is missing in the "
-                        "cache and HF is offline"
-                    )
-                wanted = absent
             except IntegrityError:
                 if self._offline():
                     raise
-                shutil.rmtree(target)
+                remove_damaged(target, wanted)  # fetched again
+                absent = absent_files(target, wanted)
+            if not absent:
+                return target
+            if self._offline():
+                raise IntegrityError(
+                    f"{resolved.repo}@{resolved.version}: {min(absent)} is missing in the "
+                    "cache and HF is offline"
+                )
+            wanted = absent
         if self._offline():
             raise HostError(f"{resolved.repo}@{resolved.version} is not cached and HF is offline")
         target.parent.mkdir(parents=True, exist_ok=True)

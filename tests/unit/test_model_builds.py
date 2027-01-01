@@ -170,17 +170,32 @@ def test_only_the_build_that_is_used_is_downloaded(
     assert [p.name for p in cached.iterdir()] == ["torch"]
     assert check_card(cached.parent, partial=True).default_backend == "torch"
     with pytest.raises(CardError, match="listed but missing"):
+        check_card(cached.parent, partial=True, backend="onnx")
+    with pytest.raises(CardError, match="listed but missing"):
         check_card(cached.parent)  # a folder to publish needs every build
     assert call("models", "check", "lab/Toy@v1").exit_code == 0
     assert call("models", "check", "lab/Toy@v1", "--backend", "onnx").exit_code == 1
     assert sorted(p.name for p in cached.iterdir()) == ["onnx", "torch"]
     (cached / "onnx/model.safetensors").unlink()
+    check_card(cached.parent, partial=True)  # a damaged build does not stop another one
     with pytest.raises(CardError, match=r"onnx/model\.safetensors: listed but missing"):
-        check_card(cached.parent, partial=True)  # a build that is there in part is an error
+        check_card(cached.parent, partial=True, backend="onnx")
     assert call("models", "get", "lab/Toy@v1", "--backend", "onnx").exit_code == 0
     assert (cached / "onnx/model.safetensors").is_file()
     wrong = call("models", "get", "lab/Toy@v1", "--backend", "jax")
     assert wrong.exit_code != 0 and "no build 'jax'" in wrong.output
+
+
+def test_a_model_with_one_build_refuses_another(tmp_path: Path, model: GraphModel) -> None:
+    path = model.save_pretrained(tmp_path / "old")
+    make_fidelity_set(model, {"x": X}, path / "fidelity")
+    _card(path)
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "cache")
+    host.publish(path, "lab/Toy", "v1")
+    for read in (tysirai.api.fetch, tysirai.load, read_graph):
+        with pytest.raises(ValueError, match="no build 'onnx'"):
+            read("lab/Toy@v1", hosts=[host], backend="onnx")
+        read("lab/Toy@v1", hosts=[host], backend="torch")
 
 
 def test_an_evaluation_and_a_stack_take_the_named_build(
@@ -191,6 +206,7 @@ def test_an_evaluation_and_a_stack_take_the_named_build(
 
     name = f"file://{folder.as_posix()}"
     seen: list[Any] = []
+    monkeypatch.setattr("tysirai.eval.protocol.load_protocol", lambda name: name)
     monkeypatch.setattr(evaluator, "evaluate", lambda model, *a, **k: seen.append(model))
     service.evaluate(name, "toy")
     service.evaluate(name, "toy", backend="onnx")
@@ -206,9 +222,10 @@ def test_an_evaluation_and_a_stack_take_the_named_build(
         "nodes": {"toy": {"type": "graph", "source": "lab/Toy@v1", "inputs": {"x": "x"}}},
         "outputs": {"cls:probs": "toy:cls:probs"},
     }
-    found = tysirai.build(doc, hosts=[host], backend="onnx")(x=X)["cls:probs"]
+    stack = tysirai.build(doc, hosts=[host], backend="onnx")
+    assert stack.backend == "toy=onnx" and tysirai.build(doc, hosts=[host]).backend == "torch"
+    found = stack(x=X)["cls:probs"]
     assert torch.equal(found, seen[1](x=X)["cls:probs"])
-    assert not (tmp_path / "cache/lab/Toy/v1/backends/torch").exists()
 
 
 def test_a_rebuild_build_makes_its_weights_in_its_own_folder(

@@ -55,6 +55,7 @@ from tysirai.hosts.integrity import (
     chosen,
     commit_folder,
     manifest,
+    remove_damaged,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
 
@@ -133,11 +134,13 @@ class FilesystemHost:
         wanted = chosen(resolved.files, files)
         if target.is_dir():
             try:
-                wanted = absent_files(target, wanted)
-                if not wanted:
-                    return target
+                absent = absent_files(target, wanted)
             except IntegrityError:
-                shutil.rmtree(target)  # a damaged cache entry is fetched again
+                remove_damaged(target, wanted)  # fetched again
+                absent = absent_files(target, wanted)
+            if not absent:
+                return target
+            wanted = absent
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.parent / f".tmp-{uuid.uuid4().hex}"
         tmp.mkdir()

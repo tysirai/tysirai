@@ -534,7 +534,13 @@ def make_card(
     )
 
 
-def check_card(folder: str | Path, *, trust_code: bool = False, partial: bool = False) -> ModelCard:
+def check_card(
+    folder: str | Path,
+    *,
+    trust_code: bool = False,
+    partial: bool = False,
+    backend: str | None = None,
+) -> ModelCard:
     """Validate the card of a model folder against its files and its graph.
 
     The folder may come from someone else, so the checks run in this order: the card is
@@ -545,8 +551,8 @@ def check_card(folder: str | Path, *, trust_code: bool = False, partial: bool = 
     against the kind, the taxonomy record and the fidelity set. Raises `CardError` listing
     every problem. A card without a record (`model-card/2`) is returned with the derived one.
 
-    `partial` is for a folder of the download cache: a build of which no file is there was not
-    downloaded, and is left out of the checks.
+    `partial` is for a folder of the download cache, where builds may be missing: only the shared
+    files and the build `backend` (default: the one of the card) are checked.
     """
     folder = Path(folder)
     source = str(folder / CARD_NAME)
@@ -565,13 +571,10 @@ def check_card(folder: str | Path, *, trust_code: bool = False, partial: bool = 
     except (IntegrityError, OSError) as exc:
         raise CardError([f"files: {exc}"], source) from None
     problems: list[str] = []
-    here = [
-        name
-        for name in card.backends or ("torch",)
-        if not partial or any(f.startswith(build_prefix(card, name)) for f in actual)
-    ]
-    if not here:
-        raise CardError([f"{BACKENDS}: no build is in the folder"], source)
+    here = [card.backend(backend)] if partial else list(card.backends or ("torch",))
+    if partial and (prefix := build_prefix(card, backend)):
+        others = [f for f in actual if f.startswith(f"{BACKENDS}/") and not f.startswith(prefix)]
+        actual = {rel: digest for rel, digest in actual.items() if rel not in others}
     listed_files = card.files | {
         build_prefix(card, name) + rel: digest
         for name in here
@@ -621,11 +624,11 @@ def check_card(folder: str | Path, *, trust_code: bool = False, partial: bool = 
     main = card.backend() if card.backend() in here else here[0]
     graph = graphs.pop(main)
     expected = Interface.from_graph(graph)
-    for name, other in graphs.items():  # the other builds: the same task and interface
+    for built, other in graphs.items():  # the other builds: the same task and interface
         if other.document.task != graph.document.task:
-            problems.append(f"{BACKENDS}.{name}: its graph has the task {other.document.task!r}")
+            problems.append(f"{BACKENDS}.{built}: its graph has the task {other.document.task!r}")
         if Interface.from_graph(other) != expected:
-            problems.append(f"{BACKENDS}.{name}: its graph has another interface than the default")
+            problems.append(f"{BACKENDS}.{built}: its graph has another interface than the default")
     if card.task != graph.document.task:
         problems.append(f"task: card says {card.task!r}, graph says {graph.document.task!r}")
     try:
@@ -659,7 +662,8 @@ def check_card(folder: str | Path, *, trust_code: bool = False, partial: bool = 
     declared = {(e.repository, e.revision) for e in card.external}
     for repo, rev in sorted(loaded - declared):
         problems.append(f"external: the graph loads {repo}@{rev}, which the card does not list")
-    for repo, rev in sorted(declared - loaded):
+    unread = len(here) < len(card.backends or here)  # another build may load them
+    for repo, rev in sorted(() if unread else declared - loaded):
         problems.append(f"external: {repo}@{rev} is listed but the graph does not load it")
     if card.fidelity is not None:
         unknown = sorted(set(card.fidelity.tolerances) - set(expected.outputs))
