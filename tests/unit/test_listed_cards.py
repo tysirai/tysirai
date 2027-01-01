@@ -19,7 +19,7 @@ from typer.testing import CliRunner
 import tysirai.packs.age  # noqa: F401  (the face tags)
 from tysirai import service
 from tysirai.catalog.cards import DatasetCard
-from tysirai.catalog.listed import file_code, name_pattern
+from tysirai.catalog.listed import _parse_list, file_code, name_pattern
 from tysirai.catalog.names import Names
 from tysirai.catalog.scanner import Registry, damaged, scan
 from tysirai.cli.main import app
@@ -36,6 +36,7 @@ from tysirai.eval.evaluator import (
 )
 from tysirai.eval.protocol import ProtocolError, load_protocol
 from tysirai.hosts.filesystem import FilesystemHost
+from tysirai.hosts.integrity import IntegrityError
 from tysirai.models.cards import CardError, TrainingData
 from tysirai.service import UsageError
 
@@ -227,7 +228,7 @@ def test_the_files_of_a_protocol(catalog: Path, tmp_path: Path) -> None:
         "fold1": {"needed": 1, "found": 1},  # one of two is excluded
     }
     assert copy["ready"]
-    assert not (tmp_path / "home/data.json").exists()  # nothing is recorded
+    assert not (tmp_path / "home/registry.sqlite").exists()  # nothing is recorded
 
     (data / "toy" / paths[5]).unlink()  # in no test set
     (data / "toy" / paths[0]).unlink()  # in fold 0
@@ -716,3 +717,36 @@ def test_the_full_image_keeps_its_shape() -> None:
     out = full_image(image, torch.zeros(3, 8, 8, dtype=torch.uint8))
     assert out.shape == (3, 8, 8) and bool((out[:, :, 2:6] == 200).all())
     assert not out[:, :, :2].any() and not out[:, :, 6:].any()
+
+
+C, D, H = "0123456789abcdef", "fedcba9876543210", "a" * 64
+
+
+@pytest.mark.parametrize(
+    ("text", "error"),
+    [
+        (f"size\tcode\n1\t{C}\n1\t{D}\n2\t{C}", "line 4: the file is listed twice"),
+        (f"size\tcode\n1\t{C}\n1\tzz", "line 3: not a size and a code of 16"),
+        (f"size\tcode\n1\t{C}\nx\t{D}", "line 3: not a size and a code of 16"),
+        (f"size\tcode\n1\t{C}\n1", "line 3: expected 2 columns"),
+        (f"size\tcode\tsplit\n1\t{C}\ta\n1\t{D}\tq", "line 3: the card has no split 'q'"),
+        (f"path\tsize\tsha256\n../x\t1\t{H}", "invalid file path"),
+        ("", "expected the columns"),
+    ],
+)
+def test_a_wrong_line_of_a_list_is_named(text: str, error: str) -> None:
+    with pytest.raises((ValueError, IntegrityError), match=error):
+        _parse_list("x.tsv", text.encode(), "sha256" not in text, ("a",), False)
+
+
+def test_the_lines_of_a_list() -> None:
+    text = f"path\tsize\tsha256\tsplit\nages.csv\t1\t{H}\t\ny.png\t2\t{H}\ta\n"
+    names, sizes, splits, samples = _parse_list("x.tsv", text.encode(), False, ("a", "b"), False)
+    table, image = file_code("ages.csv", H), file_code("y.png", H)
+    assert names == {table: "ages.csv", image: "y.png"} and sizes == {table: 1, image: 2}
+    assert splits == {"a": {image}, "b": set()} and samples == {}  # a table is in no split
+    linked = f"size\tcode\tsample\n1\t{C}\t\n1\t{D}\t"  # an empty sample may be there twice
+    assert _parse_list("x.tsv", linked.encode(), True, ("a",), True)[3] == {}
+    twice = linked.replace("\t\n", "\tz\n") + "z"
+    with pytest.raises(ValueError, match="line 3: another file has the same sample"):
+        _parse_list("x.tsv", twice.encode(), True, ("a",), True)

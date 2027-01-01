@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import shutil
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, replace
 from pathlib import Path
 
 import pytest
@@ -145,6 +147,30 @@ def test_registry_avoids_hashing_again(env: dict[str, Path], monkeypatch) -> Non
     assert len(calls) == 1 and copy.changed == [TEST]
 
 
+def test_registry_file_is_parsed_again_only_after_a_change(
+    env: dict[str, Path], monkeypatch
+) -> None:
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    registry.save()
+    parsed, loads = [], json.loads
+    monkeypatch.setattr(scanner.json, "loads", lambda text: parsed.append(1) or loads(text))
+    first, second = Registry(), Registry()
+    assert len(parsed) == 1 and first.copies == second.copies == registry.copies
+    first.update([], [env["root"]])  # not saved: the other one and the next one keep the copy
+    assert first.copies == {} and len(second.copies) == len(Registry().copies) == 1
+    assert len(parsed) == 1
+    stat = registry.path.stat()
+    registry.save()  # the same size, and the same time as before: another file
+    os.utime(registry.path, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    assert registry.path.stat().st_size == stat.st_size
+    assert len(Registry().copies) == 1 and len(parsed) == 2
+    first.save()  # a new scan
+    assert Registry().copies == {} and len(parsed) == 2
+    registry.path.unlink()
+    assert Registry().copies == {}
+
+
 @pytest.mark.parametrize("rehash", [False, True])
 def test_a_changed_file_of_no_split_is_refused(env: dict[str, Path], rehash: bool) -> None:
     table, readme = env["copy"] / "labels.csv", env["copy"] / "README.csv"
@@ -280,7 +306,7 @@ def test_cli_scan_and_list(env: dict[str, Path]) -> None:
     assert result.exit_code == 0, result.output
     (copy,) = json.loads(result.output)["copies"]
     assert copy["name"] == "lab/Toy-STR" and sorted(copy["splits_ok"]) == ["test", "train"]
-    assert (env["home"] / "data.json").is_file()
+    assert (env["home"] / "registry.sqlite").is_file()
     result = runner.invoke(app, ["data", "list", "--json"])
     assert result.exit_code == 0, result.output
     rows = {r["name"]: r for r in json.loads(result.output)}
@@ -326,8 +352,81 @@ def test_registry_lock(env: dict[str, Path]) -> None:
     with Registry.locked() as registry:
         registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
         registry.save()
-        assert (env["home"] / "data.json.lock").exists()
+        assert (env["home"] / "registry.sqlite.lock").exists()
     assert len(Registry().copies) == 1
+
+
+def test_old_registry_is_moved(env: dict[str, Path]) -> None:
+    (copy,) = scan([env["root"]], [toy_card(env)])
+    old = env["home"] / "data.json"
+    text = json.dumps({"schema": "data-registry/1", "copies": [asdict(copy)]})
+    old.write_text(text, encoding="utf-8")
+    assert list(Registry().copies.values()) == [copy]
+    assert (env["home"] / "registry.sqlite").is_file() and old.read_text(encoding="utf-8") == text
+    old.write_text("not read again", encoding="utf-8")
+    assert list(Registry().copies.values()) == [copy]
+
+
+def test_old_registry_is_read_where_nothing_can_be_written(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (copy,) = scan([env["root"]], [toy_card(env)])
+    text = json.dumps({"schema": "data-registry/1", "copies": [asdict(copy)]})
+    (env["home"] / "data.json").write_text(text, encoding="utf-8")
+
+    def refuse(path: Path) -> None:
+        raise PermissionError(path)
+
+    monkeypatch.setattr(scanner, "_lock", refuse)
+    assert list(Registry().copies.values()) == [copy]
+    assert not (env["home"] / "registry.sqlite").exists()
+
+
+def test_files_of_a_copy_are_read_late(env: dict[str, Path]) -> None:
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    registry.save()
+    (copy,), (late,) = Registry().copies.values(), Registry(registry.path).copies.values()
+    assert "_all" not in vars(copy.files)
+    changed = Registry()
+    changed.copies[copy.key] = replace(copy, splits_ok=["test"])  # the same files
+    changed.save()
+    (now,) = Registry().copies.values()
+    assert now.splits_ok == ["test"] and now.files == registry.copies[copy.key].files
+    registry.save()  # the copy of another scan
+    with pytest.raises(ScanError, match="another scan has replaced this copy"):
+        len(replace(late, files=scanner.StoredFiles(registry.path, late.files.number)).files)
+
+
+def test_a_failed_write_changes_nothing(env: dict[str, Path]) -> None:
+    registry = Registry()
+    registry.update(scan([env["root"]], [toy_card(env)], registry), [env["root"]])
+    registry.save()
+    (copy,) = registry.copies.values()
+    bad = replace(copy, root="other", files={"a": scanner.FileRecord(1, 1, "no code")})
+    broken = Registry()
+    broken.copies = {bad.key: bad}
+    with pytest.raises(ValueError, match="hexadecimal"):
+        broken.save()
+    assert list(Registry().copies.values()) == [copy]
+    registry.path.write_bytes(b"no registry" * 200)
+    with pytest.raises(ScanError, match="cannot be used"):
+        Registry()
+
+
+def test_scans_at_the_same_time_keep_all_copies(env: dict[str, Path]) -> None:
+    (copy,) = scan([env["root"]], [toy_card(env)])
+
+    def add(number: int) -> None:
+        with Registry.locked() as registry:
+            new = replace(copy, root=f"{copy.root}{number}")
+            registry.copies[new.key] = new
+            registry.save()
+
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(add, range(16)))
+    copies = Registry().copies.values()
+    assert len(copies) == 16 and all(c.files == copy.files for c in copies)
 
 
 def test_lost_copies_are_reported(env: dict[str, Path]) -> None:

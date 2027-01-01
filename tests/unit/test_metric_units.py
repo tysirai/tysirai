@@ -16,7 +16,7 @@ import yaml
 from pydantic import ValidationError
 from typer.testing import CliRunner
 
-from tysirai.cli.main import _show_scores, app
+from tysirai.cli.main import _head, _show_scores, app
 from tysirai.eval.metrics import card
 from tysirai.eval.protocol import Protocol
 from tysirai.hosts.exporters.huggingface import board_results
@@ -72,6 +72,11 @@ def test_evaluate_prints_the_value_and_its_symbol(
     out = capsys.readouterr().out
     assert all(text in out for text in ("SURFACE (mm)", "1.250", "PSNR (dB)", "32.500"))
     assert all(text in out for text in ("MAE ", "4.500", "CS@5 ", "50.00"))  # as before
+
+
+def test_a_deviation_over_folds_has_the_symbol_of_its_metric(outside: None) -> None:
+    heads = {"surface_std": "S (mm)", "psnr": "S (dB)", "mae_std": "S", "accuracy_std": "S"}
+    assert {m: _head(m, "S") for m in heads} == heads
 
 
 @pytest.mark.parametrize(

@@ -170,16 +170,20 @@ class Tools:
             return {**item, "notice": _CARD_NOTICE}
         folder, pinned = self._model_folder(name)
         from tysirai.core.schema.graph import load_document
-        from tysirai.models.cards import CARD_NAME, ModelCard
+        from tysirai.models.cards import build_folder, folder_card
 
-        card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
-        slots = graph_slots(_trusted_graph(load_document(folder / CONFIG_NAME)))
+        card = folder_card(folder)
+        config = build_folder(folder, card) / CONFIG_NAME
+        slots = graph_slots(_trusted_graph(load_document(config)))
         return {
             "kind": "model",
             "name": pinned,
             "card": None
             if card is None
-            else card.model_dump(mode="json", exclude={"files", "fidelity"}),
+            else card.model_dump(
+                mode="json",
+                exclude={"files": True, "fidelity": True, "backends": {"__all__": {"files"}}},
+            ),
             "ports": [asdict(s) for s in slots],
             "notice": _CARD_NOTICE,
         }
@@ -589,24 +593,25 @@ class Tools:
         """Refuse a component whose graph names code outside the registered types, or holds
         nodes that fetch files by themselves without a card (as compose does). Its graph and
         file list are read, not its weights."""
-        from tysirai.api import resolve_ref
+        from tysirai.api import read_config, resolve_ref
         from tysirai.core.model import IntegrityError, untrusted_types
         from tysirai.core.schema import SchemaError, load_document
         from tysirai.hosts.base import FileReader, HostError
         from tysirai.hosts.names import RefError, parse_ref
-        from tysirai.models.cards import CARD_NAME
+        from tysirai.models.cards import CARD_NAME, build_folder, folder_card
 
         try:
             ref = parse_ref(name)
             if ref.kind == "file":
                 assert ref.path is not None
                 folder = Path(ref.path).expanduser().resolve()
-                data, carded = (folder / CONFIG_NAME).read_bytes(), (folder / CARD_NAME).is_file()
+                card = folder_card(folder)
+                data, carded = (build_folder(folder, card) / CONFIG_NAME).read_bytes(), bool(card)
             else:
                 store, resolved = resolve_ref(ref)  # the host the run loads it from
                 if not isinstance(store, FileReader):
                     return  # read whole at the run; such a host serves published models only
-                data, carded = store.read_file(resolved, CONFIG_NAME), CARD_NAME in resolved.files
+                data, carded = read_config(store, resolved), CARD_NAME in resolved.files
             raw = json.loads(data)
             if not isinstance(raw, dict):  # a string would be read as a path
                 raise ValueError("not a graph")
@@ -835,7 +840,7 @@ class Tools:
         name, and the lock that its calls hold. A pinned version does not change; a local folder
         can, and is loaded again when its files did."""
         from tysirai.api import load
-        from tysirai.models.cards import CARD_NAME, ModelCard
+        from tysirai.models.cards import build_folder, folder_card
 
         def state() -> tuple[Any, ...]:
             return _state(self._model_folder(name)[0]) if name.startswith("file://") else ()
@@ -854,11 +859,12 @@ class Tools:
                 folder, pinned = self._model_folder(name)
                 # trust_code stays false: a graph that names foreign code is refused (7.7, 6.1)
                 model = load(pinned, trust_code=False).eval()
-                card = ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
+                card = folder_card(folder)
                 if state() != now:
                     raise ToolError(f"{name}: its files changed while it was loaded; try again")
-                if now and (folder / META_NAME).is_file():  # tells two saves of a folder apart
-                    model.provenance = {"metadata_sha256": sha256_file(folder / META_NAME)}
+                meta = build_folder(folder, card) / META_NAME
+                if now and meta.is_file():  # tells two saves of a folder apart
+                    model.provenance = {"metadata_sha256": sha256_file(meta)}
                 self._files[name] = now
                 self._models[name] = (model, card, pinned, threading.Lock())
             self._used[name] = next(self._uses)
@@ -873,14 +879,15 @@ class Tools:
 def _state(folder: Path) -> tuple[Any, ...]:
     """What changes when a model folder is saved again: the size and time of its files, and the
     content of the two small ones that name the rest (a time alone can be too coarse)."""
-    from tysirai.models.cards import CARD_NAME
+    from tysirai.models.cards import BACKENDS, CARD_NAME
 
     if not folder.is_dir():  # the load gives the error
         return ()
-    files = sorted(f for f in folder.iterdir() if f.is_file())
+    found = [*folder.iterdir(), *(folder / BACKENDS).rglob("*")]
+    files = sorted(f for f in found if f.is_file())
     return tuple(
         (
-            f.name,
+            f.relative_to(folder).as_posix(),
             s.st_size,
             s.st_mtime_ns,
             sha256_file(f) if f.name in (META_NAME, CARD_NAME) else "",

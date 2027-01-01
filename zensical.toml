@@ -25,6 +25,7 @@ nav = [
   ] },
   { "Guides" = [
     "guides/data.md",
+    "guides/your-dataset.md",
     "guides/evaluation.md",
     "guides/explorer.md",
     "guides/ui.md",

@@ -17,6 +17,7 @@ from __future__ import annotations
 import os
 import re
 import uuid
+from collections.abc import Mapping
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Any, Literal
 
@@ -36,6 +37,13 @@ CARD_NAME = "tysirai_card.yaml"
 CARD_SCHEMA: Literal["model-card/3"] = "model-card/3"
 """`model-card/3` adds the taxonomy record; `model-card/2` added `model_type` and `external`.
 Older cards are read as `/3` (`migrate_card`)."""
+BUILDS_SCHEMA: Literal["model-card/4"] = "model-card/4"
+"""The card of a model with its builds under `backends/`; a model with its files at the root of
+the folder keeps `model-card/3`, and is read as one PyTorch build (`ModelCard.build`)."""
+BACKENDS = "backends"
+"""The folder of the builds: `backends/torch/`, `backends/onnx/`."""
+Backend = Literal["torch", "jax", "tensorflow", "keras", "onnx", "tflite"]
+"""The program that runs a build, which is also the name of its folder."""
 CITATION_NEEDED = "[CITATION NEEDED]"
 """Placeholder for a reference that has not been checked yet."""
 
@@ -233,22 +241,51 @@ class ExternalModel(_Strict):
     """License of the weights of that repository."""
 
 
+class NoLayers(_Strict):
+    """Why a build has no list of its layers (`layers.json`)."""
+
+    made: Literal[False] = False
+    reason: Line
+
+
+class Build(_Strict):
+    """One build of a model: the same weights for one framework or format."""
+
+    kind: Literal["hosted", "rebuild"]
+    """`hosted`: the weights are in the repository. `rebuild`: they are produced locally."""
+    made_from: Backend | None = None
+    """The build that this one was converted from."""
+    files: dict[str, str] = Field(default_factory=dict)
+    """SHA-256 of the files in the folder of the build, by their path in it."""
+    rebuild: Rebuild | None = None
+    """Required for a `rebuild` build, absent for a `hosted` one. Its files are those of `files`."""
+    max_abs_diff: dict[NonEmpty, Annotated[float, Field(ge=0, allow_inf_nan=False)]] | None = None
+    """Output of the converted network to its largest difference on the fidelity set."""
+    layers: NoLayers | None = None
+    """Only for a build whose list of layers could not be made."""
+
+
 class ModelCard(_Strict):
     """The card of one published model version."""
 
-    card: Literal["model-card/3"] = CARD_SCHEMA
+    card: Literal["model-card/3", "model-card/4"] = CARD_SCHEMA
     name: NonEmpty
     """Logical name `org/name`."""
     version: NonEmpty
     """Frozen version `v1`, `v2`, ..."""
-    kind: Literal["hosted", "rebuild"]
-    """`hosted`: the weights are in the repository. `rebuild`: they are produced locally."""
+    kind: Literal["hosted", "rebuild"] | None = None
+    """`model-card/3`: as in `Build`. Read it with `build()`, which knows both formats."""
+    default_backend: Backend | None = None
+    """`model-card/4`: the build that is loaded when none is named, and that a board ranks."""
+    backends: dict[Backend, Build] | None = None
+    """`model-card/4`: the builds, each in `backends/<name>/`."""
     task: NonEmpty
     interface: Interface
     lineage: Lineage = Field(default_factory=Lineage)
     licenses: Licenses
     files: dict[str, str] = Field(default_factory=dict)
-    """SHA-256 of every model file: not the card, the host `manifest.json` or `README.md`."""
+    """SHA-256 of every model file: not the card, the host `manifest.json` or `README.md`. In
+    `model-card/4` only the files that the builds share; `all_files` has the others too."""
     fidelity: Fidelity | None = None
     taxonomy: TaxonomyRecord | None = None
     """The taxonomy record, derived from the graph. Absent in a card read from `model-card/2`
@@ -262,7 +299,7 @@ class ModelCard(_Strict):
     """Models that `external` nodes load from their own repositories (VLMs): every such node
     of the graph must load one of them, at that commit."""
     rebuild: Rebuild | None = None
-    """Required for a `rebuild` model, absent for a `hosted` one."""
+    """`model-card/3`: required for a `rebuild` model, absent for a `hosted` one."""
     notes: list[Line] = Field(default_factory=list)
     """Facts a user should know (conversion, fixes, terms of the authors), one line each."""
 
@@ -278,13 +315,59 @@ class ModelCard(_Strict):
             check_version(self.version)
         except RefError as exc:
             raise ValueError(f"version: {exc}") from None
-        bad = sorted(k for k, v in self.files.items() if not _SHA256.fullmatch(v))
+        if self.card == BUILDS_SCHEMA:
+            self._check_builds()
+        elif self.kind is None:
+            raise ValueError("kind: Field required")
+        elif self.backends is not None or self.default_backend is not None:
+            raise ValueError(f"backends: a card with builds has the format {BUILDS_SCHEMA}")
+        bad = sorted(k for k, v in self.all_files().items() if not _SHA256.fullmatch(v))
         if bad:
             raise ValueError(f"files: not a SHA-256 for {bad}")
         for reserved in sorted(NOT_MODEL_FILES):
             if reserved in self.files:
                 raise ValueError(f"files: {reserved} cannot be listed")
         return self
+
+    def _check_builds(self) -> None:
+        if self.kind is not None or self.rebuild is not None:
+            raise ValueError("kind and rebuild belong to a build, under backends")
+        builds = self.backends or {}
+        if self.default_backend not in builds:
+            raise ValueError(f"default_backend: {self.default_backend!r} is not in backends")
+        for name, build in builds.items():
+            if build.made_from is not None and build.made_from not in builds.keys() - {name}:
+                raise ValueError(
+                    f"backends.{name}.made_from: {build.made_from!r} is no other build"
+                )
+        if inside := sorted(k for k in self.files if k.split("/")[0] == BACKENDS):
+            raise ValueError(f"files: {inside} belong to a build")
+
+    def build(self, backend: str | None = None) -> Build:
+        """The build `backend` (default: the one of the card). A card of the format 3 is one
+        PyTorch build, whose folder is the model folder."""
+        name = self.backend(backend)
+        if self.backends is not None:
+            return self.backends[name]
+        assert self.kind is not None  # checked by the format
+        return Build(kind=self.kind, files=self.files, rebuild=self.rebuild)
+
+    def backend(self, backend: str | None = None) -> Backend:
+        """The name of the build `backend`, checked; the default of the card for None."""
+        names: list[Backend] = list(self.backends or ("torch",))
+        for name in names:
+            if name == (backend or self.default_backend or "torch"):
+                return name
+        raise ValueError(f"{self.name}@{self.version} has no build {backend!r}; it has {names}")
+
+    def all_files(self) -> dict[str, str]:
+        """SHA-256 of every model file, by its path in the model folder."""
+        of_builds = {
+            f"{BACKENDS}/{name}/{rel}": digest
+            for name, build in (self.backends or {}).items()
+            for rel, digest in build.files.items()
+        }
+        return {**self.files, **of_builds}
 
     def to_yaml(self) -> str:
         """The card as YAML, in field order."""
@@ -330,6 +413,27 @@ class ModelCard(_Strict):
             raise CardError(errors, source) from None
 
 
+def build_prefix(card: ModelCard | None, backend: str | None = None) -> str:
+    """The path of the build `backend` in the model folder, with a `/` at its end: empty for a
+    model with its files at the root (`model-card/3`, or a folder without a card)."""
+    if card is None:
+        if backend not in (None, "torch"):
+            raise ValueError(f"a model folder without a card has no build {backend!r}")
+        return ""
+    name = card.backend(backend)
+    return "" if card.backends is None else f"{BACKENDS}/{name}/"
+
+
+def build_folder(folder: Path, card: ModelCard | None, backend: str | None = None) -> Path:
+    """The folder with `config.json`, the weights and `tysirai.json` of a build."""
+    return folder / build_prefix(card, backend)
+
+
+def folder_card(folder: Path) -> ModelCard | None:
+    """The card of a model folder, if it has one."""
+    return ModelCard.load(folder) if (folder / CARD_NAME).is_file() else None
+
+
 def _read_card(path: str | Path) -> tuple[Any, str]:
     """The data of a card file, or of `tysirai_card.yaml` of a folder, and its path."""
     path = Path(path)
@@ -368,6 +472,8 @@ def make_card(
     notes: list[str] | None = None,
     model_type: ModelType = "specialized",
     external: list[ExternalModel] | list[dict[str, Any]] | None = None,
+    default_backend: Backend = "torch",
+    builds: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> ModelCard:
     """A card for a model folder you made: task and interface from its graph, files hashed.
 
@@ -375,11 +481,19 @@ def make_card(
     someone else.
 
     `kind` defaults to `hosted` when the folder has `model.safetensors`, else `rebuild`.
+
+    A folder with `backends/` gets a card of the format 4. `builds` then gives what the files
+    do not say of a build, as `{"onnx": {"made_from": "torch", "max_abs_diff": {...}}}`, and
+    `kind` and `rebuild` are given there.
     """
     folder = Path(folder)
+    nested = (folder / BACKENDS).is_dir()
+    if nested and (kind is not None or rebuild is not None):
+        raise CardError(["kind and rebuild belong to a build: give them in builds"], str(folder))
     try:
         files = _model_files(folder)
-        graph = Graph.build(folder / CONFIG_NAME)
+        main = folder / BACKENDS / default_backend if nested else folder
+        graph = Graph.build(main / CONFIG_NAME)
         record = taxonomy_record(graph)
     except (SchemaError, GraphError) as exc:
         raise CardError([f"{CONFIG_NAME}: {e}" for e in exc.errors], str(folder)) from None
@@ -387,11 +501,23 @@ def make_card(
         raise CardError([f"taxonomy: {e}" for e in exc.errors], str(folder)) from None
     except (IntegrityError, OSError) as exc:
         raise CardError([f"files: {exc}"], str(folder)) from None
+    head: dict[str, Any] = {}
+    if nested:
+        made: dict[str, Any] = {name: dict(given) for name, given in (builds or {}).items()}
+        for rel in [f for f in files if f.startswith(f"{BACKENDS}/")]:
+            _, backend, inner = rel.split("/", 2)
+            made.setdefault(backend, {}).setdefault("files", {})[inner] = files.pop(rel)
+        for build in made.values():
+            hosted = WEIGHTS_NAME in build.get("files", {})
+            build.setdefault("kind", "hosted" if hosted else "rebuild")
+        head = {"card": BUILDS_SCHEMA, "default_backend": default_backend, "backends": made}
+    else:
+        head = {"kind": kind or ("hosted" if WEIGHTS_NAME in files else "rebuild")}
     return ModelCard.parse(
         {
             "name": name,
             "version": version,
-            "kind": kind or ("hosted" if WEIGHTS_NAME in files else "rebuild"),
+            **head,
             "task": graph.document.task or "",
             "interface": Interface.from_graph(graph).model_dump(),
             "taxonomy": record.model_dump(),
@@ -408,7 +534,13 @@ def make_card(
     )
 
 
-def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
+def check_card(
+    folder: str | Path,
+    *,
+    trust_code: bool = False,
+    partial: bool = False,
+    backend: str | None = None,
+) -> ModelCard:
     """Validate the card of a model folder against its files and its graph.
 
     The folder may come from someone else, so the checks run in this order: the card is
@@ -418,6 +550,9 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     `GraphModel.from_pretrained`). Then: task and interface against the graph, weights
     against the kind, the taxonomy record and the fidelity set. Raises `CardError` listing
     every problem. A card without a record (`model-card/2`) is returned with the derived one.
+
+    `partial` is for a folder of the download cache, where builds may be missing: only the shared
+    files and the build `backend` (default: the one of the card) are checked.
     """
     folder = Path(folder)
     source = str(folder / CARD_NAME)
@@ -436,59 +571,65 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     except (IntegrityError, OSError) as exc:
         raise CardError([f"files: {exc}"], source) from None
     problems: list[str] = []
-    for rel in sorted(set(card.files) | set(actual)):
+    here = [card.backend(backend)] if partial else list(card.backends or ("torch",))
+    if partial and (prefix := build_prefix(card, backend)):
+        others = [f for f in actual if f.startswith(f"{BACKENDS}/") and not f.startswith(prefix)]
+        actual = {rel: digest for rel, digest in actual.items() if rel not in others}
+    listed_files = card.files | {
+        build_prefix(card, name) + rel: digest
+        for name in here
+        for rel, digest in card.build(name).files.items()
+    }
+    for rel in sorted(set(listed_files) | set(actual)):
         if rel not in actual:
             problems.append(f"files.{rel}: listed but missing")
-        elif rel not in card.files:
+        elif rel not in listed_files:
             problems.append(f"files.{rel}: present but not listed")
-        elif card.files[rel] != actual[rel]:
+        elif listed_files[rel] != actual[rel]:
             problems.append(f"files.{rel}: does not match its SHA-256")
-    if CONFIG_NAME not in card.files:
-        problems.append(f"files: {CONFIG_NAME} must be listed")
+    for name in here:
+        if CONFIG_NAME not in card.build(name).files:
+            problems.append(f"files: {build_prefix(card, name)}{CONFIG_NAME} must be listed")
     if problems:  # the graph is read only from files that match the card
         raise CardError(problems, source)
-    has_weights = WEIGHTS_NAME in card.files
-    if card.kind == "hosted" and not has_weights:
-        problems.append(f"kind: a hosted model lists {WEIGHTS_NAME}")
-    if card.kind == "rebuild" and has_weights:
-        problems.append(f"kind: a rebuild model does not ship {WEIGHTS_NAME}")
-    if card.kind == "rebuild" and card.rebuild is None:
-        problems.append("rebuild: a rebuild model says how its weights are produced")
-    if card.kind == "hosted" and card.rebuild is not None:
-        problems.append("rebuild: a hosted model ships its weights")
-    if card.rebuild is not None and card.rebuild.map is not None:
-        for origin in card.rebuild.sources or []:
-            if origin.file is not None and card.files.get(origin.file) != origin.sha256:
-                problems.append(f"rebuild.sources: {origin.file!r} is not a file of the model")
-        if card.rebuild.map not in card.files:
-            problems.append(f"rebuild.map: {card.rebuild.map!r} is not a file of the model")
-        else:
-            try:
-                WeightMap.load(folder / card.rebuild.map)
-            except RemapError as exc:
-                problems += [f"rebuild.map: {e}" for e in exc.errors]
+    for name in here:
+        where = "" if card.backends is None else f"{BACKENDS}.{name}."
+        at = build_folder(folder, card, name)
+        problems += [where + p for p in _build_problems(card.build(name), at)]
     if card.fidelity is not None and not _inside(folder, card.fidelity.set):
         problems.append(f"fidelity.set: {card.fidelity.set!r} is not a folder of the model")
     elif card.fidelity is not None:
-        listed = {Path(rel).as_posix() for rel in card.files}
-        here = PurePosixPath(card.fidelity.set)
-        if (here / INPUTS).as_posix() not in listed:
+        listed = {Path(rel).as_posix() for rel in card.files}  # shared by all builds
+        place = PurePosixPath(card.fidelity.set)
+        if (place / INPUTS).as_posix() not in listed:
             problems.append(f"fidelity.set: {INPUTS} is missing")
-        if not {(here / n).as_posix() for n in (EXPECTED, EXPECTED_JSON)} & listed:
+        if not {(place / n).as_posix() for n in (EXPECTED, EXPECTED_JSON)} & listed:
             problems.append(f"fidelity.set: {EXPECTED} or {EXPECTED_JSON} is missing")
-    try:
-        doc = load_document(folder / CONFIG_NAME)
-        risky = [] if trust_code else untrusted_types(doc)
-        if risky:
-            problems.append(
-                f"{CONFIG_NAME}: names code that building the graph would run: {risky}; "
-                "check with trust_code=True if you trust the publisher"
-            )
-            raise CardError(problems, source)
-        graph = Graph.build(doc)
-    except (SchemaError, GraphError) as exc:
-        problems += [f"{CONFIG_NAME}: {e}" for e in exc.errors]
-        raise CardError(problems, source) from None
+    graphs: dict[str, Graph] = {}
+    for name in here:
+        config = f"{build_prefix(card, name)}{CONFIG_NAME}"
+        try:
+            doc = load_document(folder / config)
+            risky = [] if trust_code else untrusted_types(doc)
+            if risky:
+                problems.append(
+                    f"{config}: names code that building the graph would run: {risky}; "
+                    "check with trust_code=True if you trust the publisher"
+                )
+                raise CardError(problems, source)
+            graphs[name] = Graph.build(doc)
+        except (SchemaError, GraphError) as exc:
+            problems += [f"{config}: {e}" for e in exc.errors]
+            raise CardError(problems, source) from None
+    main = card.backend() if card.backend() in here else here[0]
+    graph = graphs.pop(main)
+    expected = Interface.from_graph(graph)
+    for built, other in graphs.items():  # the other builds: the same task and interface
+        if other.document.task != graph.document.task:
+            problems.append(f"{BACKENDS}.{built}: its graph has the task {other.document.task!r}")
+        found = Interface.from_graph(other)  # an exported network has no setting to change
+        if (found.inputs, found.outputs) != (expected.inputs, expected.outputs):
+            problems.append(f"{BACKENDS}.{built}: its graph has another interface than the default")
     if card.task != graph.document.task:
         problems.append(f"task: card says {card.task!r}, graph says {graph.document.task!r}")
     try:
@@ -498,12 +639,13 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     else:
         if card.taxonomy is None:
             card = card.model_copy(update={"taxonomy": record})
-        elif card.taxonomy != record:
+        elif card.taxonomy != record and main == card.backend():  # it is that of the default
             problems.append("taxonomy: the record differs from the one derived from the graph")
-        if record.misfit and card.blueprint_note is None and not legacy:
+        # an exported network has no roles: a blueprint describes the default build
+        if record.misfit and card.blueprint_note is None and not legacy and main == card.backend():
             problems += [f"taxonomy: {m}; give the reason in blueprint_note" for m in record.misfit]
-    expected = Interface.from_graph(graph)
-    for part in ("inputs", "outputs", "params"):
+    parts = ("inputs", "outputs", "params") if main == card.backend() else ("inputs", "outputs")
+    for part in parts:
         got, want = getattr(card.interface, part), getattr(expected, part)
         for key in sorted(set(got) | set(want)):
             if key not in want:
@@ -516,13 +658,15 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
                 )
     loaded = {
         (str(spec.args.get("model")), str(spec.args.get("revision")))
-        for name, spec in graph.document.nodes.items()
-        if graph.nodes[name].cls.kind == "external"
+        for g in (graph, *graphs.values())
+        for name, spec in g.document.nodes.items()
+        if g.nodes[name].cls.kind == "external"
     }
     declared = {(e.repository, e.revision) for e in card.external}
     for repo, rev in sorted(loaded - declared):
         problems.append(f"external: the graph loads {repo}@{rev}, which the card does not list")
-    for repo, rev in sorted(declared - loaded):
+    unread = len(here) < len(card.backends or here)  # another build may load them
+    for repo, rev in sorted(() if unread else declared - loaded):
         problems.append(f"external: {repo}@{rev} is listed but the graph does not load it")
     if card.fidelity is not None:
         unknown = sorted(set(card.fidelity.tolerances) - set(expected.outputs))
@@ -535,6 +679,32 @@ def check_card(folder: str | Path, *, trust_code: bool = False) -> ModelCard:
     if problems:
         raise CardError(problems, source)
     return card
+
+
+def _build_problems(build: Build, folder: Path) -> list[str]:
+    """What is wrong with the kind, the files and the rebuild section of a build."""
+    problems = []
+    has_weights = WEIGHTS_NAME in build.files
+    if build.kind == "hosted" and not has_weights:
+        problems.append(f"kind: a hosted model lists {WEIGHTS_NAME}")
+    if build.kind == "rebuild" and has_weights:
+        problems.append(f"kind: a rebuild model does not ship {WEIGHTS_NAME}")
+    if build.kind == "rebuild" and build.rebuild is None:
+        problems.append("rebuild: a rebuild model says how its weights are produced")
+    if build.kind == "hosted" and build.rebuild is not None:
+        problems.append("rebuild: a hosted model ships its weights")
+    if build.rebuild is not None and build.rebuild.map is not None:
+        for origin in build.rebuild.sources or []:
+            if origin.file is not None and build.files.get(origin.file) != origin.sha256:
+                problems.append(f"rebuild.sources: {origin.file!r} is not a file of the model")
+        if build.rebuild.map not in build.files:
+            problems.append(f"rebuild.map: {build.rebuild.map!r} is not a file of the model")
+        else:
+            try:
+                WeightMap.load(folder / build.rebuild.map)
+            except RemapError as exc:
+                problems += [f"rebuild.map: {e}" for e in exc.errors]
+    return problems
 
 
 def _model_files(folder: Path) -> dict[str, str]:

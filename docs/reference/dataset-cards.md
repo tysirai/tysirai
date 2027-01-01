@@ -551,8 +551,9 @@ archives:
 ## 15. Cards of the format 3
 
 A card of the format `dataset-card/3` has only what the authors released, so a dataset with no
-official split has one split, and the splits of others are benchmark files. It can be scanned,
-loaded and evaluated when its `format` is `image-folder`. No card of `tysirai/catalog` uses it yet.
+official split has one split, and the splits of others are benchmark files. Its `format` is
+`image-folder`, one image per sample, or `parquet`, one row per sample with the names of the fields
+as columns (`tysirai data init` writes these).
 
 ```yaml
 card: dataset-card/3

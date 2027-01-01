@@ -85,8 +85,10 @@ from safetensors.torch import load_file
 from tysirai.catalog.cards import ArraySpec
 from tysirai.core.executor import Executor
 from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
+from tysirai.core.node import has_files
 from tysirai.core.schema.graph import load_document, parse_raw
 from tysirai.data.arrays import ArrayError, read_array, read_rows
+from tysirai.data.broken import Place, broken, raise_named
 from tysirai.data.images import rgb
 from tysirai.devices import set_rng_states
 from tysirai.files import replace
@@ -478,7 +480,7 @@ def _train(
         if not (restoring and generation.is_file()):
 
             def first_row() -> Any:
-                few = rows[[0]][recipe.data.media]
+                few = _batch(rows, [0], recipe, array)[recipe.data.media]
                 images = _images(few, recipe, inner, input_name, [0], array=array)
                 return _to(images, accelerator.device)
 
@@ -1072,6 +1074,7 @@ def row_shapes(
             model,
             input_name,
             array=array,
+            at=[i],
         )
         size = tuple(images[0].shape)
         if size not in seen:
@@ -1363,6 +1366,7 @@ def _prefix_features(
                     input_name,
                     names=few.get("sample_id"),
                     array=array,
+                    at=range(start, min(start + batch, len(rows))),
                 ),
                 device,
             )
@@ -1665,6 +1669,9 @@ def _model(
             )
     torch.manual_seed(recipe.seed)
     trained = Executor(model.graph, extra_outputs=recipe.read_outputs)  # new random weights
+    if kept := [name for name in trained.keys if has_files(trained.node(name))]:
+        # shortcut: a checkpoint holds tensors only; save the files there once one is trained
+        raise TrainingError(f"the nodes {kept} keep files of their own, which training cannot save")
     if recipe.init == "loaded":
         _copy_nodes(model.executor, trained)
     elif isinstance(recipe.init, Pretrained) and pretrained:
@@ -1733,8 +1740,8 @@ def _filter_targets(
 
     seen: dict[tuple[int, ...], int] = {}
 
-    def count(value: Any, name: Any = "") -> int:
-        images = _images([value], recipe, model, input_name, names=[name], array=array)
+    def count(value: Any, row: int, name: Any = "") -> int:
+        images = _images([value], recipe, model, input_name, names=[name], array=array, at=[row])
         shape = tuple(images[0].shape)
         if shape not in seen:
             with torch.no_grad():
@@ -1744,12 +1751,17 @@ def _filter_targets(
 
     media, target = recipe.data.media, recipe.data.target
     if recipe.data.resize is not None:
-        frames = count(rows[0][media])
+        frames = count(_batch(rows, [0], recipe, array)[media][0], 0)
         return rows.filter(lambda t: fits(t, frames), input_columns=target)
     named = ["sample_id"] if "sample_id" in rows.column_names else []
-    return rows.filter(
-        lambda t, v, *name: fits(t, count(v, *name)), input_columns=[target, media, *named]
-    )
+    try:
+        return rows.filter(
+            lambda t, v, *more: fits(t, count(v, more[-1], *more[:-1])),
+            with_indices=True,  # the last argument
+            input_columns=[target, media, *named],
+        )
+    except (OSError, ValueError, SyntaxError) as exc:  # what Pillow raises
+        raise_named(exc, rows, range(len(rows)), _place(recipe))
 
 
 def _single_input(model: GraphModel, objective: Objective | None = None) -> list[str]:
@@ -1809,9 +1821,8 @@ def _data(
     say: Callable[[str], None] | None = None,
 ) -> Any:
     """The rows of `splits`, joined; `say` gets how many rows each `ids` file keeps."""
-    from datasets import concatenate_datasets
-
     from tysirai.data.loaders import load_dataset
+    from tysirai.data.photos import joined
 
     parts = []
     for s in splits:
@@ -1825,7 +1836,7 @@ def _data(
                 say(f"{name} keeps {len(kept)} of the {len(rows)} rows of {s.dataset} {s.split}")
             rows = kept
         parts.append(rows)
-    return parts[0] if len(parts) == 1 else concatenate_datasets(parts)
+    return parts[0] if len(parts) == 1 else joined(parts)
 
 
 def _read_ids(recipe: Recipe, data: Any, val_data: Any) -> dict[str, bytes]:
@@ -1915,6 +1926,7 @@ def _validate(
                     input_name,
                     names=batch.get("sample_id"),
                     array=array,
+                    at=range(start, min(start + size, len(rows))),
                 )
                 inputs = _to(inputs, accelerator.device)
                 with accelerator.autocast():
@@ -1993,7 +2005,7 @@ def _validate_objective(
                 batch = _batch(rows, few, recipe, array)
                 images = _images(
                     batch[recipe.data.media], recipe, model, input_name,
-                    names=batch.get("sample_id"), array=array,
+                    names=batch.get("sample_id"), array=array, at=few,
                 )  # fmt: skip
                 with accelerator.autocast():
                     loss = noisy(_to(images, accelerator.device), few, 0, tag=2)
@@ -2261,7 +2273,7 @@ class _Parts(torch.utils.data.Dataset[Any]):
             few = numbers  # one augmentation of a row, however often it is drawn
         images = _read_images(
             batch[data.media], self.recipe, self.ragged, few, epoch, batch.get("sample_id"),
-            self.array, self.kept,
+            self.array, self.kept, numbers,
         )  # fmt: skip
         return (None if self.recipe.objective is not None else batch[data.target]), images
 
@@ -2299,7 +2311,25 @@ def _worker_signals(_: int) -> None:
 
 def _batch(rows: Any, key: Any, recipe: Recipe, array: ArraySpec | None) -> Any:
     """`rows[key]`, with the arrays of a parquet column as NumPy arrays."""
-    return rows[key] if array is None else read_rows(rows, key, recipe.data.media)
+    try:
+        return rows[key] if array is None else read_rows(rows, key, recipe.data.media)
+    except Exception as exc:
+        raise_named(exc, rows, range(len(rows))[key] if isinstance(key, slice) else key,
+                    _place(recipe))  # fmt: skip
+
+
+def _place(recipe: Recipe) -> Place:
+    """The splits of the recipe, for the error of a sample that cannot be read."""
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError, find_card
+
+    places = []
+    for s in [*recipe.data.train, *recipe.data.val]:
+        try:
+            places.append(Place.of(find_card(s.dataset).card, s.split))
+        except (CatalogError, CatalogUnavailableError):  # rows given in code
+            places.append(Place(f"{s.dataset} {s.split}"))
+    return Place.any_of(places)
 
 
 def _images(
@@ -2311,11 +2341,12 @@ def _images(
     epoch: int = 0,
     names: list[str] | None = None,
     array: ArraySpec | None = None,
+    at: Sequence[int] | None = None,
 ) -> Any:
     """`_read_images` for the input `input_name` of `model`."""
     ragged = model.graph.accepts_ragged(input_name)
     kept = model.graph.frames_kept(input_name)
-    return _read_images(values, recipe, ragged, rows, epoch, names, array, kept)
+    return _read_images(values, recipe, ragged, rows, epoch, names, array, kept, at)
 
 
 def _read_images(
@@ -2327,12 +2358,14 @@ def _read_images(
     names: list[str] | None,
     array: ArraySpec | None,
     kept: int | None,
+    at: Sequence[int] | None,
 ) -> Any:
     """A batch of images or clips (`names`: their sample ids) as uint8 tensors: decoded (a clip
     with `tysirai.data.video`), resized, augmented when `rows` gives the training row numbers, and
     stacked, or a list if the graph accepts items of different sizes. With `array`, the values
     are arrays, read as float32 (`tysirai.data.arrays`). `kept`: the frames that the graph keeps
-    of a clip (`Graph.frames_kept`), which are then the only ones read."""
+    of a clip (`Graph.frames_kept`), which are then the only ones read. `at`: the rows of the data,
+    for an error; `rows` can be draws."""
     from torchvision.transforms.functional import pil_to_tensor
     from torchvision.transforms.v2.functional import resize
 
@@ -2341,7 +2374,7 @@ def _read_images(
     if rows is not None and recipe.data.augment is not None and recipe.data.augment.transforms:
         kept = None  # some draw for every frame (GaussianNoise): fewer frames, another draw
 
-    def tensor(v: Any, name: Any) -> torch.Tensor:
+    def tensor(at: int, v: Any, name: Any) -> torch.Tensor:
         if array is not None:  # before the tensors: rows in torch format hold stored values too
             try:
                 return read_array(v, array, str(name))
@@ -2350,10 +2383,15 @@ def _read_images(
         if isinstance(v, torch.Tensor):
             return v
         if isinstance(v, dict | bytes | bytearray):  # a clip read without decoding
-            return decode_video(v, kept)
+            try:
+                return decode_video(v, kept)
+            except Exception as exc:
+                broken(exc, name or None, at, _place(recipe))
         return pil_to_tensor(rgb(v, str(name)))
 
-    tensors = [tensor(*v) for v in zip(values, names or [""] * len(values), strict=True)]
+    if at is None:
+        at = rows if rows is not None else range(len(values))
+    tensors = [tensor(*v) for v in zip(at, values, names or [""] * len(values), strict=True)]
     if recipe.data.resize is not None:
         tensors = [resize(t, list(recipe.data.resize), antialias=True) for t in tensors]
     if rows is not None and recipe.data.augment is not None:

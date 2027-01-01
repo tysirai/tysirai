@@ -37,11 +37,12 @@ from tysirai.catalog.protocols import (
     PROTOCOLS_FILE,
     ProtocolFileError,
     ProtocolSource,
+    label_sources,
     needed,
     read_benchmark,
 )
 from tysirai.catalog.tiers import CatalogError, find_card, imports_folder
-from tysirai.eval.protocol import Protocol, ProtocolError, find_source, load_protocol, split_fields
+from tysirai.eval.protocol import Protocol, ProtocolError, find_source, protocol_of, split_fields
 from tysirai.files import replace
 from tysirai.hosts.integrity import IntegrityError, check_relative
 from tysirai.runs.plugins import plugins
@@ -85,11 +86,12 @@ class Export:
     manifest: Manifest
     files: dict[str, bytes]
     source: ProtocolSource
-    protocol: Protocol
+    protocols: list[Protocol]
+    """One, or one for each label."""
 
     def about(self) -> dict[str, Any]:
         """What is inside, for a person."""
-        card, prefix = self.source.found.card, self.protocol.prefix
+        card, prefix = self.source.found.card, self.protocols[0].prefix
         assert card.files is not None
         return {
             "protocol": self.manifest.protocol,
@@ -97,7 +99,7 @@ class Export:
             "license": card.license.name,
             "names": card.files.names,
             "test_sets": {name: len(codes) for name, codes in needed(self.source).items()},
-            "metrics": list(self.protocol.metrics),
+            "metrics": list(dict.fromkeys(m for p in self.protocols for m in p.metrics)),
             "requires": self.manifest.requires,
             "model": None if prefix is None else prefix.model,
             "files": {name: len(data) for name, data in self.files.items()},
@@ -116,7 +118,7 @@ def write_export(name: str, out: Path | None = None, catalogs: list[Path] | None
         raise ExchangeError(
             f"{name}: no protocols.yaml of a dataset has it, and only such a protocol is exported"
         )
-    protocol = load_protocol(name, [source.found.catalog])
+    protocols = [protocol_of(one) for one in label_sources(source)]
     card = source.found.card
     assert card.files is not None
     folder, short = source.found.folder, card.short_name
@@ -159,11 +161,11 @@ def write_export(name: str, out: Path | None = None, catalogs: list[Path] | None
         export="protocol-export/1",
         protocol=source.name,
         dataset=f"{card.name}@{card.version}",
-        identity=canonical_hash(protocol.identity()),
+        identity=_identity(protocols),
         tysirai=__version__,
         requires=[
             metric
-            for package in plugins((), [(protocol.family, m) for m in protocol.metrics])
+            for package in plugins((), [(p.family, m) for p in protocols for m in p.metrics])
             for metric in package["metrics"]
         ]
         + code,
@@ -178,11 +180,18 @@ def write_export(name: str, out: Path | None = None, catalogs: list[Path] | None
             for name, data in files.items():
                 z.writestr(name, data)
         replace(part, out)
-    return Export(manifest, files, source, protocol)
+    return Export(manifest, files, source, protocols)
+
+
+def _identity(protocols: list[Protocol]) -> str:
+    each = [p.identity() for p in protocols]
+    return canonical_hash(each[0] if len(each) == 1 else each)
 
 
 def _used(source: ProtocolSource) -> list[str]:
     """Every field that the protocol names."""
+    if isinstance(source.entry.get("target"), dict):
+        return list(dict.fromkeys(n for one in label_sources(source) for n in _used(one)))
     entry = source.entry
     by = (entry.get("score") or {}).get("by") or []
     labels = [entry.get("target"), entry.get("target_std"), *by]
@@ -269,13 +278,13 @@ def import_protocol(path: Path) -> tuple[Export, Path | None]:
     return Export(manifest, files, *_loaded(manifest, folder)), folder
 
 
-def _loaded(manifest: Manifest, folder: Path) -> tuple[ProtocolSource, Protocol]:
+def _loaded(manifest: Manifest, folder: Path) -> tuple[ProtocolSource, list[Protocol]]:
     """The protocol of an unpacked export, which must be the one that was exported."""
     try:
         source = find_source(manifest.protocol, [folder])
-        protocol = load_protocol(manifest.protocol, [folder])
         if source is None or source.found.catalog != folder:
             raise ExchangeError(f"the export has no protocol {manifest.protocol}")
+        protocols = [protocol_of(one) for one in label_sources(source)]
         needed(source)
     except (CardError, CatalogError, ProtocolError, ProtocolFileError) as exc:
         text = str(exc).replace(str(folder), "export")
@@ -284,12 +293,12 @@ def _loaded(manifest: Manifest, folder: Path) -> tuple[ProtocolSource, Protocol]
         raise ExchangeError(
             f"{manifest.protocol}, exported with tysirai {manifest.tysirai}: {text}"
         ) from None
-    if canonical_hash(protocol.identity()) != manifest.identity:
+    if _identity(protocols) != manifest.identity:
         raise ExchangeError(
             f"{manifest.protocol} does not measure here what it did where it was exported "
             f"(tysirai {manifest.tysirai})"
         )
-    return source, protocol
+    return source, protocols
 
 
 def _known(export: Export) -> bool:
@@ -315,9 +324,10 @@ def _known(export: Export) -> bool:
         mine = look(partial(read_benchmark, here, ref))
         if mine is not None and mine[0] != read_benchmark(export.source.found, ref)[0]:
             raise ExchangeError(f"another benchmark {ref} is in {mine[2]}")
-    known = look(lambda: load_protocol(manifest.protocol))
-    if known is None:
+    known = look(lambda: find_source(manifest.protocol))
+    protocols = look(lambda: [protocol_of(one) for one in label_sources(known)]) if known else None
+    if protocols is None:
         return False
-    if canonical_hash(known.identity()) != manifest.identity:
+    if _identity(protocols) != manifest.identity:
         raise ExchangeError(f"another protocol {manifest.protocol} is known here")
     return True

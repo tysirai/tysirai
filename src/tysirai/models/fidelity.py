@@ -309,40 +309,45 @@ def check_model(
     hosts: Sequence[Store] | None = None,
     trust_code: bool = False,
     weights: str | Path | None = None,
+    backend: str | None = None,
 ) -> tuple[ModelCard, FidelityReport]:
     """Check a published model, or a local model folder, against its fidelity set.
 
     `name` is a logical name, an `hf://` address or a folder. The card is checked first
     (`check_card`, which also checks the files of the set). `weights` is a folder made by
     `rebuild`, for a `rebuild` model whose repository has no weights; without it, a model
-    given by name uses the weights that `load` makes or finds.
+    given by name uses the weights that `load` makes or finds. `backend` names the build, for a
+    model with several.
     """
-    from tysirai.api import _fetch, _is_rebuild, _rebuilt_weights, check_model_files
+    from tysirai.api import _fetch, _rebuilt_weights, check_model_files
     from tysirai.core.model import WEIGHTS_NAME, GraphModel
-    from tysirai.models.cards import check_card
+    from tysirai.models.cards import build_folder, check_card, folder_card
 
     folder = Path(name)
-    if not folder.is_dir():
-        folder, resolved, pinned = _fetch(name, hosts, stacklevel=3)
-        if resolved is not None and weights is None:
-            rebuilt = WEIGHTS_NAME not in resolved.files and _is_rebuild(folder)
-            check_model_files(resolved, rebuild=rebuilt)
-            if rebuilt:  # as `load`: made from the originals, once
-                weights = _rebuilt_weights(resolved, pinned, folder, trust_code=trust_code)
-    card = check_card(folder, trust_code=trust_code)
+    cached = not folder.is_dir()
+    if cached:
+        folder, resolved, pinned = _fetch(name, hosts, backend, stacklevel=3)
+        if (
+            resolved is not None
+            and weights is None
+            and check_model_files(resolved, folder_card(folder), backend)
+        ):  # as `load`: made from the originals, once
+            weights = _rebuilt_weights(resolved, pinned, folder, backend, trust_code=trust_code)
+    card = check_card(folder, trust_code=trust_code, partial=cached, backend=backend)
     if card.fidelity is None:
         raise FidelityError(f"{card.name}@{card.version}: the card names no fidelity set")
-    if weights is not None and card.kind != "rebuild":
+    if weights is not None and card.build(backend).kind != "rebuild":
         raise FidelityError(
             f"{card.name}@{card.version}: weights from another folder are only for a rebuild model"
         )
-    source = Path(weights) if weights is not None else folder
+    published = build_folder(folder, card, backend)
+    source = Path(weights) if weights is not None else published
     if not (source / WEIGHTS_NAME).is_file():
         raise FidelityError(
             f"{card.name}@{card.version}: no {WEIGHTS_NAME}; for a rebuild model, run rebuild "
             "and pass its output folder as weights"
         )
-    if source != folder and _document(source).model_dump() != _document(folder).model_dump():
+    if source != published and _document(source).model_dump() != _document(published).model_dump():
         # compared before anything is built: a different graph never runs its code
         raise FidelityError(f"{source}: its graph differs from the graph of {card.name}")
     model = GraphModel.from_pretrained(source, trust_code=trust_code)

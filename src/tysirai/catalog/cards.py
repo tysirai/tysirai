@@ -838,6 +838,11 @@ class DatasetCard(_Strict):
         return self._listed
 
     @property
+    def in_rows(self) -> bool:
+        """Whether a sample is a row of a parquet file, of a card of the format 3."""
+        return self.files is not None and self.files.format == "parquet"
+
+    @property
     def alternative_lists(self) -> dict[str, Listed]:
         """The tree and the list of each alternative with images, read by `load`."""
         return self._others

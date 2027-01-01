@@ -31,9 +31,10 @@ A copy recorded by an earlier scan of the same folders that is not found again (
 removed, or none of them matches the card any more) is reported as no longer found, and the scan
 exits with 1. With `--json`, the output has `copies`, `damaged` (the copies that make the scan fail) and `lost`.
 
-The copies are recorded in the local registry `~/.tysirai/data.json` (`TYSIRAI_HOME` replaces
+The copies are recorded in the local registry `~/.tysirai/registry.sqlite` (`TYSIRAI_HOME` replaces
 `~/.tysirai`), with the size, time and SHA-256 of each file, so an unchanged file is not hashed
-again. The registry holds paths of your machine and is never published.
+again. The registry holds paths of your machine and is never published. Before the version 0.2.0 it
+was the file `data.json`: it is moved at the first use, and the old file stays for older versions.
 
 A file is taken as unchanged when its size and modification time are those of its record. A file
 whose content changed with the same size and time (a damaged disk, a copy tool that keeps the
@@ -92,6 +93,12 @@ To choose the fields, the samples and the parts yourself, write a small YAML fil
 
 Some releases have a JPEG photo whose file is cut short. It is not left out and not an error: the
 part that is there is read, the missing part is grey, and a `DamagedImageWarning` names the file.
+When the card hides the names of its files, the warning does not have the name.
+
+Any other file that cannot be read stops the program with a `BrokenSampleError`. It names the
+dataset, the split and the sample, with the error of the reader attached. A training and an
+evaluation stop in the same way, and no sample is skipped. When the card hides the names of its
+files, the message has the row and not the sample id, which can be the file name.
 
 ### 2.1 Several datasets, and random parts
 
@@ -226,8 +233,8 @@ and no copy is distributed (from `tysirai/catalog@v4` on).
 Every card of the catalog is also published as a dataset repository of the `tysirai`
 organization (for example
 [tysirai/IIIT5K-STR](https://huggingface.co/datasets/tysirai/IIIT5K-STR)), tagged with its
-version. The repository holds the card (`card.yaml`) and a README generated from it, never the
-data. The model cards cite these repositories in their results (`model-index`).
+version. The repository holds the card (`card.yaml`), the lists of files that it names and a README
+generated from it, never the data. The model cards cite these repositories in their results (`model-index`).
 
 ```bash
 python scripts/publish_dataset_cards.py [catalog/datasets] [--apply]

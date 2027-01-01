@@ -810,6 +810,7 @@ def _save(
     import torch
 
     from tysirai.core.model import GraphModel
+    from tysirai.core.node import copy_node
     from tysirai.core.schema.nodes import NodeSpec
 
     doc = encoder.document.model_copy(deep=True)
@@ -838,7 +839,7 @@ def _save(
     model = GraphModel(doc)
     for name in model.executor.keys:
         if name in encoder.executor.keys:
-            model.executor.node(name).load_state_dict(encoder.executor.node(name).state_dict())
+            copy_node(encoder.executor.node(name), model.executor.node(name))
     head = model.executor.node(HEAD)
     state = {"fc.weight": torch.from_numpy(weights), "fc.bias": torch.from_numpy(bias)}
     head.load_state_dict({k: v.to(torch.float32) for k, v in state.items()})

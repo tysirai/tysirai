@@ -80,6 +80,7 @@ from tysirai.core.model import GraphModel, UntrustedCodeError, untrusted_types
 from tysirai.core.schema.graph import load_document
 from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.arrays import ArrayError, array_meaning, compare_meanings, read_array, read_rows
+from tysirai.data.broken import SOMEWHERE, Place, broken, raise_named
 from tysirai.data.images import rgb
 from tysirai.data.loaders import SplitSource, read_split, removal, resolve_split, split_ids
 from tysirai.devices import as_device, default_device
@@ -89,7 +90,7 @@ from tysirai.eval.metrics.card import card_for
 from tysirai.eval.overlap_reports import Compared, Without, read_reports
 from tysirai.eval.prefix_cache import PrefixCache, prefix_key
 from tysirai.eval.protocol import Prefix, Protocol, load_protocol
-from tysirai.eval.scorers import RecordFile, count_records, score_records
+from tysirai.eval.scorers import RecordFile, count_records, pooled_scores, score_records
 from tysirai.files import replace
 from tysirai.nodes import oracle
 from tysirai.runs.plugins import changed, plugins
@@ -119,22 +120,29 @@ def weights_hash(model: torch.nn.Module) -> str:
 
 
 def model_identity(model: GraphModel) -> dict[str, str]:
-    """What identifies a model in a run: its graph and the bytes of its weights, and the
-    exported file that runs in place of its network, if any."""
+    """What identifies a model in a run: its graph and the bytes of its weights, and, if any, the
+    files of its nodes, the exported file that runs in place of its network, and its build when
+    that is not the PyTorch one."""
     document = json.loads(model.document.to_json())
     return {
         "graph": canonical_hash(document),
         "weights": weights_hash(model),
+        **({"files": canonical_hash(files)} if (files := model.node_files()) else {}),
+        **({"backend": model.backend} if model.backend != "torch" else {}),
         **({"export": model.export["sha256"]} if model.export else {}),
     }
 
 
 def _read_rows(
-    data: Any, start: int, n: int, batch_size: int, media_name: str, array: ArraySpec | None = None
-) -> tuple[dict[str, Any], list[Any]]:
+    data: Any, start: int, n: int, batch_size: int, media_name: str, array: ArraySpec | None = None,
+    place: Place = SOMEWHERE,
+) -> tuple[dict[str, Any], list[Any]]:  # fmt: skip
     """The rows of one batch and their media, with the images decoded and the arrays read."""
     at = slice(start, min(start + batch_size, n))
-    rows = data[at] if array is None else read_rows(data, at, media_name)
+    try:
+        rows = data[at] if array is None else read_rows(data, at, media_name)
+    except Exception as exc:
+        raise_named(exc, data, range(at.start, at.stop), place)
     media = rows[media_name]
     for i, value in enumerate(media):
         if array is not None:
@@ -143,8 +151,21 @@ def _read_rows(
             except ArrayError as exc:
                 raise EvaluationError(str(exc)) from exc
         elif hasattr(value, "load"):  # a PIL image opens lazily: decode it here, in the thread
-            media[i] = rgb(value, str(rows["sample_id"][i]))
+            try:
+                media[i] = rgb(value, str(rows["sample_id"][i]))
+            except Exception as exc:
+                broken(exc, rows["sample_id"][i], start + i, place)
+        elif isinstance(value, dict):
+            media[i] = _Clip(value, rows["sample_id"][i], start + i, place)
     return rows, media
+
+
+class _Clip(dict[str, Any]):
+    """A clip that is not decoded yet, and its sample, for the error when it cannot be."""
+
+    def __init__(self, value: dict[str, Any], sample: Any, row: int, place: Place) -> None:
+        super().__init__(value)
+        self.of = (sample, row, place)
 
 
 def _public_name(model: GraphModel) -> str | None:
@@ -169,7 +190,12 @@ def _to_tensor(value: Any, frames: int | None = None) -> torch.Tensor:
     if isinstance(value, dict | bytes | bytearray):  # a video column (`tysirai.data.loaders`)
         from tysirai.data.video import decode_video
 
-        return decode_video(value, frames)
+        try:
+            return decode_video(value, frames)
+        except Exception as exc:
+            if isinstance(value, _Clip):
+                broken(exc, *value.of)
+            raise
     return pil_to_tensor(rgb(value))
 
 
@@ -1145,6 +1171,7 @@ def _embed_clips(
     device: torch.device,
     batch_size: int,
     outputs: tuple[str, ...] | None = None,
+    place: Place = SOMEWHERE,
 ) -> tuple[dict[tuple[int, str], Any], torch.Tensor | None]:
     """The embedding of each clip `(row, media)`, `None` when it is not finite, and the first
     clip as a model input (for the complexity). With `outputs`, the tuple of those outputs
@@ -1157,10 +1184,18 @@ def _embed_clips(
     ragged = model.graph.accepts_ragged(input_name)
     out: dict[tuple[int, str], Any] = {}
     first = None
+
+    def wave(row: int, media: str) -> torch.Tensor:
+        value = _embedded(data[row][media], media)
+        try:
+            return decode_audio(value)
+        except Exception as exc:
+            broken(exc, data.select_columns(["sample_id"])[row]["sample_id"], row, place)
+
     step = batch_size if ragged else 1
     for start in range(0, len(clips), step):
         part = clips[start : start + step]
-        waves = [decode_audio(_embedded(data[row][media], media)).to(device) for row, media in part]
+        waves = [wave(row, media).to(device) for row, media in part]
         if first is None:
             first = waves[0][None]
         batch: Any = waves if ragged else waves[0][None]
@@ -1188,6 +1223,7 @@ def _score_trials(
     batch_size: int,
     check: Callable[[list[str]], None],
     kept: list[dict[str, Any]],
+    srcs: Sequence[Any] = (),
     **_: Any,
 ) -> tuple[list[dict[str, Any]], torch.Tensor | None]:
     """The records of the trials of one dataset (see the module docstring); `check` takes the
@@ -1218,6 +1254,7 @@ def _score_trials(
         embedded, first = _embed_clips(
             model, protocol, sorted(set(wanted.values())), data, device, batch_size,
             ("left", "right") if head is not None else None,
+            Place.any_of(Place.of(s.card, s.split) for s in srcs),
         )  # fmt: skip
         values: dict[int, float | None] = {}
         scored = [
@@ -1380,6 +1417,8 @@ def _evaluate(
     say = progress or (lambda message: None)
     if isinstance(protocol, str):
         protocol = load_protocol(protocol, catalogs)
+    elif not isinstance(protocol, Protocol):  # `Dataset.protocol`
+        protocol = protocol.protocol
     if datasets is not None:
         protocol = protocol.subset(datasets)
     problems = protocol.check_datasets(catalogs)  # before a model or a sample is read (#471)
@@ -1650,7 +1689,8 @@ def prefix_cache(
             "files": [[rel, sha] for src in srcs for rel, sha in src.files.items()],
         }
     types = {name: b.node_type.name for name, b in before.model.graph.nodes.items()}
-    weights = weights_hash(before.model)
+    bytes_of = {k: v for k, v in model_identity(before.model).items() if k != "graph"}
+    weights = bytes_of["weights"] if len(bytes_of) == 1 else canonical_hash(bytes_of)
     return PrefixCache(prefix_key(before.document, types, reads, data, device, weights=weights))
 
 
@@ -1886,6 +1926,7 @@ def _evaluate_into(
         target = work / "predictions" / f"{entry.name}.jsonl"
         data = _read_all(srcs, registry)
         array = srcs[0].card.samples.arrays.get(media_name)
+        where = Place.any_of(Place.of(s.card, s.split) for s in srcs)
         if protocol.family in _DATASET_RECORDS:
             kept = _read_jsonl(target) if target.is_file() else []
             records, first = _DATASET_RECORDS[protocol.family](
@@ -1948,22 +1989,18 @@ def _evaluate_into(
             done = _resume_part(part, data["sample_id"][:n], entry.name, say)
             progress = _Progress(entry.name, n, done, say)
             starts = range(done, n, batch_size)
+            read = functools.partial(
+                _read_rows, data, n=n, batch_size=batch_size, media_name=media_name,
+                array=array, place=where,
+            )  # fmt: skip
             # the next batch is read and decoded in a thread while the model runs on this one
             with ThreadPoolExecutor(max_workers=1) as reader:
-                ahead = (
-                    reader.submit(_read_rows, data, starts[0], n, batch_size, media_name, array)
-                    if starts
-                    else None
-                )
+                ahead = reader.submit(read, starts[0]) if starts else None
                 for start in starts:
                     assert ahead is not None
                     rows, media = ahead.result()
                     nxt = start + batch_size
-                    ahead = (
-                        reader.submit(_read_rows, data, nxt, n, batch_size, media_name, array)
-                        if nxt < n
-                        else None
-                    )
+                    ahead = reader.submit(read, nxt) if nxt < n else None
                     oracle.feed(model, rows)  # the fields the oracles give, if any
                     with torch.inference_mode():
                         b = _Batch(
@@ -1989,7 +2026,7 @@ def _evaluate_into(
             say(f"{entry.name}: {n} predictions of shard {shard[0]}/{shard[1]}")
             continue
         if sample_input is None and n and not protocol.is_vqa:  # kept from an earlier attempt
-            _, (value,) = _read_rows(data, 0, 1, 1, media_name, array)
+            _, (value,) = _read_rows(data, 0, 1, 1, media_name, array, where)
             first = _to_tensor(value).to(torch_device)
             if prefix is None or protocol.prefix is None:
                 sample_input = {input_name: first.unsqueeze(0)}
@@ -2029,7 +2066,7 @@ def _evaluate_into(
     metrics = {
         "protocol": protocol.ref,
         "datasets": {name: s.as_dict() for name, s in scores.items()},
-        "averages": protocol.averages(scores),
+        "averages": protocol.averages(scores, pooled_scores(protocol, work / "predictions")),
         **({"cut": cut} if marks_cut else {}),  # only counted: the scores do not change
         **({"answer_mass": answer_mass} if marks_mass else {}),  # the same
     }

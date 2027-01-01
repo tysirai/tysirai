@@ -49,6 +49,7 @@ import re
 from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from statistics import stdev
 from typing import Annotated, Any, Literal
 
 import numpy as np
@@ -62,10 +63,18 @@ from tysirai.catalog.protocols import (
     ProtocolSource,
     find_protocol,
     is_file_name,
+    label_sources,
+    needed_samples,
     own_protocol,
     test_sets,
 )
-from tysirai.catalog.source import core_root, current, revision
+from tysirai.catalog.source import (
+    CatalogUnavailableError,
+    core_root,
+    current,
+    revision,
+    status,
+)
 from tysirai.catalog.tiers import CatalogError, Found, find_card
 from tysirai.core.schema import load_yaml
 from tysirai.eval.metrics.card import MetricCard, card_for, in_family
@@ -117,6 +126,14 @@ pack, whose cards name their scorer (decision 62, item 12)."""
 Metric = Annotated[str, Field(pattern=r"^[a-z][a-z0-9_]*(@[a-z0-9_.]+)?$")]
 
 
+def scores_missing(family: str, metric: str) -> bool:
+    """Whether a sample without an answer is in the value of the metric, so that its weight in an
+    average is the number of all samples (#717)."""
+    from tysirai.eval.metrics.card import card_for
+
+    return card_for(family, metric).missing in ("wrong", "worst", "lowest")
+
+
 def pack_card(family: str, name: str) -> MetricCard | None:
     """The card of a pack metric `name` of `family`, if one names a scorer."""
     try:
@@ -129,7 +146,7 @@ def pack_card(family: str, name: str) -> MetricCard | None:
 ADDED_FIELDS = (
     "target_std", "prefix", "clip", "age_groups", "classes", "detection", "verification",
     "binary", "multilabel", "vqa", "multiclass", "by_layers",
-    "generation", "sensitive_inputs",
+    "generation", "folds", "sensitive_inputs",
 )  # fmt: skip
 """Fields added after `protocol/1` (tysirai 0.0.5); a new field joins this list, so that the
 identity of a protocol that does not use it does not change (`Protocol.identity`)."""
@@ -363,6 +380,9 @@ class DatasetEntry(_Strict):
     a made field found nothing; without it they are scored on the full image."""
     fields: dict[str, Derived] = Field(default_factory=dict)
     """The fields made from others that the protocol reads (`tysirai.catalog.derived`)."""
+    lacks: list[NonEmpty] = Field(default_factory=list)
+    """The classes of a single-label protocol that this dataset does not have. The balanced
+    accuracy is over the classes that it has."""
 
     @model_validator(mode="after")
     def _pinned(self) -> DatasetEntry:
@@ -443,6 +463,10 @@ class Protocol(_Strict):
     with two model inputs, the images and the questions."""
     generation: Generation | None = None
     """Metrics of generated sets: `frechet` and `mmd`."""
+    folds: Literal["pooled"] | None = None
+    """Of a protocol whose datasets are the folds of one dataset: the average is the score of all
+    predictions together, not the mean of the scores of the folds."""
+    _several_folds: bool = PrivateAttr(default=False)
     sensitive_inputs: list[NonEmpty] = Field(default_factory=list)
     """The sensitive labels that the model reads, or that its inputs are made from: those that
     `allow_sensitive` permits in the `protocols.yaml` of a dataset."""
@@ -461,7 +485,8 @@ class Protocol(_Strict):
             problems.append(f"version: {exc}")
         for name in ("target", "prediction"):
             if self.generation is None and not getattr(self, name):
-                problems.append(f"{name}: Field required")
+                what = "the output of the model, for example age:years"
+                problems.append(f"{name}: Field required" + f": {what}" * (name == "prediction"))
             elif self.generation is not None and getattr(self, name):
                 problems.append(f"{name}: a generation protocol has none")
         if self.primary not in self.metrics:
@@ -587,6 +612,8 @@ class Protocol(_Strict):
                 problems.append("multilabel: multi-label metrics take no prefix, clip or edges")
         elif self.multilabel is not None:
             problems.append("multilabel: only for the multi-label metrics (auroc)")
+        if self.multiclass is None and any(d.lacks for d in self.datasets):
+            problems.append("lacks: only for a label with one class per sample")
         by_answer = {in_family("vqa", m) for m in self.core_metrics}
         if len(by_answer) > 1:
             problems.append("metrics: VQA metrics are not mixed with other metrics")
@@ -763,6 +790,8 @@ class Protocol(_Strict):
             del entry["fields"]
             if given.fields:  # added to the entries after tysirai 0.1.9
                 entry["fields"] = {k: spec.content() for k, spec in given.fields.items()}
+            if not entry["lacks"]:  # added to the entries after tysirai 0.1.9
+                del entry["lacks"]
             if entry["benchmark"] is None:  # added to the entries in tysirai 0.1
                 del entry["benchmark"]
             if entry["fold"] is None:  # added to the entries after tysirai 0.1.6
@@ -796,7 +825,9 @@ class Protocol(_Strict):
                 stored = getattr(card.layers.get(self.target), "values", None) or {}
                 values = list(stored.values())
             classes = self.multiclass.classes if self.multiclass is not None and values else []
-            if unknown := [c for c in classes if c not in values]:
+            if wrong := [c for c in entry.lacks if c in values]:
+                problems.append(f"{entry.name}: lacks: {self.target} has {wrong}")
+            if unknown := [c for c in classes if c not in values and c not in entry.lacks]:
                 problems.append(
                     f"{entry.name}: classes: {self.target} has no {unknown}; it has {values}"
                 )
@@ -1021,16 +1052,19 @@ class Protocol(_Strict):
             | dict[str, VqaScores]
             | dict[str, SetScores]
         ),
+        pooled: Any = None,
     ) -> dict[str, dict[str, float | None]]:
         """Per averaged group: the unweighted mean of each metric over its datasets, and the
         mean weighted by the number of samples (`<metric>_weighted`). Every dataset of the
         group must be scored. A metric whose card scores a missing answer (`wrong`, `worst`,
         `lowest`) is weighted by all the samples of each dataset, since they are all in its
-        value; any other by the samples it scored (#717)."""
-        from tysirai.eval.metrics.card import card_for
+        value; any other by the samples it scored (#717).
+
+        Of the folds of a dataset, `<metric>_std` is the standard deviation over them (with
+        `n - 1`). With `folds: pooled`, the values are `pooled`, the scores of `pooled_scores`."""
 
         def weight(score: Any, metric: str) -> int:
-            if card_for(self.family, metric).missing in ("wrong", "worst", "lowest"):
+            if scores_missing(self.family, metric):
                 return int(getattr(score, "total", score.n))
             return int(score.n)
 
@@ -1044,6 +1078,9 @@ class Protocol(_Strict):
                 raise ProtocolError([f"group {key!r}: no scores for {missing}"], self.ref)
             values: dict[str, float | None] = {}
             for metric in self.metrics:
+                if pooled is not None:
+                    values[metric] = values[f"{metric}_weighted"] = _value(pooled, metric)
+                    continue
                 per = [(_value(scores[m], metric), weight(scores[m], metric)) for m in members]
                 if any(v is None for v, _ in per):  # a dataset without a scored sample
                     values[metric] = values[f"{metric}_weighted"] = None
@@ -1053,6 +1090,8 @@ class Protocol(_Strict):
                 values[f"{metric}_weighted"] = (
                     sum(v * n for v, n in per if v is not None) / total if total else None
                 )
+                if self._several_folds and len(per) > 1:
+                    values[f"{metric}_std"] = stdev(v for v, _ in per if v is not None)
             result[key] = values
         return result
 
@@ -1082,6 +1121,10 @@ class Protocol(_Strict):
             data = load_yaml(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
             raise ProtocolError([f"cannot read the protocol: {exc}"], str(path)) from None
+        if isinstance(data, dict) and data.get("protocol") == "protocol/3":
+            from tysirai.eval.several import SeveralProtocol
+
+            return SeveralProtocol(data, path).protocol
         protocol = cls.parse(data, source=str(path))
         protocol._folder = path.parent
         protocol._catalog = "local file"  # `load_protocol` replaces it with the catalog name
@@ -1130,6 +1173,11 @@ def _value(
 
 def protocol_path(name: str, root: Path | None = None) -> Path:
     """The file of `<pack>/<name>@<version>` in the core catalog (or the catalog `root`)."""
+    return protocol_file(name, root or core_root())
+
+
+def protocol_file(name: str, root: Path = Path()) -> Path:
+    """The file of `<pack>/<name>@<version>` in the catalog `root`."""
     base, sep, version = name.partition("@")
     if not sep or not _NAME.fullmatch(base):
         raise ProtocolError([f"expected '<pack>/<name>@v1', got {name!r}"])
@@ -1138,7 +1186,7 @@ def protocol_path(name: str, root: Path | None = None) -> Path:
     except RefError as exc:
         raise ProtocolError([str(exc)]) from None
     pack, rest = base.split("/", 1)
-    return (root or core_root()) / "protocols" / pack / f"{rest}-{version}.yaml"
+    return root / "protocols" / pack / f"{rest}-{version}.yaml"
 
 
 def dataset_protocols(protocols: Iterable[Protocol], names: Names) -> dict[str, list[Any]]:
@@ -1162,6 +1210,24 @@ def dataset_protocols(protocols: Iterable[Protocol], names: Names) -> dict[str, 
     return found
 
 
+def _is_several(path: Path) -> bool:
+    """Whether the file is a `protocol/3`, over several datasets (`tysirai.eval.several`)."""
+    try:
+        data = load_yaml(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError):
+        return False  # `Protocol.load` says what is wrong
+    return isinstance(data, dict) and data.get("protocol") == "protocol/3"
+
+
+def load_all(path: Path, catalogs: list[Path] | None = None) -> list[Protocol]:
+    """The protocols of a file: one, or one for each label of a `protocol/3`."""
+    if not _is_several(path):
+        return [Protocol.load(path)]
+    from tysirai.eval.several import read
+
+    return read(path, catalogs).labels
+
+
 def scored_by(dataset: str, split: str) -> list[str]:
     """The protocols of the core catalog that score the split `split` of `dataset` (`name` or
     `name@version`), so that nothing is chosen on it."""
@@ -1172,12 +1238,12 @@ def scored_by(dataset: str, split: str) -> list[str]:
     any_version = dataset.partition("@")[2] in ("", LATEST)
     found = []
     for path in sorted((core_root() / "protocols").glob("*/*.yaml")):
-        protocol = Protocol.load(path)
-        for entry in protocol.datasets:
-            same = (names.same if any_version else names.same_version)(dataset, entry.dataset)
-            if same and split in entry.splits:
-                found.append(protocol.ref)
-                break
+        for protocol in load_all(path):
+            for entry in protocol.datasets:
+                same = (names.same if any_version else names.same_version)(dataset, entry.dataset)
+                if same and split in entry.splits:
+                    found.append(protocol.ref)
+                    break
     return found
 
 
@@ -1206,12 +1272,20 @@ def returned(source: ProtocolSource) -> list[str]:
 
 
 def _dataset_protocol(name: str, catalogs: list[Path] | None) -> Protocol:
-    from tysirai.catalog.tiers import CatalogError, core_catalog
-
     try:
         source = find_source(name, catalogs)
         if source is None:
             raise ProtocolError([f"protocol {name} not found"])
+        return protocol_of(source)
+    except (CatalogError, ProtocolFileError) as exc:
+        raise ProtocolError([str(exc)]) from None
+
+
+def protocol_of(source: ProtocolSource) -> Protocol:
+    """The protocol of an evaluation from an entry of a dataset. Raises `ProtocolError`."""
+    from tysirai.catalog.tiers import core_catalog
+
+    try:
         protocol = _of_dataset(source)
     except (CatalogError, ProtocolFileError) as exc:
         raise ProtocolError([str(exc)]) from None
@@ -1238,8 +1312,17 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
     if missing not in ("error", "drop"):
         problems.append("data.missing: only error and drop are supported yet")
     score = dict(entry.pop("score", None) or {})
-    if score.pop("folds", "mean") != "mean":
-        problems.append("score.folds: only mean is supported yet")
+    folds = score.pop("folds", "mean")
+    if folds not in ("mean", "pooled"):
+        problems.append("score.folds: write mean or pooled")
+    several = len(sets) > 1
+    if folds == "pooled" and several:
+        seen: set[str] = set()
+        for codes in needed_samples(source).values():
+            if seen & codes:
+                problems.append("score.folds: a sample is in several folds, so they have no pool")
+                break
+            seen |= codes
     groups, by = score.pop("age_groups", None) or [], score.pop("by", None) or []
     problems += [f"score: unknown field {key!r}" for key in sorted(score)]
     inputs = dict(entry.pop("inputs", None) or {})
@@ -1323,6 +1406,7 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
             "prefix": None if prefix is None else prefix.model_dump(),
             "age_groups": groups,
             "by_layers": by,
+            "folds": "pooled" if folds == "pooled" and several else None,
             "groups": {"test": {"title": "Test sets"}},
             "datasets": [
                 {"name": key, "dataset": f"{card.name}@{card.version}", "split": splits,
@@ -1334,6 +1418,7 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
         ref,
     )  # fmt: skip
     protocol._folder = source.found.folder if field is None else field.folder
+    protocol._several_folds = several
     return protocol
 
 
@@ -1361,14 +1446,27 @@ def label_names(name: str, target: Mapping[str, Any]) -> list[str]:
 
 
 def protocol_names(name: str) -> list[str]:
-    """The protocols that `tysirai evaluate` runs for `name`: those of its labels, when it is an
-    entry of a file whose target has several with their metrics, or itself."""
-    if not is_file_name(name):
+    """The protocols that `tysirai evaluate` runs for `name`: those of its labels, when its target
+    has several with their metrics, or itself."""
+    if not is_file_name(name) and name.count("/") != 2:
+        try:
+            # shortcut: a catalog that is not here yet is not fetched for this (`--check` promises
+            # no download); `load_protocol` then says the names of the labels
+            found = find_file(name, fetch=False)
+        except (ProtocolError, CatalogUnavailableError):
+            return [name]  # `load_protocol` says what is wrong
+        if found is None or not _is_several(found[0]):
+            return [name]
+        from tysirai.eval.several import read
+
+        several = read(found[0])
+        return several.names if several.name == name else [name]
+    source = find_source(name)
+    target = None if source is None else source.entry.get("target")
+    if source is None or not isinstance(target, dict):
         return [name]
-    source = own_protocol(name)
-    target = source.entry.get("target")
-    if not isinstance(target, dict):
-        return [name]
+    if source.file is None:
+        return [s.name for s in label_sources(source)]
     return [f"{source.file}#{n}" for n in label_names(source.name.rpartition("/")[2], target)]
 
 
@@ -1437,6 +1535,40 @@ def made_field(found: Found, name: str, about: Mapping[str, Any]) -> MadeField:
     return MadeField(name, source, prefix, folder)
 
 
+def find_file(
+    name: str, catalogs: list[Path] | None = None, *, fetch: bool = True
+) -> tuple[Path, str] | None:
+    """The file of `<pack>/<name>@<version>` and its catalog: in `catalogs`, the configured ones,
+    the folder of the user, then the core catalog. The name of a label (`face/people-age@v1`) gives
+    the `protocol/3` that has it (`face/people@v1`). Without `fetch`, a core catalog that is not on
+    this computer is passed over."""
+    from tysirai.catalog.tiers import catalog_dirs, own_root
+
+    base, _, version = name.partition("@")
+    protocol_file(name)  # the form of the name
+    local = [(d, "local folder") for d in (*catalog_dirs(catalogs, core=False), own_root(name))]
+    # the core catalog is fetched only for a name that no local folder has; `current` is one state,
+    # so its name always matches its folder
+    for places in (local, None):
+        if places is None:
+            if not fetch and status(latest=False)["in_use"] is None:
+                return None
+            places = [current()]
+        for folder, where in places:
+            if (path := protocol_file(name, folder)).is_file():
+                return path, where
+        pack, rest = base.split("/", 1)
+        for at in (i for i, c in enumerate(rest) if c == "-" and i):
+            for folder, where in places:
+                path = protocol_file(f"{pack}/{rest[:at]}@{version}", folder)
+                if path.is_file() and _is_several(path):
+                    from tysirai.eval.several import read
+
+                    if name in read(path, catalogs).names:
+                        return path, where
+    return None
+
+
 def load_protocol(name: str, catalogs: list[Path] | None = None) -> Protocol:
     """Load `<pack>/<name>@<version>`, for example `str/benchmark@v1`.
 
@@ -1447,16 +1579,9 @@ def load_protocol(name: str, catalogs: list[Path] | None = None) -> Protocol:
     """
     if is_file_name(name) or name.count("/") != 1:
         return _dataset_protocol(name, catalogs)
-    from tysirai.catalog.tiers import catalog_dirs
-
-    for root in catalog_dirs(catalogs, core=False):
-        path, catalog = protocol_path(name, root), "local folder"
-        if path.is_file():
-            break
-    else:
-        root, catalog = current()  # one state: the name always matches the folder
-        path = protocol_path(name, root)
-    if not path.is_file():
+    found = find_file(name, catalogs)
+    if found is None:
+        root = current()[0]
         known = [
             f"{f.parent.name}/{f.stem.rsplit('-', 1)[0]}@{f.stem.rsplit('-', 1)[-1]}"
             for f in (root / "protocols").glob("*/*.yaml")
@@ -1464,7 +1589,19 @@ def load_protocol(name: str, catalogs: list[Path] | None = None) -> Protocol:
         close = difflib.get_close_matches(name, known, n=3)
         hint = f"; did you mean {', '.join(close)}?" if close else ""
         raise ProtocolError([f"protocol {name} not found{hint}"])
-    protocol = Protocol.load(path)
+    path, catalog = found
+    if _is_several(path):
+        from tysirai.eval.several import read
+
+        several = read(path, catalogs)
+        if several.name == name:
+            protocol = several.protocol  # says the names of its labels when it has several
+        elif name in several.names:
+            protocol = several.labels[several.names.index(name)]
+        else:
+            raise ProtocolError([f"{path.name} describes {several.name}, not {name}"], str(path))
+    else:
+        protocol = Protocol.load(path)
     if protocol.ref != name:
         raise ProtocolError([f"{path.name} describes {protocol.ref}, not {name}"], str(path))
     protocol._catalog, protocol._catalog_revision = catalog, revision(catalog)

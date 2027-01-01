@@ -87,6 +87,10 @@ class Names(BaseModel):
         groups = self.same_samples.get(self.current(a), [])
         return len(versions) == 1 or any(versions <= set(group) for group in groups)
 
+    def same_card(self, a: str, b: str) -> bool:
+        """The same dataset in the same version, so with the same labels."""
+        return self.same(a, b) and a.partition("@")[2] == b.partition("@")[2]
+
     def with_versions(self, dataset: str, version: str, earlier: Iterable[str]) -> Names:
         """These names, and the `earlier` versions of a dataset whose sample ids are those of
         `version`, as its card says (`same_samples` of a card of the format 3)."""

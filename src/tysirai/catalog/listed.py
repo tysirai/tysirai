@@ -25,7 +25,7 @@ import io
 import math
 import os
 import re
-from collections.abc import Callable, Collection, Iterable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import cached_property, lru_cache, partial
 from itertools import chain, zip_longest
@@ -51,6 +51,7 @@ __all__ = [
     "name_pattern",
     "read_listed",
     "read_tree",
+    "row_code",
 ]
 
 TREE_FILE = "files.yaml"
@@ -305,6 +306,11 @@ def name_pattern(text: str, words: Collection[str] = ()) -> re.Pattern[str]:
 def file_code(path: str, sha256: str) -> str:
     """The code of a file in a hidden list."""
     return hashlib.sha256(f"{path}\n{sha256}".encode()).hexdigest()[:16]
+
+
+def row_code(sample_id: str) -> str:
+    """The code of a row of a dataset in parquet files, in a benchmark."""
+    return hashlib.sha256(sample_id.encode()).hexdigest()[:16]
 
 
 def disk_name(path: str) -> str:
@@ -724,12 +730,20 @@ def read_table(path: Path) -> tuple[list[str], list[list[str]]]:
 
 
 def _table(name: str, raw: bytes) -> tuple[list[str], list[list[str]]]:
+    header, column = _columns(name, raw)
+    return header, [[*line] for line in zip(*column.values(), strict=True)]
+
+
+def _columns(name: str, raw: bytes) -> tuple[list[str], dict[str, list[str]]]:
+    """The header and the columns. The text is split once: line by line takes twice as long."""
     text = (gzip.decompress(raw) if name.endswith(".gz") else raw).decode("utf-8")
-    header, *lines = [line.split("\t") for line in text.splitlines()] or [[]]
+    first, *lines = text.splitlines() or [""]
+    header = first.split("\t")
     for number, line in enumerate(lines, start=2):
-        if len(line) != len(header):
+        if line.count("\t") != len(header) - 1:
             raise ValueError(f"{name}: line {number}: expected {len(header)} columns")
-    return header, lines
+    cells = "\t".join(lines).split("\t") if lines else []
+    return header, {key: cells[i :: len(header)] for i, key in enumerate(header)}
 
 
 def _read_list(
@@ -739,11 +753,21 @@ def _read_list(
     return _parse_list(path.name, path.read_bytes(), hidden, tuple(splits), linked)
 
 
+def _repeated(values: Sequence[str]) -> int:
+    """The line of the first value that an earlier line has too; an empty one does not count."""
+    seen: set[str] = set()
+    for line, value in enumerate(values, start=2):
+        if value and value in seen:
+            return line
+        seen.add(value)
+    raise AssertionError("no value is repeated")
+
+
 @lru_cache(maxsize=4)  # one load reads the card more than once, and a list can have 300,000 lines
 def _parse_list(
     file: str, raw: bytes, hidden: bool, splits: tuple[str, ...], linked: bool
 ) -> tuple[dict[str, str], dict[str, int], dict[str, set[str]], dict[str, str]]:
-    header, lines = _table(file, raw)
+    header, column = _columns(file, raw)
     if linked != ("sample" in header):
         raise ValueError(f"{file}: the column sample is for the list of an alternative")
     columns = frozenset(header) - {"split", "sample"}
@@ -752,36 +776,33 @@ def _parse_list(
         raise ValueError(f"{file}: expected the columns {want}, and split if needed")
     if "split" not in header and len(splits) != 1:
         raise ValueError(f"{file}: a card with several splits needs the column split")
-    names: dict[str, str] = {}
-    sizes: dict[str, int] = {}
-    samples: dict[str, str] = {}
-    seen: set[str] = set()
+    form, keys = (_CODE, column["code"]) if hidden else (_SHA256, column["sha256"])
+    if not (all(map(form.fullmatch, keys)) and all(map(str.isdigit, column["size"]))):
+        good = [form.fullmatch(k) and n.isdigit() for k, n in zip(keys, column["size"], strict=True)]
+        line = next(i for i, fine in enumerate(good, start=2) if not fine)
+        what = "a code of 16 characters" if hidden else "a SHA-256"
+        raise ValueError(f"{file}: line {line}: not a size and {what}")
+    paths = keys if hidden else column["path"]
+    if not hidden:
+        for path in paths:
+            check_relative(path)
+    codes = keys if hidden else [*map(file_code, paths, keys)]
+    names = dict(zip(codes, paths, strict=True))
+    if len(names) < len(codes):
+        raise ValueError(f"{file}: line {_repeated(codes)}: the file is listed twice")
+    linked_to = column.get("sample", ())
+    samples = {code: sample for code, sample in zip(codes, linked_to, strict=False) if sample}
+    if len({*samples.values()}) < len(samples):
+        raise ValueError(f"{file}: line {_repeated(linked_to)}: another file has the same sample")
     by_split: dict[str, set[str]] = {s: set() for s in splits}
-    for number, line in enumerate(lines, start=2):
-        row = dict(zip(header, line, strict=True))
-        where = f"{file}: line {number}"
-        good = _CODE.fullmatch(row["code"]) if hidden else _SHA256.fullmatch(row["sha256"])
-        if good is None or not row["size"].isdigit():
-            what = "a code of 16 characters" if hidden else "a SHA-256"
-            raise ValueError(f"{where}: not a size and {what}")
-        if hidden:
-            code = name = row["code"]
-        else:
-            name = row["path"]
-            check_relative(name)
-            code = file_code(name, row["sha256"])
-        if code in names:
-            raise ValueError(f"{where}: the file is listed twice")
-        names[code] = name
-        sizes[code] = int(row["size"])
-        if sample := row.get("sample"):
-            if sample in seen:
-                raise ValueError(f"{where}: another file has the same sample")
-            seen.add(sample)
-            samples[code] = sample
-        split = row.get("split", splits[0])
-        if split and split not in by_split:
-            raise ValueError(f"{where}: the card has no split {split!r}")
-        if split:  # a file of no split, such as a file of labels, has an empty one
-            by_split[split].add(code)
+    if "split" not in column:
+        by_split[splits[0]].update(codes)
+    elif unknown := {*column["split"]} - by_split.keys() - {""}:
+        line = min(column["split"].index(s) for s in unknown)
+        raise ValueError(f"{file}: line {line + 2}: the card has no split {column['split'][line]!r}")
+    else:
+        for code, split in zip(codes, column["split"], strict=True):
+            if split:  # a file of no split, such as a file of labels, has an empty one
+                by_split[split].add(code)
+    sizes = dict(zip(codes, map(int, column["size"]), strict=True))
     return names, sizes, by_split, samples

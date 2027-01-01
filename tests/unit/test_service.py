@@ -14,6 +14,7 @@ import pytest
 
 from tysirai import service
 from tysirai.catalog.names import Names
+from tysirai.catalog.scanner import Registry
 from tysirai.eval.protocol import dataset_protocols, load_protocol
 from tysirai.service import ServiceError, UsageError
 
@@ -89,7 +90,7 @@ def test_a_recipe_error_shows_no_credentials(tmp_path: Path) -> None:
     assert "secret" not in str(err.value) and "https://***@h/x" in str(err.value)
     found = service.data_scan([tmp_path])
     assert found["copies"] == []
-    assert json.loads(Path(found["registry"]).read_text(encoding="utf-8"))["copies"] == []
+    assert Path(found["registry"]).is_file() and Registry().copies == {}
     with pytest.raises(UsageError, match="not a folder"):
         service.data_scan([tmp_path / "absent"])
 

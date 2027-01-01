@@ -8,13 +8,14 @@ from importlib.resources import files
 
 from tysirai.core.taxonomy import register_blueprint
 from tysirai.data import cifar as cifar
-from tysirai.nodes import arrays, glue, heads, images, lidar, oracle, texture, video
+from tysirai.nodes import arrays, exported, glue, heads, images, lidar, oracle, texture, video
 from tysirai.vlm import generate, prompts, score
 
 register_blueprint(files("tysirai.vlm") / "blueprint.yaml")
 
 __all__ = [
     "arrays",
+    "exported",
     "generate",
     "glue",
     "heads",

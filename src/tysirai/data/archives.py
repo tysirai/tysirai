@@ -32,6 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import IO, Annotated, Any, Literal
+from urllib.parse import unquote
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -47,6 +48,7 @@ from tysirai.catalog.listed import (
 )
 from tysirai.catalog.tiers import CatalogError, catalog_dirs, imported_catalogs
 from tysirai.core.schema import load_yaml
+from tysirai.hosts.base import HostError
 from tysirai.hosts.integrity import IntegrityError, check_relative, sha256_file
 from tysirai.hosts.names import LATEST, parse_ref
 
@@ -68,6 +70,9 @@ _BROKEN = (
 _PlainName = Annotated[str, Field(pattern=r"^[^/\\:*?\"<>|\x00-\x1f]*[^/\\:*?\"<>|\x00-\x1f. ]$")]
 
 
+_HUB = re.compile(
+    r"https://huggingface\.co/datasets/(?P<repo>[^/]+/[^/]+)/resolve/(?P<commit>[^/]+)/(?P<path>[^?]+)"
+)
 NO_RULE = "files.yaml does not say what to do with it"
 """Why an archive of the card is left alone when no entry of `archives` fits its name."""
 
@@ -323,7 +328,9 @@ def download(plan: Plan) -> None:
             ]
             try:
                 for url, piece in zip(urls, pieces, strict=True):
-                    if not piece.exists():
+                    if not piece.exists() and (hub := _HUB.fullmatch(url)):
+                        _from_hub(hub, piece)
+                    elif not piece.exists():
                         gdown.download(
                             url,
                             str(piece),
@@ -334,13 +341,23 @@ def download(plan: Plan) -> None:
                         )
                 if cut:
                     _join(pieces, waiting)
-            except (gdown.exceptions.DownloadError, OSError) as exc:
+            except (gdown.exceptions.DownloadError, HostError, OSError) as exc:
                 raise ArchiveError(
                     f"{name} was not downloaded; run the command again to continue, or get it "
                     f"from {plan.release.source}: {exc}"
                 ) from exc
         _check(waiting, archive, "The website gave another file; look at it, then delete it")
         waiting.rename(path)
+
+
+def _from_hub(url: re.Match[str], target: Path) -> None:
+    """A file of a dataset of Hugging Face, with the login of the user, for one behind terms."""
+    from tysirai.data.share import HuggingFaceDatasets
+
+    folder = target.with_name(f"{target.name}.hub")  # kept after a stop, to go on from there
+    path = HuggingFaceDatasets().get(url["repo"], url["commit"], unquote(url["path"]), folder)
+    path.rename(target)
+    shutil.rmtree(folder, ignore_errors=True)
 
 
 def _join(pieces: list[Path], path: Path) -> None:

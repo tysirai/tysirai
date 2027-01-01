@@ -273,6 +273,16 @@ def _clusters(
         raise ValueError(f"{entry.name}: {exc}") from None
 
 
+def pooled_scores(protocol: Protocol, predictions: Path) -> Any:
+    """The scores of all folds together, from the files of the folder `predictions`, of a protocol
+    with `folds: pooled`; None of others, and of a single fold."""
+    names = [entry.name for entry in protocol.datasets]
+    if protocol.folds != "pooled" or len(names) < 2:
+        return None
+    together = [record for name in names for record in RecordFile(predictions / f"{name}.jsonl")]
+    return score_records(protocol, protocol.datasets[0], together)[0]
+
+
 def score_records(
     protocol: Protocol,
     entry: DatasetEntry,

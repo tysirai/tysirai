@@ -38,7 +38,19 @@ def _version() -> str:
 
 __version__ = _version()
 
-__all__ = ["__version__", "build", "evaluate", "fetch", "load", "load_dataset", "sample", "train"]
+__all__ = [
+    "__version__",
+    "build",
+    "evaluate",
+    "fetch",
+    "load",
+    "load_dataset",
+    "new_protocol",
+    "open_dataset",
+    "open_protocol",
+    "sample",
+    "train",
+]
 
 
 def _wait_for_gpu() -> None:
@@ -73,6 +85,14 @@ def __getattr__(name: str) -> Any:
         from tysirai.sampling import sample
 
         return sample
+    if name == "open_dataset":
+        from tysirai.data.dataset import open_dataset
+
+        return open_dataset
+    if name in ("new_protocol", "open_protocol"):
+        from tysirai.eval import several
+
+        return getattr(several, name)
     if name == "load_dataset":
         from tysirai.data.loaders import load_dataset
 

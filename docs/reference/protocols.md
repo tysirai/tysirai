@@ -45,6 +45,49 @@ A `protocol/1` file is read as `protocol/2`; it cannot use the fields added by `
 | `datasets` | In table order: `name` (column), `dataset` (card with a pinned version), `split` (one split, or a list read as one set), `group`, `benchmark` (the [benchmark](benchmarks.md) whose `test` part is this split; optional), `fold` (the fold of `benchmark` whose `test` part this split is; 0 when left out), `label_map` (text labels replaced before scoring; refused with numeric metrics), and `trials` (verification only: the trials file, relative to the protocols folder of the pack, and its SHA-256). |
 | `notes` | Facts a reader of the results should know, one line each. |
 
+### 1.1 Several datasets in short (`protocol/3`)
+
+A `protocol/3` file has the common part once, and gives for each dataset only what differs, in the
+form of an entry of its `protocols.yaml`. It is read as a `protocol/2` with these datasets.
+
+```yaml
+protocol: protocol/3
+name: face/race
+version: v1
+title: Ethnicity on two datasets
+task: facial-ethnicity-classification
+inputs: {images: image}
+target: ethnicity
+prediction: ethnicity:probs
+classes: [White, Black, Asian, Indian]
+metrics: [accuracy, balanced_accuracy]
+datasets:
+  FairFace:
+    dataset: tysirai/FairFace@v1
+    data: {split: val, train: train, where: {ethnicity: [White, Black, Asian, Indian]}}
+    fields:
+      ethnicity:
+        from: race
+        map: {White: White, Black: Black, Indian: Indian, East Asian: Asian, Southeast Asian: Asian}
+  APPA-REAL:
+    dataset: tysirai/APPA-REAL@v2
+    data: {split: test, train: train}
+    fields: {ethnicity: {from: race, map: {caucasian: White, afroamerican: Black, asian: Asian}}}
+    lacks: {ethnicity: [Indian]}
+```
+
+1. `data.train` is the official training split. It changes no score and is not in the identity of
+   the protocol.
+2. `lacks` names, by label, the classes that a dataset does not have. A missing class that is not
+   named is an error, and so is a named class that the dataset has. It is only for a label with one
+   class per sample; with several labels per sample, a label of -1 is not scored (Section 12).
+3. The datasets share the inputs, the label, the output of the model, the prefix and the metrics;
+   a difference is an error. Each has one test set: folds are refused.
+4. With several labels in `target`, each has a protocol of its own, `face/people-age@v1` of
+   `face/people@v1`.
+5. In Python: `tysirai.new_protocol` and `tysirai.open_protocol` ([guide](../guides/your-dataset.md),
+   Section 3.1).
+
 ## 2. Text metrics
 
 Both metrics are computed on the normalized prediction and label.

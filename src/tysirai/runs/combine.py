@@ -30,12 +30,12 @@ from typing import Any, Literal, get_args
 
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.protocol import Protocol, load_protocol
-from tysirai.eval.scorers import score_records
+from tysirai.eval.scorers import pooled_scores, score_records
 from tysirai.runs.compare import CompareError, _averaged, _check, _value, compare_runs
 from tysirai.runs.renamed import protocol_hashes
-from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, run_id, write_json
+from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
-__all__ = ["CombineError", "Missing", "combine_runs", "summary"]
+__all__ = ["CombineError", "Missing", "combine_runs", "join_folds", "summary"]
 
 Missing = Literal["none", "others"]
 """What a sample gets that a member did not answer: no answer, or the mean of the others."""
@@ -63,8 +63,6 @@ def combine_runs(
     """The run of the mean predictions of `runs`, in `store` (reused when it exists). `name`
     labels it in the record; it is not a model of the catalog."""
     from tysirai import __version__
-    from tysirai.runs.plugins import plugins
-    from tysirai.runs.provenance import code, environment
 
     if problems := _wrong_call(runs, weights, missing):
         raise CombineError(problems)
@@ -106,6 +104,90 @@ def combine_runs(
         "limit": first.record["identity"].get("limit"),
         "tysirai": __version__,
     }
+    about = {
+        "combined": {
+            "members": [{**member, **_about(r)} for r, member in zip(members, listed, strict=True)],
+            "missing": missing,
+            "datasets": counts,
+        }
+    }
+    return _save(protocol, first, identity, name, records, about, store)
+
+
+def join_folds(
+    runs: Sequence[Run], *, name: str | None = None, store: RunStore | None = None
+) -> Run:
+    """One result of a cross-validation: `runs` has the run of the model of each fold, each on its
+    own fold of the protocol (`evaluate(model, protocol, datasets=["fold0"])`). The result has the
+    mean and the standard deviation over the folds, or with `folds: pooled` the score of all
+    predictions together. Every fold is needed, each once."""
+    from tysirai import __version__
+
+    if not runs:
+        raise CombineError(["give the run of each fold"])
+    first = runs[0]
+    if other := [r.id for r in runs if r.record["protocol"] != first.record["protocol"]]:
+        raise CombineError([f"{other} are of another protocol than {first.record['protocol']}"])
+    protocol = load_protocol(first.record["protocol"])
+    problems: list[str] = []
+    by_fold: dict[str, Run] = {}
+    for run in runs:
+        own = list(run.metrics["datasets"])
+        if run.record["identity"].get("limit"):
+            problems.append(f"run {run.id} has a limit, so it is not the whole fold")
+        if set(own) - {e.name for e in protocol.datasets}:
+            problems.append(f"run {run.id} has {own}, which are no folds of {protocol.ref}")
+        elif run.record["identity"]["protocol"]["sha256"] not in protocol_hashes(
+            protocol.subset(own) if len(own) < len(protocol.datasets) else protocol
+        ):
+            problems.append(f"the catalog has another content of {protocol.ref} than run {run.id}")
+        for fold in own:
+            if by_fold.setdefault(fold, run) is not run:
+                problems.append(f"{fold} is in the runs {by_fold[fold].id} and {run.id}")
+    if absent := [e.name for e in protocol.datasets if e.name not in by_fold]:
+        problems.append(f"incomplete: no run of {absent}; it needs every fold of {protocol.ref}")
+    if problems:
+        raise CombineError(problems)
+    folds = [{"fold": e.name, "id": by_fold[e.name].id} for e in protocol.datasets]
+    identity = {
+        "model": None,
+        "name": name,
+        "folds": folds,
+        "protocol": {
+            "ref": protocol.ref, "sha256": canonical_hash(protocol.identity()),
+        },
+        "data": [
+            data
+            for e in protocol.datasets
+            for data in by_fold[e.name].record["identity"]["data"]
+            if data["name"] == e.name
+        ],
+        "limit": None,
+        "tysirai": __version__,
+    }  # fmt: skip
+    records = {e.name: by_fold[e.name].predictions(e.name) for e in protocol.datasets}
+    about = {"folds": [{**f, **_about(by_fold[f["fold"]])} for f in folds]}
+    return _save(protocol, first, identity, name, records, about, store)
+
+
+def _about(run: Run) -> dict[str, Any]:
+    """What the record of a run made of others says of one of them."""
+    found = run.record.get("oracles")
+    return {
+        "model": (run.record.get("model") or {}).get("name"),
+        "leak_check": run.record.get("leak_check"),
+        **({"oracles": found} if found else {}),
+    }
+
+
+def _save(
+    protocol: Protocol, first: Run, identity: dict[str, Any], name: str | None,
+    records: dict[str, Records], about: dict[str, Any], store: RunStore | None,
+) -> Run:  # fmt: skip
+    """Score the records as a run without a model, and keep it in `store`."""
+    from tysirai.runs.plugins import plugins
+    from tysirai.runs.provenance import code, environment
+
     rid = run_id(identity)
     store = store if store is not None else RunStore()
     with store.lock(rid):
@@ -126,7 +208,9 @@ def combine_runs(
             {
                 "protocol": protocol.ref,
                 "datasets": {n: s.as_dict() for n, s in scores.items()},
-                "averages": protocol.averages(scores),
+                "averages": protocol.averages(
+                    scores, pooled_scores(protocol, work / "predictions")
+                ),
             },
         )
         outside = plugins(metrics=[(protocol.family, m) for m in protocol.metrics])
@@ -134,19 +218,7 @@ def combine_runs(
             "run": RUN_SCHEMA,
             "identity": identity,
             "model": {"name": name},
-            "combined": {
-                "members": [
-                    {
-                        **member,
-                        "model": (r.record.get("model") or {}).get("name"),
-                        "leak_check": r.record.get("leak_check"),
-                        **({"oracles": o} if (o := r.record.get("oracles")) else {}),
-                    }
-                    for r, member in zip(members, listed, strict=True)
-                ],
-                "missing": missing,
-                "datasets": counts,
-            },
+            **about,
             "protocol": protocol.ref,
             "catalog": first.record.get("catalog"),
             "catalog_revision": first.record.get("catalog_revision"),
@@ -159,7 +231,7 @@ def combine_runs(
             "environment": environment("cpu"),
             "code": code(),
             **({"plugins": outside} if outside else {}),
-            "leak_check": None,  # that of each member is in `combined`
+            "leak_check": None,  # that of each member is in `about`
             "complexity": None,
             "started": started,
             "finished": datetime.now(UTC).isoformat(timespec="seconds"),

@@ -9,13 +9,14 @@ Built on: datasets (Hugging Face), Pillow.
 
 from __future__ import annotations
 
+import copy
 import warnings
 from pathlib import Path
 from typing import Any
 
 import datasets
 
-__all__ = ["DamagedImageWarning", "Photo", "beside"]
+__all__ = ["DamagedImageWarning", "HiddenPhoto", "Photo", "beside", "joined"]
 
 
 class DamagedImageWarning(UserWarning):
@@ -30,6 +31,10 @@ class Photo(datasets.Image):
 
     __hash__ = None  # type: ignore[assignment]  # like `datasets.Image`
 
+    def _name(self, path: str | None) -> str:
+        """The photo in the text of the warning."""
+        return "/".join(Path(path).parts[-3:]) if path else "a photo"
+
     def decode_example(self, value: dict[str, Any], token_per_repo_id: Any = None) -> Any:
         try:
             return super().decode_example(value, token_per_repo_id)
@@ -39,7 +44,7 @@ class Photo(datasets.Image):
                 data = Path(path).read_bytes()
             if data is None or not data.startswith(b"\xff\xd8"):
                 raise
-            name = "/".join(Path(path).parts[-3:]) if path else "a photo"
+            name = self._name(path)
             try:  # with the end mark of a JPEG file, the decoder fills what is missing
                 image = super().decode_example({"path": None, "bytes": data + b"\xff\xd9"})
             except OSError:
@@ -50,6 +55,38 @@ class Photo(datasets.Image):
                 stacklevel=2,
             )
             return image
+
+
+class HiddenPhoto(Photo):
+    """A photo of a card that hides the names of its files: the warning does not have the name."""
+
+    def _name(self, path: str | None) -> str:
+        return "a photo"
+
+
+def joined(parts: list[Any]) -> Any:
+    """The rows of all `parts`. `datasets` keeps the features of the first one only: a photo
+    whose name is hidden in one of them stays hidden, also as the source of a derived field."""
+    out = datasets.concatenate_datasets(parts)
+    out.info.features = datasets.Features(
+        {
+            name: _hidden([kind, *(p.features[name] for p in parts if name in p.features)])
+            for name, kind in out.features.items()
+        }
+    )
+    return out
+
+
+def _hidden(kinds: list[Any]) -> Any:
+    """The first of the features of a column, with the photos that any of them hides hidden."""
+    if found := [kind for kind in kinds if isinstance(kind, HiddenPhoto)]:
+        return found[0]
+    first = kinds[0]
+    if type(first).__name__ == "Applied":  # `tysirai.data.derive`, which imports this module
+        same = [kind for kind in kinds if type(kind) is type(first)]  # or null: an empty column
+        first = copy.copy(first)
+        first.sources = {s: _hidden([kind.sources[s] for kind in same]) for s in first.sources}
+    return first
 
 
 def beside(data: Any, column: Any) -> Any:

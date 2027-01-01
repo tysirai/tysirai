@@ -102,7 +102,7 @@ from tysirai.eval.stats import (
     resampled_ci,
     resampled_rank_groups,
 )
-from tysirai.models.cards import ModelCard
+from tysirai.models.cards import ModelCard, build_folder, build_prefix
 from tysirai.runs.leaderboard.spec import BoardError, BoardProtocol, BoardSpec
 from tysirai.runs.provenance import run_codes, run_parts
 from tysirai.runs.renamed import current_data, protocol_hashes
@@ -182,10 +182,11 @@ def published_model(name: str) -> PublishedModel:
     if resolved is None:
         raise BoardError([f"{name}: not a published model"])
     card = ModelCard.load(folder)
+    build = build_folder(folder, card)  # the default build, which the board ranks
     if card.taxonomy is None:  # a model-card/2 card: the record is derived from its graph
-        card = card.model_copy(update={"taxonomy": _derived_record(folder)})
+        card = card.model_copy(update={"taxonomy": _derived_record(build)})
     return PublishedModel(
-        card, dict(resolved.files), resolved.revision, _seeds(name, card), _input_of(folder)
+        card, dict(resolved.files), resolved.revision, _seeds(name, card), _input_of(build)
     )
 
 
@@ -474,6 +475,8 @@ def _choose(
             why.append(f"{r.id} was scored from a prediction file; no model ran")
         elif r.record.get("combined"):  # #961
             why.append(f"{r.id} combines the predictions of several runs; no model ran")
+        elif r.record.get("folds"):
+            why.append(f"{r.id} joins the folds of several models; a board names each model")
         elif identity.get("limit"):
             why.append(f"{r.id} is limited to {identity['limit']} samples")
         elif any(c.get("commit") and c.get("dirty") is not False for c in run_codes(r.record)):
@@ -482,6 +485,13 @@ def _choose(
             why.append(f"{r.id} was made by a checkout with changed source files")
         elif overrides:
             why.append(f"{r.id} changed node arguments of {name}: {sorted(overrides)}")
+        elif (
+            made := (identity.get("model") or {}).get("backend", "torch")
+        ) != model.card.backend():
+            why.append(
+                f"{r.id} ran the build {made!r} of {name}; the board ranks its default, "
+                f"{model.card.backend()!r}"
+            )
         elif (identity.get("protocol") or {}).get("sha256") not in protocol_shas:
             why.append(f"{r.id} was made with another content of {ref}")
         elif provenance.get("files") != model.files:
@@ -1404,11 +1414,16 @@ def _different_graphs(of_row: dict[str, str], published: dict[str, PublishedMode
     """The models of one row that are not the same graph as the first: they may differ in their
     weights only, else the row would not be one method."""
     first, *others = dict.fromkeys(of_row.values())
-    want = published[first].files.get(CONFIG_NAME)
+
+    def graph(name: str) -> str | None:
+        model = published[name]
+        return model.files.get(build_prefix(model.card) + CONFIG_NAME)
+
+    want = graph(first)
     return [
         f"{name}: another {CONFIG_NAME} than {first}, the first model of its row"
         for name in others
-        if want is None or published[name].files.get(CONFIG_NAME) != want
+        if want is None or graph(name) != want
     ]
 
 
@@ -1505,6 +1520,8 @@ def build_board(
             where[d.name] = part
     if len({tuple(p.protocol.multiclass.classes) for p in parts if p.protocol.multiclass}) > 1:
         raise BoardError(["the protocols have different classes"])  # the board shows one list
+    if pooled := [p.ref for p in parts if p.protocol.folds == "pooled"]:
+        raise BoardError([f"{pooled}: pooled folds, and a board has the mean of its datasets"])
     averaged = [d for p in parts if p.entry.average for d in p.own_averaged]
     weights = {  # the weight of each averaged dataset in the primary value
         d: 1.0 if spec.primary.aggregate == "mean_over_datasets" else 1.0 / len(p.own_averaged)
