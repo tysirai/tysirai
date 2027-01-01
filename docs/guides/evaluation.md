@@ -140,7 +140,8 @@ never a score.
                                        record, settings, environment, complexity,
                                        times, SHA-256 of every file
 <store>/<id>/metrics.json              scores per dataset and averages per group; `cut`, the cut answers
-                                       per dataset, for a VLM that marks them
+                                       per dataset, for a VLM that marks them; `answer_mass`,
+                                       how much probability the counted answers of a VLM hold
 <store>/<id>/predictions/<name>.jsonl  sample_id, prediction, label; `cut` when the answer was cut
 <store>/<id>/models/<hash>.json        another model that reused the run: name, provenance
 ```

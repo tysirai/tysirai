@@ -142,6 +142,15 @@ card is undisclosed, a training dataset has another name and may hold the test i
 the model ([training](../guides/training.md), Section 5); it is `null` for a model that TysirAI did
 not train. The board page writes "one seed" in the "Training data" column of a row with a single
 one: the interval of such a row holds the noise of the test samples, not that of the training.
+`input` says what the encoder sees of an image, read from its graph: `{"pixels": 224, "view":
+"center crop"}`. A row has it when its graph has one of the preprocessing nodes that the build
+knows (`_INPUTS`). The page of the retina boards shows it as a column (`showInput` in `config.js`).
+
+`answer_mass` is only in the row of a VLM scored without generation (`multilabel` and `multiclass`
+protocols): per dataset, how much probability its counted answers hold together at the first token
+([VLMs](../guides/vlm.md), item 9), or `null` when the run did not record it. The board page shows
+the median in the column "Counted answers (%)" and marks a row with a median below 50% with a
+double dagger. The row keeps its place and its rank.
 
 `made_with` lists what changes predictions and is not in the run id: `device` (the type, for
 example `cuda`), `torch`, `precision` (the dtype of the weights, and the `torch.autocast` if there
@@ -219,7 +228,9 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    counts over the images (`tysirai.eval.metrics.detection`). For these metrics the images of
    each averaged dataset are resampled with replacement and AP is computed again from the
    counts of the drawn images, `resamples` times, with the scores normalized once over the full
-   set. `ci` is the percentile interval of these values, and the rank groups use the rule of
+   set. The COCO metrics (`coco_ap`, ...) are resampled in the same way: the predictions are matched
+   and sorted once, and each counts as many times as its image is drawn.
+   `ci` is the percentile interval of these values, and the rank groups use the rule of
    item 2 on the differences over the same resamples. `board.json` names this method in
    `statistics.method`.
 9. **Multi-label metrics.** AUROC (`auroc_mean`, `auroc_<class>`) is not a mean of per-sample
@@ -459,7 +470,8 @@ shows four single-protocol boards of the linear probes of the retina pack: `reti
 weighted kappa), `retina-rfmid` on `retina/rfmid@v1` (RFMiD, 28 labels, ranked by the mean AUROC)
 and `retina-rfmid-risk` on `retina/rfmid-risk@v1` (ranked by AUROC). A probe answers one protocol,
 so each target has its own board. The Space is published as `tysirai/Retina-Leaderboard` (first snapshot `2026.1`; from `2026.2` the RFMiD
-boards show FLAIR and UrFound without a rank, since they were pretrained on RFMiD),
+boards show FLAIR and UrFound without a rank, since they were pretrained on RFMiD; the newest one
+of each board, `2026.3` or `2026.2` for `retina-idrid-dme`, has the input size of each encoder),
 with the results in `tysirai/Retina-IDRiD-DR-Leaderboard-results`,
 `tysirai/Retina-IDRiD-DME-Leaderboard-results`, `tysirai/Retina-RFMiD-Leaderboard-results` and
 `tysirai/Retina-RFMiD-Risk-Leaderboard-results`, with:

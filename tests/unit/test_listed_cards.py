@@ -65,7 +65,10 @@ def make_card(catalog: Path, names: str = "hidden", **change: Any) -> Path:
         rows = ["size\tcode", *(f"{len(d)}\t{code(p)}" for p, d in FILES.items())]
     else:
         rows = ["path\tsize\tsha256", *(f"{p}\t{len(d)}\t{sha(d)}" for p, d in FILES.items())]
-    listed = write(folder / "manifests/release.tsv.gz", gzip.compress("\n".join(rows).encode()))
+    listed = write(
+        folder / "manifests/release.tsv.gz",
+        gzip.compress("\n".join(rows).encode(), mtime=0),  # no time: the same rows, the same file
+    )
     tree = write(
         folder / "files.yaml",
         {

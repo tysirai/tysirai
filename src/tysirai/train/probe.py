@@ -78,7 +78,7 @@ import tempfile
 import warnings
 from inspect import signature
 from pathlib import Path
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 import numpy as np
 import yaml
@@ -86,7 +86,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from tysirai.core.schema import load_yaml
 from tysirai.files import replace
-from tysirai.train.recipe import TrainSplit, training_data, val_on_test
+from tysirai.train.recipe import TrainSplit, sensitive_media, training_data, val_on_test
 
 __all__ = ["HEAD", "ProbeData", "ProbeRecipe", "fit_probe", "is_probe_recipe", "load_probe_recipe"]
 
@@ -106,6 +106,9 @@ class ProbeData(_Strict):
     recorded with the model, marks the run."""
     media: str = "image"
     target: str = "label"
+    allow_sensitive: list[str] = Field(default_factory=list)
+    """The sensitive labels, such as `gender`, that `media` may be made from; without it they are
+    refused (`tysirai.catalog.derived.sensitive_inputs`)."""
     prefix: str | None = None
     """A protocol whose prefix graph runs on the images before the encoder."""
 
@@ -134,6 +137,13 @@ class ProbeRecipe(_Strict):
     """Choose `C` with this many folds of the training rows, in place of `holdout`; a group of
     `holdout_group` is in one fold."""
     max_iter: int = Field(default=1000, gt=0)
+    class_weight: (
+        Literal["balanced", "sqrt_balanced"]
+        | Annotated[list[Annotated[float, Field(gt=0, allow_inf_nan=False)]], Field(min_length=1)]
+        | None
+    ) = None
+    """The weight of each class in the fit, as `loss.class_weight` of `recipe/1`: from the rows
+    of the `train` splits, or one number per class (multi-label: that of its positives)."""
     seed: int = 0
     batch_size: int = Field(default=64, gt=0)
     output: str | None = None
@@ -173,6 +183,12 @@ class ProbeRecipe(_Strict):
             raise ValueError("classes: for multiclass and multilabel labels, and only for them")
         if number != (self.output is not None) or number != (self.semantic is not None):
             raise ValueError("output and semantic: for number labels, and only for them")
+        if number and self.class_weight is not None:
+            raise ValueError("class_weight: not for number labels")
+        if isinstance(self.class_weight, list) and len(self.class_weight) != self.classes:
+            raise ValueError(
+                f"class_weight: {len(self.class_weight)} weights for {self.classes} classes"
+            )
         if not number and self.model_fields_set & {"epsilon", "keep", "interval"}:
             raise ValueError("epsilon, keep and interval: only for number labels")
         return self
@@ -214,6 +230,10 @@ def fit_probe(
 
     if (refused := val_on_test(recipe.data.val, recipe.data.val_on_test)) is not None:
         raise ValueError(refused)
+    read_labels = sensitive_media(
+        [*recipe.data.train, *recipe.data.val], recipe.data.media, recipe.data.allow_sensitive,
+        catalogs,
+    )  # fmt: skip
     target = Path(out)
     if target.exists() and any(target.iterdir()):
         raise FileExistsError(f"{target} is not empty")
@@ -304,6 +324,7 @@ def fit_probe(
         count = len(rows_held) if groups is None else len({groups[i] for i in rows_held})
         drawn |= {"unit": unit, "groups": count}
         vx, vy, val_keys = x, y, []
+    balance = _balance(recipe, y)
     chosen, scored = _choose(recipe, x, y, vx, vy, parts)
     iterations: list[int] = []
     weights, bias = _fitter(recipe)(x, y, recipe, chosen, iterations)
@@ -326,6 +347,7 @@ def fit_probe(
         "C": chosen,
         "iterations": iterations[0],
         "converged": iterations[0] < recipe.max_iter,
+        **({"classes": balance} if balance else {}),
         "train_rows": len(x),
         **({"rows_without_prefix_output": unread} if recipe.data.prefix is not None else {}),
         "features": {"train": keys, "val": val_keys},
@@ -336,7 +358,9 @@ def fit_probe(
     # the encoder is trained before, on data that this fit does not know
     splits = [[s.model_dump() for s in part] for part in (recipe.data.train, recipe.data.val)]
     arrays = {recipe.data.media: meanings[0][1]} if meanings else None
-    trained = training_data(_named(recipe.model), "pretrained", splits[0], splits[1], arrays)
+    trained = training_data(
+        _named(recipe.model), "pretrained", splits[0], splits[1], arrays, read_labels
+    )
     try:  # the model and its record appear together, or not at all
         _save(encoder, recipe, weights, bias, staging / "model")
         text = json.dumps(trained, indent=2) + "\n"
@@ -630,12 +654,53 @@ def _standardized(x: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
     return mean, np.where((std > 0) & ~same, std, 1.0)
 
 
-def _classifier(recipe: ProbeRecipe, c: float) -> Any:
+def _balance(recipe: ProbeRecipe, y: np.ndarray) -> dict[str, Any]:
+    """The rows of each class and its weight in the last fit, on all the training rows; empty
+    without `class_weight`."""
+    from tysirai.train.balance import class_weights, count_classes, empty_classes
+
+    if recipe.class_weight is None:
+        return {}
+    kind = "bce" if recipe.labels == "multilabel" else "cross_entropy"
+    counts = count_classes(kind, y.tolist(), _classes(recipe))
+    if isinstance(recipe.class_weight, str) and (empty := empty_classes(counts)):
+        raise ValueError(f"class_weight: {', '.join(empty)}, so it cannot be balanced")
+    return {**counts, "weights": class_weights(recipe.class_weight, counts)}
+
+
+def _weights(recipe: ProbeRecipe, y: np.ndarray, label: int | None = None) -> Any:
+    """The weights of one fit, by class; for `label` of several labels, those of its negatives
+    and positives. They come from the rows of the fit, so the rows that choose `C` have no part
+    in them. A class without a row in the fit has none: a holdout can take them all."""
+    from tysirai.train.balance import class_weights
+
+    rule = recipe.class_weight
+    if rule is None:
+        return None
+    present, rows = (v.tolist() for v in np.unique(y, return_counts=True))
+    if label is not None:
+        counts = {"negative": rows[:1], "positive": rows[1:]}
+        return {
+            0: 1.0,
+            1: rule[label] if isinstance(rule, list) else class_weights(rule, counts)[0],
+        }
+    given = (
+        [rule[k] for k in present]
+        if isinstance(rule, list)
+        else class_weights(rule, {"rows": rows})
+    )
+    return dict(zip(present, given, strict=True))
+
+
+def _classifier(recipe: ProbeRecipe, c: float, weight: dict[int, float] | None = None) -> Any:
     from sklearn.linear_model import LogisticRegression
 
     # scikit-learn 1.10 replaces C by alpha = 1 / C (same fit); C is removed in 1.14
     strength = {"alpha": 1 / c} if "alpha" in signature(LogisticRegression).parameters else {"C": c}
-    return LogisticRegression(**strength, max_iter=recipe.max_iter, random_state=recipe.seed)
+    given: dict[str, Any] = {} if weight is None else {"class_weight": weight}
+    return LogisticRegression(
+        **strength, **given, max_iter=recipe.max_iter, random_state=recipe.seed
+    )
 
 
 def _fisher(x: np.ndarray, y: np.ndarray, interval: float) -> np.ndarray:
@@ -692,7 +757,7 @@ def _fit_multilabel(
         if len(np.unique(y[:, k])) < 2:
             b[k] = 1e4 if y[0, k] else -1e4
             continue
-        clf = _classifier(recipe, c).fit(z, y[:, k])
+        clf = _classifier(recipe, c, _weights(recipe, y[:, k], k)).fit(z, y[:, k])
         w[k], b[k] = clf.coef_[0], clf.intercept_[0]
         most = max(most, int(np.max(clf.n_iter_)))
     if done is not None:
@@ -709,7 +774,7 @@ def _fit(
     if len(np.unique(y)) < 2:
         raise ValueError("the training rows hold one class only")
     mean, std = _standardized(x)
-    clf = _classifier(recipe, c)
+    clf = _classifier(recipe, c, _weights(recipe, y))
     clf.fit((x - mean) / std, y)
     if done is not None:
         done.append(int(np.max(clf.n_iter_)))

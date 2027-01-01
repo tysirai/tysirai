@@ -41,6 +41,7 @@ __all__ = [
     "file_or_row_codes",
     "fold_codes",
     "fold_parts",
+    "kept_codes",
     "imported",
     "joined_entry",
     "needed",
@@ -504,6 +505,13 @@ def fold_codes(found: Found, split: str) -> frozenset[str]:
     if int(fold) >= len(folds):
         raise ProtocolFileError(f"{ref} has no fold {fold}; it has {len(folds)}")
     return folds[int(fold)]
+
+
+def kept_codes(found: Found, split: str) -> frozenset[str]:
+    """The codes of `fold_codes` without the samples of `removed.tsv`."""
+    removed = found.card.removed
+    codes = fold_codes(found, split)
+    return codes if removed is None else codes - removed.samples.keys()
 
 
 def version_codes(found: Found, version: str, split: str) -> frozenset[str]:

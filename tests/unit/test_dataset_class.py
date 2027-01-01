@@ -10,6 +10,7 @@ from typing import Any, ClassVar
 import datasets
 import numpy as np
 import pytest
+import test_listed_cards as listed
 import torch
 import yaml
 from PIL import Image
@@ -28,6 +29,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
 from tysirai.data.dataset import Dataset, Split
+from tysirai.data.loaders import RemovedSamplesWarning
 from tysirai.data.share import FolderDatasets, HuggingFaceDatasets
 from tysirai.eval.evaluator import evaluate
 from tysirai.eval.protocol import load_protocol, protocol_names
@@ -60,6 +62,19 @@ def table(n: int = 40) -> datasets.Dataset:
 @pytest.fixture
 def mine(catalog: Path) -> Dataset:  # noqa: F811
     return Dataset.from_hf(table(), name="me/pets")
+
+
+def test_a_removed_sample_is_in_no_split_and_no_new_fold(photos: Path) -> None:  # noqa: F811
+    first = next(iter(listed.FILES))
+    line = f"{listed.code(first)}\twithdrawn\t1\n"
+    write(photos / "Toy/removed.tsv", f"sample\treason\tversion\n{line}")
+    data = tysirai.open_dataset("lab/Toy@v2")
+    assert data.splits == {"all": 5}
+    with pytest.warns(RemovedSamplesWarning):
+        assert set(data.split("all").ids) == listed.FILES.keys() - {first}
+        name = data.make_folds("age/two@v1", folds=2, split="all")
+        ids = [i for fold in data.folds(name) for i in fold.test.ids]
+    assert sorted(ids) == sorted(listed.FILES.keys() - {first})
 
 
 # --- the split ------------------------------------------------------------------------------

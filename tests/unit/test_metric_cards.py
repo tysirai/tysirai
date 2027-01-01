@@ -16,6 +16,7 @@ from tysirai.eval.metrics.card import (
     per_sample_of,
 )
 from tysirai.eval.metrics.classification import BINARY_METRICS
+from tysirai.eval.metrics.coco import METRICS as COCO_METRICS
 from tysirai.eval.metrics.multiclass import CALIBRATION_METRICS, MULTICLASS_METRICS
 from tysirai.eval.metrics.segmentation import SEGMENTATION_METRICS
 from tysirai.eval.metrics.vqa import VQA_METRICS
@@ -35,7 +36,7 @@ NAMES = {
         "brier_mean",
         "brier_edema",
     ),
-    "detection": ("ap", "ap@hard"),
+    "detection": ("ap", "ap@hard", *COCO_METRICS),
     "verification": ("eer", "eer_roc", "tar@far1"),
     "segmentation": SEGMENTATION_METRICS,
     "vqa": VQA_METRICS,

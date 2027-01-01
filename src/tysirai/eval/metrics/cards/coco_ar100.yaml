@@ -1,0 +1,26 @@
+metric: metric/1
+name: coco_ar100
+version: 1
+title: Average recall of COCO with 100 predictions per image
+definition: Share of the boxes found by the 100 predictions of highest score of each image, mean over the
+  IoU thresholds 0.50, 0.55, ..., 0.95. False positives do not lower it.
+formula: '\mathrm{AR} = \frac{1}{10} \sum_{t} \frac{F_t}{G}'
+symbols:
+  't': 'IoU threshold: 0.50, 0.55, ..., 0.95'
+  'F_t': 'boxes found at threshold t'
+  'G': 'number of boxes'
+families:
+- detection
+direction: higher
+unit: share
+range:
+- 0
+- 1
+paper_scale: 100
+aggregate: curve
+missing: scored
+built_on: numpy
+reference: COCO detection evaluation, pycocotools.cocoeval 2.0.11
+aliases:
+- AR
+- AR@100
