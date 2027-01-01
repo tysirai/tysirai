@@ -59,6 +59,24 @@ class Recurrent(Node):
         return {"logits": self.linear(self.rnn(tones[..., None])[0][:, -1])}
 
 
+@register_node("trainpar.Normed@1")
+class Normed(Node):
+    """One number from the mean colour of an image, after a batch normalization: its statistics
+    are those of the rows that a process reads."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"logits": Tensor("B", 1, semantic="features")}
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.norm = torch.nn.BatchNorm1d(3)
+        self.linear = torch.nn.Linear(3, 1)
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        tones = inputs["images"].float().mean(dim=(2, 3)) / 255
+        return {"logits": self.linear(self.norm(tones))}
+
+
 def _rows() -> Any:
     tones = np.random.default_rng(0).integers(0, 256, size=(16, 3))
     images = [PIL.fromarray(np.full((4, 4, 3), t, np.uint8)) for t in tones]
@@ -66,7 +84,13 @@ def _rows() -> Any:
     return datasets.Dataset.from_dict({"image": images, "label": labels})
 
 
-def _recipe(folder: Path, dropout: float = 0.0, recurrent: bool = False, **changes: Any) -> Recipe:
+def _recipe(
+    folder: Path,
+    dropout: float = 0.0,
+    recurrent: bool = False,
+    normed: bool = False,
+    **changes: Any,
+) -> Recipe:
     cls = {
         "type": "trainpar.Classes@1",
         "args": {"dropout": dropout},
@@ -74,6 +98,8 @@ def _recipe(folder: Path, dropout: float = 0.0, recurrent: bool = False, **chang
     }
     if recurrent:
         cls = {"type": "trainpar.Recurrent@1", "inputs": {"images": "images"}}
+    if normed:
+        cls = {"type": "trainpar.Normed@1", "inputs": {"images": "images"}}
     graph = {
         "schema": "graph/1",
         "inputs": {"images": "image"},
@@ -141,7 +167,7 @@ def _worker(
     gpu = fsdp or changes.pop("gpu", False)
     if fsdp:
         os.environ.update(ACCELERATE_USE_FSDP="true", FSDP_VERSION="2")
-    if changes.get("select"):
+    if changes.get("select") or changes.get("validate_every"):
         run["val_data"] = _rows()
 
     # what `accelerate launch` sets; the port is not opened, the group uses the file store
@@ -388,3 +414,110 @@ def test_fsdp2_trains_an_lstm_as_ddp(tmp_path: Path) -> None:
     _spawn(tmp_path, "ddp", {"gpu": True, "recurrent": True}, {})
     _spawn(tmp_path, "fsdp", {"fsdp": True, "recurrent": True}, {})
     _same_run(tmp_path / "ddp", tmp_path / "fsdp", rtol=1e-4, atol=1e-3)  # off by 0.3 with cuDNN
+
+
+VAL = {
+    "train": [{"dataset": "toy/Tones@v1", "split": "train"}],
+    "val": [{"dataset": "toy/Tones@v1", "split": "val"}],
+    "target": "label",
+}
+
+
+def _scores(out: Path) -> list[dict[str, Any]]:
+    return [json.loads(x) for x in (out / "val.jsonl").read_text(encoding="utf-8").splitlines()]
+
+
+def _gloo() -> None:
+    import torch.distributed as dist
+
+    if not dist.is_available() or not dist.is_gloo_available():
+        pytest.skip("torch.distributed with gloo is not available")
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+@pytest.mark.parametrize("batch", [2, 1])
+def test_two_processes_divide_the_validation_and_give_the_scores_of_one(
+    tmp_path: Path, batch: int
+) -> None:
+    _gloo()
+    # 13 rows: the processes get another number of batches, and one batch is not full
+    changes = {"data": {**VAL, "val_limit": 13}, "validate_every": 5}
+    train(_recipe(tmp_path, **changes), tmp_path / "one", data=_rows(), val_data=_rows(),
+          device="cpu")  # fmt: skip
+    _spawn(tmp_path, "two", {**changes, "device_batch_size": batch}, {})
+    _same_run(tmp_path / "one", tmp_path / "two")
+    one, two = _scores(tmp_path / "one"), _scores(tmp_path / "two")
+    assert [(r["epoch"], r["step"], r["n"]) for r in one] == [(2, 5, 13), (3, 10, 13), (3, 12, 13)]
+    assert one == two
+    kept = [(tmp_path / f / "val_rows.json").read_text(encoding="utf-8") for f in ("one", "two")]
+    assert kept[0] == kept[1] and len(json.loads(kept[0])["rows"]) == 13
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_a_divided_validation_scores_the_statistics_that_are_saved(tmp_path: Path) -> None:
+    _gloo()
+    changes: dict[str, Any] = {
+        "normed": True,
+        "data": VAL,
+        "validate_every": 6,
+        "loss": {"type": "l1", "logits": "cls:logits"},
+    }
+    _spawn(tmp_path, "two", changes, {})
+    model = GraphModel.from_pretrained(tmp_path / "two" / "model").eval()
+    images = torch.stack([torch.from_numpy(np.array(i)).permute(2, 0, 1) for i in _rows()["image"]])
+    with torch.no_grad():
+        given = model(images=images)["logits"][:, 0].numpy()
+    last = _scores(tmp_path / "two")[-1]
+    mae = np.abs(given - np.array(_rows()["label"])).mean()
+    assert last["n"] == 16 and last["mae"] == pytest.approx(mae, abs=1e-6)
+
+
+def test_validations_between_the_epochs_change_no_step(tmp_path: Path) -> None:
+    train(_recipe(tmp_path), tmp_path / "without", data=_rows(), device="cpu")
+    recipe = _recipe(
+        tmp_path, data=VAL, validate_every=5, select={"metric": "accuracy", "mode": "max"}
+    )
+    given: dict[str, Any] = {"data": _rows(), "val_data": _rows(), "device": "cpu"}
+    train(recipe, tmp_path / "whole", **given)
+    train(recipe, tmp_path / "stopped", stop_after=7, **given)
+    train(recipe, tmp_path / "stopped", resume=True, **given)
+    assert _losses(tmp_path / "without") == _losses(tmp_path / "whole")
+    _same_run(tmp_path / "whole", tmp_path / "stopped")
+    assert _scores(tmp_path / "whole") == _scores(tmp_path / "stopped")
+    chosen = json.loads((tmp_path / "whole" / "train.json").read_text(encoding="utf-8"))
+    best = max(_scores(tmp_path / "whole"), key=lambda r: r["accuracy"])
+    assert chosen["selected"]["step"] == best["step"]
+
+
+@pytest.mark.parametrize(
+    ("every", "steps"),
+    [
+        (None, {30, 60, 70}),
+        (25, {25, 50, 70}),
+        (100, {70}),
+        (0.5, {15, 30, 45, 60, 70}),
+        (0.1, {*range(3, 70, 3), 70}),
+        (0.001, set(range(1, 71))),
+    ],
+)
+def test_the_steps_of_the_validations(tmp_path: Path, every: Any, steps: set[int]) -> None:
+    from tysirai.train.trainer import validation_steps
+
+    recipe = _recipe(tmp_path, data=VAL, validate_every=every)
+    assert validation_steps(recipe, 30, 70) == steps
+    assert validation_steps(_recipe(tmp_path), 30, 70) == set()
+
+
+@pytest.mark.parametrize(
+    ("changes", "said"),
+    [
+        ({"validate_every": 5}, "validate_every needs validation splits"),
+        ({"data": VAL, "validate_every": 1.5}, "a whole number of steps, or a part of an epoch"),
+        ({"data": {**VAL, "val": [], "val_limit": 5}}, "val_limit needs validation splits"),
+    ],
+)
+def test_a_validation_that_cannot_be_is_refused(
+    tmp_path: Path, changes: dict[str, Any], said: str
+) -> None:
+    with pytest.raises(ValueError, match=said):
+        _recipe(tmp_path, **changes)

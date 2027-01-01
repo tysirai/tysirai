@@ -20,10 +20,11 @@ output folder holds:
    refused;
 7. `ids.json`: the sha256 of each `ids` file the run reads, written when the run starts, so a
    resume after a sample list changed is refused; `train.json` gives them as `ids`;
-8. `val.jsonl`, with validation splits: the scores of each epoch (`epoch`, `step`, `n` and the
-   binary metrics of the argmax of the loss logits). A checkpoint is written after each
-   epoch, and with `select` the model of the best epoch is the one saved in `model/` (a tie
-   keeps the earlier epoch); `train.json` names it.
+8. `val.jsonl`, with validation splits: the scores of each validation (`epoch`, `step`, `n` and
+   the binary metrics of the argmax of the loss logits), at the end of each epoch or as
+   `validate_every` says. A checkpoint is written after each of them, and with `select` the
+   model of the best one is saved in `model/` (a tie keeps the earlier one); `train.json` names
+   it. With `data.val_limit`, `val_rows.json` has the numbers of the scored rows;
 9. `mlflow.json`, with `track="mlflow"`: the id of the MLflow run of the curves, so a resume
    logs into it (`tysirai.hosts.mlflow_tracker`).
 
@@ -72,6 +73,7 @@ from collections import Counter
 from collections.abc import Callable, Iterator, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from fnmatch import fnmatch
+from fractions import Fraction
 from pathlib import Path
 from typing import Any, cast
 
@@ -366,6 +368,13 @@ def _train(
         checked = _data(recipe.data.val, recipe, lists)
     if recipe.data.val and len(checked) == 0:
         raise TrainingError("the validation splits have no row")
+    if checked is not None and (few_rows := limited_rows(recipe, len(checked))) is not None:
+        say(f"data.val_limit: {len(few_rows)} of {len(checked)} validation rows are scored")
+        if main:
+            (out / "val_rows.json").write_text(
+                json.dumps({"of": len(checked), "rows": few_rows}) + "\n", encoding="utf-8"
+            )
+        checked = checked.select(few_rows)
     if recipe.data.filter_targets:
         before = len(rows)
         rows = _filter_targets(rows, model, recipe, input_name, array)
@@ -405,6 +414,7 @@ def _train(
     if batches_per_epoch == 0:
         raise TrainingError(f"{len(rows)} samples: fewer than one batch of {recipe.batch_size}")
     total = recipe.steps or batches_per_epoch * (recipe.epochs or 0)
+    validated = validation_steps(recipe, batches_per_epoch, total)
     kind = recipe.kind
     uncertain = None if recipe.loss is None else recipe.loss.uncertain
     smoothing = 0.0 if recipe.loss is None else recipe.loss.label_smoothing
@@ -749,10 +759,8 @@ def _train(
                     lines.flush()
                 if tracker is not None:  # a resume logs the steps after its checkpoint again
                     tracker.log(step, {"loss": value, "lr": lr})
-                scored = recipe.data.val and (step % batches_per_epoch == 0 or step == total)
+                scored = step in validated
                 if scored:  # logged before the checkpoint of the step: a resume cuts it
-                    # shortcut: every process scores all the validation rows, the same way; split
-                    # them over the processes when validation time matters
                     with _gathered(model) if fsdp else contextlib.nullcontext():
                         scores = _validate(
                             judged, checked, recipe, input_name, accelerator, device_batch,
@@ -769,7 +777,7 @@ def _train(
                             v.write(json.dumps(record, allow_nan=False) + "\n")
                     if tracker is not None:
                         tracker.log(step, {f"val/{k}": x for k, x in scores.items() if k != "n"})
-                    say(f"epoch {record['epoch']}: " + ", ".join(
+                    say(f"{_when(record, recipe)}: " + ", ".join(
                         f"{k} {x:.4f}" for k, x in scores.items() if isinstance(x, float)
                     ))  # fmt: skip
                 if step % recipe.checkpoint_every == 0 or step == end or scored or stopping:
@@ -833,7 +841,7 @@ def _train(
             if not fsdp:
                 best = checkpoint.used_weights(chosen, average is not None)
                 inner.load_state_dict(best, strict=kept is None)
-            say(f"selected epoch {selected['epoch']} ({recipe.select.metric} "
+            say(f"selected {_when(selected, recipe)} ({recipe.select.metric} "
                 f"{selected[recipe.select.metric]})")  # fmt: skip
         if fsdp:  # the sharded weights are not whole here: a plain copy takes those of the
             # checkpoint of the selected step, or of the last one (written at the last step)
@@ -1847,7 +1855,11 @@ def _validate(
     """The scores of the validation rows: for `cross_entropy`, the argmax of the loss logits
     with the binary metrics (two classes) or `accuracy` and `f1_macro`, and with
     `balanced_accuracy`; for `l1` and `mse`, the MAE of the values; for `bce`, `auroc_mean` and
-    the AUROC of each class (`auroc_<k>`, by class index), on the labels 0 and 1."""
+    the AUROC of each class (`auroc_<k>`, by class index), on the labels 0 and 1. The processes
+    divide the batches, and each of them computes the scores of all the rows."""
+    if accelerator.num_processes > 1:  # the buffers, such as the statistics of a batch
+        for buffer in model.buffers():  # normalization, differ: those of the saved model count
+            torch.distributed.broadcast(buffer, src=0)
     if recipe.objective is not None:
         return _validate_objective(
             model, rows, recipe, input_name, accelerator, batch_size or recipe.batch_size, array
@@ -1858,16 +1870,15 @@ def _validate(
 
     regression = recipe.kind in ("l1", "mse")
     multilabel = recipe.kind == "bce"
-    predicted: list[Any] = []
-    truth: list[Any] = []  # read with the predictions: a custom transform needs whole rows
+    parts: list[tuple[int, list[Any], list[Any]]] = []  # of this process: start, scores, labels
     classes = 0
     model.eval()
     try:
         with torch.no_grad():
             size = batch_size or recipe.batch_size
-            for start in range(0, len(rows), size):
+            for start in _own_batches(rows, size, accelerator):
+                # the labels are read with the images: a custom transform needs whole rows
                 batch = _batch(rows, slice(start, start + size), recipe, array)
-                truth.extend(batch[recipe.data.target])  # a list or a NumPy column
                 inputs = _images(
                     batch[recipe.data.media],
                     recipe,
@@ -1881,14 +1892,19 @@ def _validate(
                     logits = model.executor.run({input_name: inputs})["values"]
                 scores = logits[recipe.scored]
                 if regression:
-                    predicted += values(scores).tolist()
+                    given = values(scores).tolist()
                 elif multilabel:
-                    predicted += scores.float().cpu().tolist()
+                    given = scores.float().cpu().tolist()
                 else:
                     classes = scores.shape[-1]
-                    predicted += scores.argmax(-1).tolist()
+                    given = scores.argmax(-1).tolist()
+                parts.append((start, given, list(batch[recipe.data.target])))
     finally:
         model.train()
+    parts = _of_all(parts, accelerator)
+    classes = max(_of_all([classes], accelerator))  # a process may have no batch
+    predicted = [p for _, given, _ in parts for p in given]
+    truth = [y for _, _, labels in parts for y in labels]
     if multilabel:
         from tysirai.eval.metrics.multilabel import multilabel_metrics
         from tysirai.train.losses import multilabel_targets
@@ -1912,6 +1928,21 @@ def _validate(
     return {"n": binary.n, **binary.values, **balanced}
 
 
+def _own_batches(rows: Any, size: int, accelerator: Any) -> range:
+    """The first rows of the validation batches of this process: every n-th one of n processes."""
+    return range(0, len(rows), size)[accelerator.process_index :: accelerator.num_processes]
+
+
+def _of_all(parts: list[Any], accelerator: Any) -> list[Any]:
+    """The `parts` of every process, sorted: with the first row in front, in the order of the
+    rows."""
+    if accelerator.num_processes > 1:
+        from accelerate.utils import gather_object
+
+        parts = [part for some in gather_object([parts]) for part in some]
+    return sorted(parts, key=lambda part: part[0] if isinstance(part, tuple) else part)
+
+
 def _validate_objective(
     model: GraphModel,
     rows: Any,
@@ -1923,11 +1954,12 @@ def _validate_objective(
 ) -> dict[str, Any]:
     """The mean loss of an objective on the validation rows. Each row keeps its time and its
     noise, so the epochs are compared on the same task."""
-    noisy, total = _Noisy(model, recipe), 0.0
+    noisy = _Noisy(model, recipe)
+    parts: list[tuple[int, float]] = []
     model.eval()
     try:
         with torch.no_grad():
-            for start in range(0, len(rows), size):
+            for start in _own_batches(rows, size, accelerator):
                 few = list(range(start, min(start + size, len(rows))))
                 batch = _batch(rows, few, recipe, array)
                 images = _images(
@@ -1936,9 +1968,10 @@ def _validate_objective(
                 )  # fmt: skip
                 with accelerator.autocast():
                     loss = noisy(_to(images, accelerator.device), few, 0, tag=2)
-                total += float(loss) * len(few)
+                parts.append((start, float(loss) * len(few)))
     finally:
         model.train()
+    total = sum(part for _, part in _of_all(parts, accelerator))
     return {"n": len(rows), "loss": total / len(rows)}
 
 
@@ -1986,13 +2019,38 @@ def _prune(ckpt_dir: Path, val_log: Path, recipe: Recipe) -> None:
     checkpoint.delete([p for s, p in found.items() if s not in keep], ckpt_dir)
 
 
+def validation_steps(recipe: Recipe, epoch: int, total: int) -> set[int]:
+    """The steps of a run of `total` steps, with `epoch` steps in an epoch, after which the
+    validation rows are scored."""
+    if not recipe.data.val:
+        return set()
+    every = recipe.validate_every
+    if isinstance(every, float):  # exact, so that 0.1 of 30 steps is 3; each step at most once
+        gap = max(Fraction(str(every)) * epoch, Fraction(1))
+        return {total, *(math.ceil(k * gap) for k in range(1, int(total / gap) + 1))}
+    return {total, *range(every or epoch, total + 1, every or epoch)}
+
+
+def limited_rows(recipe: Recipe, rows: int) -> list[int] | None:
+    """The rows of `rows` validation rows that `data.val_limit` keeps; None: all of them."""
+    limit = recipe.data.val_limit
+    if limit is None or limit >= rows:
+        return None
+    return sorted(random.Random(0).sample(range(rows), limit))
+
+
+def _when(record: dict[str, Any], recipe: Recipe) -> str:
+    """The name of a validation in the messages."""
+    step = "" if recipe.validate_every is None else f", step {record['step']}"
+    return f"epoch {record['epoch']}{step}"
+
+
 def checkpoints_of(recipe: Recipe, rows: int) -> int:
     """How many checkpoints a run on `rows` training rows leaves, if it is not interrupted."""
     epoch = rows // recipe.batch_size
     total = recipe.steps or epoch * (recipe.epochs or 0)
     steps = {total, *range(recipe.checkpoint_every, total + 1, recipe.checkpoint_every)}
-    if recipe.data.val:
-        steps |= set(range(epoch, total + 1, epoch))
+    steps |= validation_steps(recipe, epoch, total)
     if recipe.checkpoint_keep is None:
         return len(steps)
     return min(len(steps), recipe.checkpoint_keep + (recipe.select is not None))

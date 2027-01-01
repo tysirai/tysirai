@@ -180,6 +180,8 @@ def _one_step(
     say = partial(checks.ok, "ids")
     rows = trainer._data(recipe.data.train, recipe, lists, say)
     val = trainer._data(recipe.data.val, recipe, lists, say) if recipe.data.val else None
+    if val is not None and (scored := trainer.limited_rows(recipe, len(val))) is not None:
+        val = val.select(scored)
     epochs = recipe.epochs or recipe.steps / max(1, len(rows) // recipe.batch_size)
     before = " before filter_targets" if recipe.data.filter_targets else ""
     checks.ok("training rows", f"{len(rows)}{before}, read in {epochs:.3g} epochs")

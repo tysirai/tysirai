@@ -201,6 +201,7 @@ def test_the_check_counts_the_checkpoints_of_the_run(
     for changes, number, fix in [
         ({"epochs": 50}, 50, "set checkpoint_keep in the recipe"),  # one after each validation
         ({"epochs": 50, "seeds": [1, 2]}, 100, "set checkpoint_keep in the recipe"),
+        ({"epochs": 50, "validate_every": 0.5}, 100, "set checkpoint_keep in the recipe"),
         ({"epochs": 50, "checkpoint_keep": 2}, 3, "free some space"),
         ({"epochs": None, "steps": 7, "checkpoint_every": 2}, 5, "set checkpoint"),  # 2 3 4 6 7
     ]:

@@ -285,9 +285,12 @@ class Data(_Strict):
     """Allow a `val` split that is the test part of a benchmark of the catalog; the recipe,
     recorded with the model, marks the run."""
     val: list[TrainSplit] = Field(default_factory=list)
-    """Validation splits, scored after every epoch: the argmax of the loss logits with the
-    binary metrics (two classes) or `accuracy` and `f1_macro` (more), and with
-    `balanced_accuracy`; the MAE of the values of an `l1` or `mse` loss."""
+    """Validation splits, scored after every epoch, or as `validate_every` says: the argmax of
+    the loss logits with the binary metrics (two classes) or `accuracy` and `f1_macro` (more),
+    and with `balanced_accuracy`; the MAE of the values of an `l1` or `mse` loss."""
+    val_limit: int | None = Field(default=None, gt=0)
+    """The largest number of validation rows that are scored. The choice is random with a fixed
+    seed, not the one of the run, so every seed and every recipe is scored on the same rows."""
     id: str | None = None
     """The column whose values are the sample ids of the `ids` files."""
     augment: Augment | None = None
@@ -545,6 +548,9 @@ class Recipe(_Strict):
     select: Select | None = None
     precision: Literal["no", "fp16", "bf16"] = "no"
     grad_clip: float | None = Field(default=None, gt=0)
+    validate_every: int | float | None = Field(default=None, gt=0)
+    """When the validation splits are scored: a whole number is a number of steps, a number below
+    1 a part of an epoch; null is the end of every epoch. The last step is always scored."""
     checkpoint_every: int = Field(default=1000, gt=0)
     checkpoint_keep: int | None = Field(default=None, ge=2)
     """The number of newest checkpoints kept; null keeps all. With `select`, the one of the best
@@ -622,6 +628,14 @@ class Recipe(_Strict):
             raise ValueError("give steps or epochs, not both")
         if self.select is not None and not self.data.val:
             raise ValueError("select needs validation splits (data.val)")
+        if self.validate_every is not None and not self.data.val:
+            raise ValueError("validate_every needs validation splits (data.val)")
+        if isinstance(self.validate_every, float) and self.validate_every >= 1:
+            raise ValueError(
+                "validate_every: a whole number of steps, or a part of an epoch below 1"
+            )
+        if self.data.val_limit is not None and not self.data.val:
+            raise ValueError("data.val_limit needs validation splits (data.val)")
         if self.data.val and self.kind == "ctc":
             raise ValueError("validation scores classes or values: not with a ctc loss")
         if self.loss is not None and self.loss.uncertain is not None and self.kind != "bce":
