@@ -126,7 +126,7 @@ build fails, the skipped runs are listed with the reasons.
 are null for a row that is not ranked, items 15 and 16), `model`, `version`, `models` (only for a row of several models: the model of each protocol), `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
 version that made the run), `made_with` (what the runs were made with, below), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
-`datasets` (per dataset: `n`, each metric, and the groups the run scored: `mae_by_group`, `mae_by_layer`), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
+`datasets` (per dataset: `n`, each metric, and the groups the run scored: `mae_by_group`, `mae_by_layer`, `groups_by`), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
 FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
 type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
 `year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
@@ -360,7 +360,12 @@ snapshot tag, so a new snapshot appears without a change of code. Its tabs:
    and a link to the dataset card. On the age board, also the MAE by group of the test set,
    with a selector: the age groups (`mae_by_group` of the row) and each layer of
    `mae_by_layer` (gender, race), each cell with the images scored in the group. The view is
-   hidden when no row of the test set has groups.
+   hidden when no row of the test set has groups. On a single-label board (brain,
+   histopathology, retina), also a chart of the error on the 5%, 10%, ... 100% of the samples that
+   each model is surest of (`error_at_coverage` of the row), with a table of the values. The build
+   computes them from the stored predictions, so no model runs again; the chart is hidden for an
+   edition built before them. The first eight models of the board have a color each, the others
+   are grey.
 3. **Datasets**: the test sets of the protocol from `datasets` of `board.json`: name (a link
    to the card on Hugging Face), title, group, split, samples, whether it is averaged, paper,
    year, source, license, and whether the terms allow redistribution and commercial use.

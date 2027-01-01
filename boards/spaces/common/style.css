@@ -52,11 +52,52 @@ th[aria-sort="descending"] button.sort::after { content: " \2193"; }
 th[aria-sort="ascending"] button.sort::after { content: " \2191"; }
 td.num { text-align: right; }
 
-#plot svg { width: 100%; max-width: 980px; height: auto; }
-#plot .grid { stroke: var(--line); }
-#plot .tick, #plot .label { fill: var(--muted); font-size: 11px; }
-#plot .axis { fill: var(--fg); font-size: 13px; }
+#plot svg, #curves-plot svg { width: 100%; max-width: 980px; height: auto; }
+#plot .grid, #curves-plot .grid { stroke: var(--line); }
+#plot .tick, #plot .label, #curves-plot .tick { fill: var(--muted); font-size: 11px; }
+#plot .axis, #curves-plot .axis { fill: var(--fg); font-size: 13px; }
 #plot .dot { fill: var(--accent); fill-opacity: 0.85; }
 th:has(a.card-link) button.sort { width: auto; padding-right: 2px; }
 th a.card-link { padding-right: 10px; font-weight: normal; text-decoration: none; }
 #dataset-card { align-self: center; }
+
+/* The error curves of the board. Each color is the accent of the shared style, turned to another hue.
+   The order of the colors keeps neighbours apart for color-blind readers, on the light and the dark
+   background; 0 is a model without a color of its own. */
+:root {
+  --curve-0: color-mix(in srgb, var(--muted) 45%, var(--bg));
+  --curve-1: oklch(from var(--accent) calc(l + 0.096) calc(c * 0.98) calc(h + 351));
+  --curve-2: oklch(from var(--accent) calc(l + 0.202) calc(c * 1.02) calc(h + 141));
+  --curve-3: oklch(from var(--accent) calc(l + 0.201) calc(c * 0.78) calc(h + 268));
+  --curve-4: oklch(from var(--accent) calc(l + 0.284) calc(c * 0.94) calc(h + 172));
+  --curve-5: oklch(from var(--accent) calc(l + 0.237) calc(c * 0.83) calc(h + 92));
+  --curve-6: oklch(from var(--accent) calc(l + 0.054) calc(c * 1.03) calc(h + 240));
+  --curve-7: oklch(from var(--accent) calc(l + 0.042) calc(c * 1.24) calc(h + 22));
+  --curve-8: oklch(from var(--accent) calc(l + 0.138) calc(c * 1.17) calc(h + 121));
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --curve-1: oklch(from var(--accent) calc(l - 0.087) calc(c * 1.17) calc(h + 348));
+    --curve-2: oklch(from var(--accent) calc(l - 0.062) calc(c * 1.24) calc(h + 138));
+    --curve-3: oklch(from var(--accent) calc(l - 0.071) calc(c * 0.88) calc(h + 267));
+    --curve-4: oklch(from var(--accent) calc(l - 0.025) calc(c * 1.02) calc(h + 169));
+    --curve-5: oklch(from var(--accent) calc(l - 0.082) calc(c * 1.34) calc(h + 93));
+    --curve-6: oklch(from var(--accent) calc(l - 0.076) calc(c * 1.46) calc(h + 238));
+    --curve-7: oklch(from var(--accent) calc(l - 0.04) calc(c * 1.05) calc(h + 24));
+    --curve-8: oklch(from var(--accent) calc(l - 0.054) calc(c * 1.19) calc(h + 117));
+  }
+}
+.curve-0, .key-0 { --own: var(--curve-0); }
+.curve-1, .key-1 { --own: var(--curve-1); }
+.curve-2, .key-2 { --own: var(--curve-2); }
+.curve-3, .key-3 { --own: var(--curve-3); }
+.curve-4, .key-4 { --own: var(--curve-4); }
+.curve-5, .key-5 { --own: var(--curve-5); }
+.curve-6, .key-6 { --own: var(--curve-6); }
+.curve-7, .key-7 { --own: var(--curve-7); }
+.curve-8, .key-8 { --own: var(--curve-8); }
+.curve { fill: none; stroke: var(--own); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
+.curve:hover { stroke-width: 4; }
+.pointer { stroke: var(--muted); pointer-events: none; }
+#curves-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-variant-numeric: tabular-nums; }
+.key::before { content: ""; display: inline-block; width: 16px; height: 3px; margin-right: 6px; vertical-align: middle; background: var(--own); }
