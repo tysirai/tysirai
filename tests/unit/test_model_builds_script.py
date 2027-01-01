@@ -12,6 +12,7 @@ import torch
 
 import tysirai
 from tysirai.core.model import GraphModel
+from tysirai.hosts.exporters.huggingface import check_readme, export_readme
 from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import check_card, make_card
 from tysirai.models.fidelity import (
@@ -63,6 +64,10 @@ def test_an_onnx_build_is_made_checked_and_loaded(
     assert "LICENSE" in card.files  # shared by the builds
     assert (card.version, card.default_backend, card.notes) == ("v2", "torch", ["A note."])
     assert card.build("onnx").made_from == "torch" and card.build("onnx").max_abs_diff
+    page = export_readme(card)
+    assert '(default) | PyTorch | - | `tysirai.load("hf://lab/Toy@v2")` |' in page
+    assert "| `onnx` | ONNX Runtime | `" in page and check_readme(page, card) == []
+    assert "## Builds" not in export_readme(check_card(source))
     assert set(card.build("onnx").files) >= {"config.json", "model.onnx", "model.safetensors"}
     for backend in ("torch", "onnx"):
         assert check_model(str(out), backend=backend)[1].ok
