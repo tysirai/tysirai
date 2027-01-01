@@ -31,6 +31,7 @@ nav = [
     "guides/ui.md",
     "guides/training.md",
     "guides/image-classification.md",
+    "guides/other-libraries.md",
     "guides/adding-a-model.md",
     "guides/converting-checkpoints.md",
     "guides/export.md",
