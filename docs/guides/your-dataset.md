@@ -151,7 +151,10 @@ tysirai data init points.csv --name me/points --inputs x,y
 ```
 
 The folder can have a folder per class, `train` and `test` folders, a `metadata.csv`, audio, or CSV,
-JSON and parquet files: everything that `datasets` reads. Your files stay as they are; the data is
+JSON and parquet files: everything that `datasets` reads. A folder is a split only when its whole
+name is `train`, `test`, `validation` or one of their short forms, so a class can be named
+`crash test`. When the `README.md` of the folder, or its `.huggingface.yaml`, names the files of the
+splits (`configs`, as on Hugging Face), these are taken. Your files stay as they are; the data is
 copied to parquet files in `<TYSIRAI_HOME>/data/`, or in the folder `--to`. In Python:
 
 ```python

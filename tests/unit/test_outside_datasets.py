@@ -7,16 +7,18 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 
 pytest.importorskip("datasets")
 
 import datasets
+from PIL import Image as PIL
 
 import tysirai
 from tysirai.catalog.tiers import CatalogError
 from tysirai.data import share
 from tysirai.data.dataset import Dataset
-from tysirai.data.own import subset_name
+from tysirai.data.own import from_files, subset_name
 from tysirai.hosts.base import HostError, NotFoundError
 
 COMMIT = "c" * 40
@@ -168,3 +170,88 @@ def test_an_id_that_is_the_only_label_or_repeats_stays(hub: FakeHub) -> None:
 def test_the_license_of_a_page(about: Any, name: str | None) -> None:
     api = SimpleNamespace(dataset_info=lambda repo, revision: SimpleNamespace(card_data=about))
     assert share.HuggingFaceDatasets(api).terms("you/one", COMMIT) == name
+
+
+def _images(root: Path, *names: str) -> Path:
+    for i, name in enumerate(names):
+        (root / name).parent.mkdir(parents=True, exist_ok=True)
+        PIL.new("RGB", (4, 4), (i, 0, 0)).save(root / name)
+    return root
+
+
+@pytest.mark.parametrize("above", ["", "data/", "my [1] set/data/"])
+@pytest.mark.parametrize("splits", [(), ("train", "test")])
+def test_a_class_with_the_name_of_a_split_is_a_class(
+    hub: FakeHub, tmp_path: Path, splits: tuple[str, ...], above: str
+) -> None:
+    classes = ("bullet train", "car", "crash test")
+    files = [f"{above}{s}/{c}/{i}.png" for s in splits or (".",) for c in classes for i in range(2)]
+    d = from_files(_images(tmp_path / "mine", *files), "me/mine")
+    assert d.splits == dict.fromkeys(splits or ("train",), 6)
+    assert [*(d.card.layers["label"].values or {})] == [*classes]
+
+
+def test_a_folder_beside_the_splits_is_an_error(hub: FakeHub, tmp_path: Path) -> None:
+    root = _images(tmp_path / "up/mine", "train/a/0.png", "test/a/0.png", "more/a/0.png")
+    with pytest.raises(ValueError, match=r"\['more', 'more/a'\] are beside"):
+        from_files(root, "me/mine")
+    with pytest.raises(ValueError, match=r"\['mine/more', 'mine/more/a'\] are beside"):
+        from_files(tmp_path / "up", "me/mine")
+
+
+PARTS = [{"split": "train", "path": "part1/**"}, {"split": "test", "path": "part2/**"}]
+
+
+@pytest.mark.parametrize("file", ["README.md", ".huggingface.yaml"])
+@pytest.mark.parametrize("beside", [(), ("train/x/0.png", "test/x/0.png")])
+def test_the_splits_that_a_folder_declares_are_taken(
+    hub: FakeHub, tmp_path: Path, file: str, beside: tuple[str, ...]
+) -> None:
+    files = [f"part{n}/{c}/{i}.png" for n, count in ((1, 3), (2, 2)) for c in "xy"
+             for i in range(count)]  # fmt: skip
+    root = _images(tmp_path / "mine", *files, *beside)
+    text = yaml.safe_dump({"configs": [{"config_name": "default", "data_files": PARTS}]})
+    (root / file).write_text(f"---\n{text}---\n" if file == "README.md" else text, "utf-8")
+    assert from_files(root, "me/mine").splits == {"train": 6, "test": 4}
+
+
+def test_a_declared_folder_is_taken(hub: FakeHub, tmp_path: Path) -> None:
+    root = _images(tmp_path / "mine", "good/x/0.png", "good/y/0.png", "bad/x/0.png")
+    text = "---\nconfigs:\n- config_name: default\n  data_dir: good\n---\n"
+    (root / "README.md").write_text(text, encoding="utf-8")
+    assert from_files(root, "me/mine").splits == {"train": 2}
+
+
+@pytest.mark.parametrize(
+    "text", ["# Mine\n", "---\nlicense: mit\nconfigs:\n- config_name: default\n---\n"]
+)
+def test_a_page_that_names_no_files_changes_nothing(
+    hub: FakeHub, tmp_path: Path, text: str
+) -> None:
+    files = [f"{s}/{c}/0.png" for s in ("train", "test") for c in ("car", "crash test")]
+    root = _images(tmp_path / "mine", *files)
+    (root / "README.md").write_text(text, encoding="utf-8")
+    assert from_files(root, "me/mine").splits == {"train": 2, "test": 2}
+
+
+TABLES = [("train.csv", "test.csv"), ("data/train-0.csv", "data/test-0.csv")]
+
+
+@pytest.mark.parametrize("names", TABLES)
+def test_files_with_the_name_of_a_split(
+    hub: FakeHub, tmp_path: Path, names: tuple[str, ...]
+) -> None:
+    for name, rows in zip(names, (3, 2), strict=True):
+        (tmp_path / "mine" / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / "mine" / name).write_text("x,y\n" + "1.5,0\n" * rows, encoding="utf-8")
+    assert from_files(tmp_path / "mine", "me/mine", inputs=["x"]).splits == {"train": 3, "test": 2}
+
+
+def test_many_classes_stay_classes(hub: FakeHub) -> None:
+    kind = datasets.ClassLabel(names=[f"c{i:03}" for i in range(250)])
+    table = datasets.Dataset.from_dict(
+        {"x": [float(i) for i in range(250)], "y": [*range(250)]},
+        features=datasets.Features({"x": datasets.Value("float32"), "y": kind}),
+    )
+    layer = Dataset.from_hf(table, name="me/many", inputs=["x"]).card.layers["y"]
+    assert layer.type == "label.class" and len(layer.values or {}) == 250

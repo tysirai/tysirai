@@ -1,0 +1,21 @@
+metric: metric/1
+name: aurc
+title: Area under the risk-coverage curve
+definition: Mean, over the first 1 to N samples by their highest probability, of the share of errors among them. Samples with one probability are taken together; a sample without a prediction comes last and is wrong.
+formula: '\mathrm{AURC} = \frac{1}{N} \sum_{n=1}^{N} \frac{E_n}{n}'
+symbols:
+  'N': 'number of samples'
+  'E_n': 'errors among the n samples with the highest probability of the predicted class; samples with one probability each count for the mean error of them all'
+families:
+- multiclass
+direction: lower
+unit: share
+range:
+- 0
+- 1
+aggregate: curve
+missing: worst
+built_on: numpy
+reference: Geifman et al. 2019, Bias-Reduced Uncertainty Estimation for Deep Neural Classifiers
+aliases:
+- AURC

@@ -32,7 +32,7 @@ from __future__ import annotations
 import hashlib
 import re
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, ValidationError, model_validator
@@ -41,6 +41,9 @@ from tysirai.core.schema import load_yaml
 from tysirai.catalog.source import core_root
 from tysirai.hosts.names import LATEST, RefError, check_version, parse_ref
 
+if TYPE_CHECKING:
+    from tysirai.catalog.protocols import PartsBenchmark
+
 __all__ = [
     "BENCHMARK_SCHEMA",
     "Benchmark",
@@ -48,7 +51,9 @@ __all__ = [
     "Part",
     "benchmark_path",
     "benchmarks_on",
+    "find_benchmark",
     "load_benchmark",
+    "split_of",
     "test_parts",
 ]
 
@@ -196,12 +201,20 @@ def _of_parts(path: Path) -> bool:
 def test_parts(dataset: str, split: str, root: Path | None = None) -> list[str]:
     """The benchmarks of the catalog whose `test` part is the official split `split` of
     `dataset` (`name` or `name@version`), so that a recipe does not choose on it (#472). A broken
-    benchmark file raises `BenchmarkError`: the check does not pass by skipping it.
+    benchmark file raises `BenchmarkError`: the check does not pass by skipping it. A `split` that
+    is itself the test part of a fold (`age/utkface-5splits@v2#0`) names its benchmark.
 
     shortcut: official test parts only; a test part given as a file of ids or of codes
-    (`benchmark/2`) is not compared with the split, add it when a recipe chooses on such a split."""
+    (`benchmark/2`) is not compared with an official split, add it when a recipe chooses on such a
+    split."""
     from tysirai.catalog.names import load_names
+    from tysirai.catalog.selection import split_name
 
+    base, chosen = split_name(split)
+    ref, fold, part = base.partition("#")
+    if fold:  # a part that is chosen of the test samples can be the validation: see `scored_by`
+        is_test = part.partition("-")[2] in ("", "test")
+        return [ref] if is_test and (chosen is None or chosen.part is None) else []
     names = load_names(root)
     version = dataset.partition("@")[2]
     found = []
@@ -243,3 +256,47 @@ def load_benchmark(name: str, root: Path | None = None) -> Benchmark:
     if benchmark.ref != name:
         raise BenchmarkError(f"{path.name} describes {benchmark.ref}, not {name}")
     return benchmark
+
+
+def find_benchmark(name: str, dataset: str) -> Benchmark | PartsBenchmark:
+    """The benchmark `<domain>/<name>@<version>` that a model card names for its training data
+    `dataset`, in either format: of the core catalog, of the other catalogs, or of an imported
+    protocol of the dataset. Raises `BenchmarkError`."""
+    from tysirai.catalog.protocols import PartsBenchmark
+    from tysirai.catalog.tiers import catalog_dirs, imported_catalogs
+
+    path = benchmark_path(name)
+    if not path.is_file():
+        folders = [*catalog_dirs(core=False), *imported_catalogs(dataset.partition("@")[0])]
+        # beside the cards, or beside `datasets/` as in tysirai/catalog
+        places = (benchmark_path(name, root) for d in folders for root in (d, d.parent))
+        path = next((p for p in places if p.is_file()), path)
+    if not path.is_file():
+        raise BenchmarkError(f"benchmark {name} not found")
+    if not _of_parts(path):
+        found: Benchmark | PartsBenchmark = Benchmark.load(path)
+    else:
+        try:
+            found = PartsBenchmark.model_validate(load_yaml(path.read_text(encoding="utf-8")))
+        except ValidationError as exc:
+            raise BenchmarkError(f"{path}: {exc}") from None
+    if (ref := f"{found.name}@{found.version}") != name:
+        raise BenchmarkError(f"{path.name} describes {ref}, not {name}")
+    return found
+
+
+def split_of(
+    benchmark: Benchmark | PartsBenchmark, name: str, fold: int = 0
+) -> tuple[str | None, list[str] | None]:
+    """The samples of a part of a fold: the split that has them, or their ids. Of a `benchmark/2`,
+    the split is `age/utkface-5splits@v2#0-train`, as `tysirai.catalog.protocols.fold_codes`
+    reads it. Raises `BenchmarkError`."""
+    if isinstance(benchmark, Benchmark):
+        part = benchmark.part(name, fold)
+        return part.official, None if part.file is None else benchmark.file_ids(part)
+    ref = f"{benchmark.name}@{benchmark.version}"
+    if not 0 <= fold < len(benchmark.folds):
+        raise BenchmarkError(f"{ref} has {len(benchmark.folds)} folds, not fold {fold}")
+    if name not in (parts := benchmark.folds[fold]):
+        raise BenchmarkError(f"{ref} fold {fold} has no part {name!r}: {sorted(parts)}")
+    return f"{ref}#{fold}-{name}", None

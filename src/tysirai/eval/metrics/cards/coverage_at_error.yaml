@@ -1,0 +1,24 @@
+metric: metric/1
+name: coverage_at_error
+title: Coverage at an error
+definition: Largest share of the samples that a limit on the highest probability keeps with at most e percent errors among them; 0 when there is none. The limit is found on the scored samples. A sample without a prediction is never kept.
+formula: '\mathrm{coverage}@\mathrm{err}_e = \frac{1}{N} \max\left\{ n \in T : \frac{E_n}{n} \le \frac{e}{100} \right\}'
+symbols:
+  'N': 'number of samples'
+  'e': 'largest share of errors, in percent'
+  'T': 'numbers of samples that a limit on the highest probability can keep'
+  'E_n': 'errors among the n samples with the highest probability of the predicted class; samples with one probability each count for the mean error of them all'
+families:
+- multiclass
+pattern: coverage@err([1-9][0-9]?)
+direction: higher
+unit: share
+range:
+- 0
+- 1
+aggregate: curve
+missing: worst
+built_on: numpy
+reference: Geifman et al. 2019, Bias-Reduced Uncertainty Estimation for Deep Neural Classifiers
+aliases:
+- coverage at risk
