@@ -82,6 +82,20 @@ def test_a_table_from_a_run(env: dict[str, Any]) -> None:  # noqa: F811
     assert write(env, report()) == text  # its own file is replaced, with the same bytes
 
 
+@pytest.mark.parametrize("folds", [None, "pooled"])
+def test_the_mean_is_the_score_that_the_protocol_defines(
+    env: dict[str, Any],  # noqa: F811
+    folds: str | None,
+) -> None:
+    as_published(env)
+    env["protocol"] = env["protocol"].model_copy(update={"folds": folds})
+    made = run(env)
+    score = 100 * made.metrics["averages"]["all"]["word_accuracy"]
+    last = write(env, report()).splitlines()[-3]
+    assert last.count(rf"\textbf{{{score:.2f}}}") == 2  # `all` and `mean`
+    assert (f"{score:.2f}" == "83.33") == (folds is None)  # the folds have 100 and 66.67
+
+
 def test_marks_follow_the_direction_and_the_printed_values() -> None:
     assert _cells([1.0, 3.0, 2.0], 1, lower=False) == ["1.0", r"\textbf{3.0}", r"\underline{2.0}"]
     assert _cells([1.0, 3.0, 2.0], 1, lower=True) == [r"\textbf{1.0}", "3.0", r"\underline{2.0}"]

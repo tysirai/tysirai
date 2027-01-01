@@ -106,6 +106,10 @@ age model: see [The graph format](../reference/graph-format.md), Section 9, and 
 An image model in a repository of its own on Hugging Face loads by its name. Nothing is converted
 or uploaded, and no code of the repository is run.
 
+```bash
+pip install "tysirai[vision,vlm]"   # timm, transformers
+```
+
 ```python
 import tysirai
 
@@ -113,24 +117,48 @@ name = "google/vit-base-patch16-224@3f49326eb077187dfe1c2a2bb15fbd74e6ab91e3"
 model = tysirai.load(name)  # cls:logits, cls:probs, cls:label
 encoder = tysirai.load(name, task="features")  # features, one vector per image
 out = model(images=[image])  # uint8 tensors (3, H, W), of any size
-print(model.executor.node("model").class_names[int(out["cls:label"][0])])
+names = model.executor.node("model").class_names  # None when the repository names no classes
+label = int(out["cls:label"][0])
+print(names[label] if names else label)
 ```
 
 1. The part after `@` is the full commit of the repository. Without it, the newest commit is taken
-   and a warning gives the name to write. `hf://google/...` and a local folder
+   and a warning gives the name to write. Offline (`HF_HUB_OFFLINE=1`), a name without a commit
+   takes the one commit in the cache, which can be older than the newest; with several in the cache,
+   the error lists them, and you name one. `hf://google/...` and a local folder
    (`file:///path/to/folder`) work too.
 2. The images are prepared as the files of the repository say, with the code of the library, so the
    outputs are those of the library.
-3. `task` is needed only when the settings of the model do not say what you want. The commands that
-   evaluate have `--task`.
+3. `task` is needed only when the settings of the model do not say what you want. On the
+   command line, `tysirai evaluate` has `--task`.
 4. Supported are the image classifiers and image encoders that the installed `transformers` or
-   `timm` knows, with weights in `safetensors`. Refused, with the reason: a model that needs the
-   code of its repository, a quantized model, a folder with an adapter, and a file without some of
+   `timm` knows, with weights in `safetensors`, and vision-language models (see
+   [Vision-language models](../guides/vlm.md), Section 1.1). Refused, with the reason: a model that needs the
+   code of its repository, a quantized model, a model
+   that gives neither classes nor one vector for an image (a detector, for example), a folder with an
+   adapter, and a file without some of
    the weights.
 5. Names of `tysirai`, and of an organization that one of your hosts serves, are only looked for
    on those hosts, so a typing error never loads another model.
+6. Most repositories of `timm` name no classes, so `class_names` is None and you have the number of
+   the class.
 
 `tysirai models get NAME` downloads the files and prints the name with its commit.
+
+To keep such a model as a TysirAI folder, save it:
+
+```python
+model.save_pretrained("vit")  # the graph; the weights stay in their repository
+model.save_pretrained("vit-full", full=True)  # with the weights: loads without network
+again = tysirai.load("file://vit-full")
+```
+
+The command is `tysirai models save NAME FOLDER`, with `--full` and `--task`. Both forms check the
+SHA-256 of the weights when they load. A model from a local folder is always saved with its weights.
+The folder has a draft card, `tysirai_card.draft.yaml`, with the repository, the commit and the
+license, and `unknown` for the rest. A folder with a draft cannot be published: complete the card
+(the task is that of the graph, `model.document.task`, set before you save) and rename it to
+`tysirai_card.yaml`.
 
 ## Next
 

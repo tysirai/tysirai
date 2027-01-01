@@ -13,7 +13,8 @@ output folder holds:
 5. `train.json`: the model source, the framework version, the environment and the code
    (`code`: the git commit and whether the source was changed, `null` for a wheel); for a
    graph file, also its git blob id (`graph_blob`), so the run can be tied to the file at a
-   commit. `attempts` gives the start, the code and the end of each attempt of the run, from
+   commit, and the modules the graph uses (`modules`, their node to their source).
+   `attempts` gives the start, the code and the end of each attempt of the run, from
    `attempts.jsonl` (`tysirai.train.attempts`); `error.txt` has the traceback of a failure;
 6. `graph.blob`: that blob id (`hosted:<name>` for a hosted model), written when the run
    starts, so a resume after the graph file changed, or now resolves to another source, is
@@ -56,6 +57,7 @@ Built on: accelerate, torch, datasets.
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import functools
 import hashlib
@@ -92,6 +94,7 @@ from tysirai.data.broken import Place, broken, raise_named
 from tysirai.data.images import rgb
 from tysirai.devices import set_rng_states
 from tysirai.files import replace
+from tysirai.modules import expand, is_module
 from tysirai.sampling import GENERATION
 from tysirai.signals import kept as kept_signals
 from tysirai.train import attempts, checkpoint
@@ -321,6 +324,7 @@ def _train(
         model, blob = _model(
             recipe, trust_code, pretrained=not restoring or recipe.adapter is not None
         )
+    used_modules = getattr(model, "used_modules", {})
     own = [] if recipe.objective is None else [recipe.objective.type]
     outside = (
         plugins([model.graph], objectives=own) if main else []
@@ -621,6 +625,7 @@ def _train(
     loader: Any = None  # the iterator over the parts of the workers, started in the loop below
     timed = 0
     waited = spent = 0.0  # seconds for the data and for the whole steps, since the last checkpoint
+    first, held, whole = step, 0.0, 0.0  # of the steps that `WAIT_STEPS` names
     ahead: dict[tuple[int, int], Future[tuple[Any, Any]]] = {}
 
     def next_part(at: int, start: int) -> tuple[Any, Any]:
@@ -649,7 +654,7 @@ def _train(
                     )
                 )  # fmt: skip
             while step < end:
-                began = time.perf_counter()
+                began, had = time.perf_counter(), waited
                 epoch, picked, mine = rows_of(step)
                 if uneven:  # every process knows the whole step: no exchange needed
                     step_labels = (
@@ -765,8 +770,13 @@ def _train(
                 optimizer.zero_grad()
                 step += 1
                 attempt.step = step
-                spent += time.perf_counter() - began
+                took = time.perf_counter() - began
+                spent += took
                 timed += 1
+                if step - first in WAIT_STEPS:
+                    held, whole = held + waited - had, whole + took
+                    if step - first == WAIT_STEPS[-1] and held >= WAIT_SHARE * whole:
+                        say(_waits(held / whole, recipe, workers, custom, features is not None))
                 if lines is not None:
                     lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
                     lines.flush()
@@ -882,6 +892,7 @@ def _train(
             selected,
             groups,
             None if early is None else {"step": step, "of": total, "reason": early},
+            used_modules,
         )
         if sampled_as is not None:
             (folder / GENERATION).write_bytes(sampled_as)
@@ -1640,7 +1651,8 @@ def _model(
     if source.suffix in (".json", ".yaml", ".yml") and source.is_file():
         content = source.read_bytes()  # read once: the blob is of the graph that is built
         blob = git_blob(content)
-        document = load_document(parse_raw(content, source))
+        given = load_document(parse_raw(content, source))
+        document, _ = expand(given)  # before the check: a module may name code too
         risky = [] if trust_code else untrusted_types(document)
         if risky:
             raise UntrustedCodeError(
@@ -1648,6 +1660,8 @@ def _model(
                 "Review the file, then train with trust_code=True"
             )
         model = GraphModel(document)
+        used = {name: spec.source for name, spec in given.nodes.items() if is_module(spec)}
+        object.__setattr__(model, "used_modules", used)  # a plain attribute, as init_drawn
     else:
         from tysirai.api import load
 
@@ -1660,9 +1674,9 @@ def _model(
     if recipe.objective is not None:
         # refused before the weights are drawn. The saved model holds only the nodes that a public
         # output needs: without this check, the trained network could be left out of it
-        used = set[str]().union(*_parts(model, recipe.objective))
-        used |= {ref.partition(":")[0] for ref in recipe.read_outputs}
-        if lost := sorted(used - set(model.executor.order)):
+        needed = set[str]().union(*_parts(model, recipe.objective))
+        needed |= {ref.partition(":")[0] for ref in recipe.read_outputs}
+        if lost := sorted(needed - set(model.executor.order)):
             raise TrainingError(
                 f"objective: no output of the graph needs the nodes {lost}, so the saved model "
                 "would not have them; add objective.output and objective.restore to its outputs"
@@ -2116,6 +2130,28 @@ def limited_rows(recipe: Recipe, rows: int) -> list[int] | None:
     return sorted(random.Random(0).sample(range(rows), limit))
 
 
+WAIT_STEPS = range(11, 61)
+"""The steps of a start whose wait for the data is measured. The first ones are slower: the
+workers start, and the GPU prepares its kernels."""
+WAIT_SHARE = 0.2
+"""The part of these steps from which the wait is a warning (measured in #1102)."""
+
+
+def _waits(share: float, recipe: Recipe, workers: int, custom: bool, cached: bool) -> str:
+    """The warning that the model waits for its data, with what can help in this run."""
+    helps = ["smaller files of the images or arrays", "a faster disk"]
+    if custom:
+        helps.insert(0, "a faster transform of the dataset")
+    elif not cached:
+        helps.insert(0, f"more than {workers} --workers" if workers else "--workers 4")
+        if recipe.freeze:
+            helps.append("the feature cache of the frozen nodes (freeze_cache)")
+    return (
+        f"warning: the model waits for its data for {share:.0%} of the time of a step; "
+        f"what can help: {', '.join(helps)}"
+    )
+
+
 def _when(record: dict[str, Any], recipe: Recipe) -> str:
     """The name of a validation in the messages."""
     step = "" if recipe.validate_every is None else f", step {record['step']}"
@@ -2519,14 +2555,34 @@ def _optimizer(
 
 def _lr_factor(recipe: Recipe, total: int) -> Callable[[int], float]:
     """Factor of the learning rate at a step: linear warmup, then constant, cosine or linear
-    decay to zero at the last step (`total`)."""
+    decay to zero at the last step (`total`), or the values of MultiStepLR, of
+    CosineAnnealingWarmRestarts (restarts) and of OneCycleLR with the defaults of torch."""
     warmup, name = recipe.schedule.warmup_steps, recipe.schedule.name
+    milestones, drop = recipe.schedule.milestones or [], recipe.schedule.factor or 1.0
+    parts = 1 + (recipe.schedule.restarts or 0)
+    if parts > max(1, total - warmup):
+        raise TrainingError(
+            f"schedule.restarts: {parts} parts do not fit in {total - warmup} steps"
+        )
+
+    def cosine(start: float, end: float, done: float) -> float:
+        return end + (start - end) / 2 * (1 + math.cos(math.pi * done))
 
     def factor(step: int) -> float:
         if step < warmup:
             return (step + 1) / warmup
         if name == "constant":
             return 1.0
+        if name == "step":
+            return float(drop ** bisect.bisect_right(milestones, step))
+        if name == "one_cycle":  # from 1/25 up to 1 in 30% of the steps, then down to 1/250,000
+            top = 0.3 * total - 1
+            if step <= top:
+                return cosine(1 / 25, 1, step / top)
+            return cosine(1, 1 / 250_000, (step - top) / (total - 1 - top))
+        if parts > 1:  # whole numbers, so that a part starts exactly at the full rate
+            span = total - warmup
+            return cosine(1, 0, (step - warmup) * parts % span / span)
         done = (step - warmup) / max(1, total - warmup)
         return 0.5 * (1 + math.cos(math.pi * done)) if name == "cosine" else max(0.0, 1 - done)
 
@@ -2721,6 +2777,7 @@ def _finish(
     selected: dict[str, Any] | None = None,
     groups: list[dict[str, Any]] | None = None,
     early: dict[str, Any] | None = None,
+    used_modules: dict[str, str] | None = None,
 ) -> Path:
     """Save the trained model (as a plain graph model) and the record of the run."""
     from tysirai import __version__
@@ -2763,6 +2820,8 @@ def _finish(
         record["classes"] = json.loads(balanced.read_text(encoding="utf-8"))
     if blob:
         record["graph_blob"] = blob
+    if used_modules:
+        record["modules"] = used_modules
     ids = out / "ids.json"
     if ids.is_file() and (hashes := json.loads(ids.read_text(encoding="utf-8"))):
         record["ids"] = hashes

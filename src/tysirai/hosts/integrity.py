@@ -31,6 +31,17 @@ __all__ = [
 
 HOST_MANIFEST = "manifest.json"
 """File name reserved by the hosts for the record of a version; never part of an item."""
+DRAFT_NAME = "tysirai_card.draft.yaml"
+"""The unfinished card of a saved model of another library."""
+
+
+def refuse_draft(files: Collection[str]) -> None:
+    """Refuse to publish `files` when one of them is a draft card."""
+    if any(rel.rsplit("/", 1)[-1].casefold() == DRAFT_NAME for rel in files):
+        raise ValueError(
+            f"the folder has a draft card, {DRAFT_NAME}: complete it and rename it to "
+            "tysirai_card.yaml before you publish"
+        )
 
 
 def sha256_file(path: str | Path) -> str:

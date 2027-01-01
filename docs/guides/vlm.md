@@ -29,6 +29,24 @@ pip install "tysirai[vlm]"
 }
 ```
 
+### 1.1 By the name of the repository
+
+A vision-language model that `transformers` supports also loads by its name, without a graph of your
+own. It answers one question for each image:
+
+```python
+import tysirai
+
+name = "HuggingFaceTB/SmolVLM-256M-Instruct@d039ab0d4b9311b617e8ffec1d06c8464364aeb3"
+model = tysirai.load(name).to("cuda")
+out = model(images=[image], questions=["What is in the image?"])  # uint8 tensors (3, H, W)
+print(out["text"], out["cut"])
+```
+
+The dtype is that of the repository, and an answer has at most 128 tokens; `cut` marks an answer that
+reached them. A repository without a chat template needs a graph with its own `input_mode`. Such a
+model is saved without its weights only, and one from a local folder is not saved.
+
 ## 2. Nodes
 
 | Type | Inputs | Outputs | Arguments |
@@ -37,6 +55,7 @@ pip install "tysirai[vlm]"
 | `vlm.QuestionPrompt@1` | `images` as `vlm.ChatPrompt`, `questions` [text], one per image | `chat` [chat] | `text` (optional instruction after each question), `system`, `name` |
 | `vlm.External@1` (kind `external`) | `chat` [chat] | `text` [text] | `model` (repository id), `revision` (full commit SHA), `engine` (`transformers`), `max_new_tokens` (32), `dtype` (`float32`, `bfloat16`, `float16`; default `float32`), `padding_side` (`left`), `input_mode` (`chat`, `prompt`, `image_only`; default `chat`), `stop_strings` (optional), `max_batch` (optional), `device_map` (optional: `auto`, `balanced`, `balanced_low_0`, `sequential`) |
 | `vlm.External@2` (kind `external`) | as `vlm.External@1` | `text` [text], `cut (B)` bool [text.cut] | as `vlm.External@1` |
+| `vlm.External@3` (kind `external`) | as `vlm.External@1` | as `vlm.External@2` | as `vlm.External@1`, with `source` (`host`, `repository`, `commit`, and `files` with their SHA-256) in place of `model` and `revision` |
 | `vlm.YesNoScore@1` (kind `external`) | `images (B, C, H, W)`, or a list of images of different sizes | `probs (B, K)` [multilabel.probs] | `model`, `revision`, `dtype`, `max_batch`, `device_map` (as `vlm.External`), `questions` (one per class), `image_size` (optional square side), `system` (optional system message) |
 | `vlm.ChoiceScore@1` (kind `external`) | `images` as `vlm.YesNoScore` | `probs (B, K)` [cls.probs] | as `vlm.YesNoScore`, with `question` (holds `{options}` once) and `choices` (the class names, 2 to 26) in place of `questions` |
 | `vlm.YesNoScore@2`, `vlm.ChoiceScore@2` (kind `external`) | as `@1` | `probs` as `@1`, `mass` [answer.mass] and `first` [answer.first], both `(B, K)` for yes/no and `(B)` for a choice | as `@1` |
@@ -50,6 +69,7 @@ pip install "tysirai[vlm]"
     - `max_batch` splits a batch into chunks of at most that many conversations, in order. It bounds the memory; since the composition of a batch can change the numerics, it is part of the graph.
     - `device_map` places the model over all visible GPUs with `transformers` (through `accelerate`), for a model too large for one GPU; the device the graph was moved to is then ignored, and the model is never moved. Left out, nothing changes: the graph and its hash stay the same.
     - A pre-quantized repository, such as `Qwen/Qwen3-VL-32B-Instruct-FP8`, loads quantized, as its configuration at the pinned commit says; `dtype` is then the dtype of the layers left unquantized.
+    - `vlm.External@3` is `vlm.External@2` with the files fetched by TysirAI: the SHA-256 of the weights, the tokenizer and the chat template are in the graph, and a changed file is refused. It refuses a processor that pads a batch on another side than `padding_side`, since its answers in a batch would be wrong. `tysirai.load` of a repository makes this node (Section 1.1).
 3. The weights are loaded on the first call, on the device the graph was moved to. They are not part of the graph's state dict: the repository and the commit identify them. Complexity reports still count their parameters and bytes.
 4. `str.WordParser` turns an answer into one word:
     - `strip`: the answer without the surrounding white space; the protocol's normalization does the rest.

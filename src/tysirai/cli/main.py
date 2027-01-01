@@ -340,6 +340,35 @@ def models_get(
     console.print(f"folder: {escape(result['folder'])}")
 
 
+@models_app.command("save")
+def models_save(
+    name: Annotated[
+        str, typer.Argument(help="Model name, also of transformers or timm, or an address.")
+    ],
+    folder: Annotated[Path, typer.Argument(help="New or empty folder.")],
+    full: Annotated[
+        bool,
+        typer.Option(
+            "--full",
+            help="Put the weights into the folder, so it loads without network (default: a model "
+            "of another library keeps them in its repository).",
+        ),
+    ] = False,
+    task: Annotated[
+        str | None,
+        typer.Option(help="For a model of another library: classification or features."),
+    ] = None,
+) -> None:
+    """Save a model as a TysirAI folder. A model of another library also gets a draft card."""
+    try:
+        result = service.models_save(name, folder, full=full, task=task)
+    except ServiceError as exc:
+        _fail(exc)
+    _warn(result["warnings"])
+    console.print(f"saved: {escape(result['name'])}")
+    console.print(f"folder: {escape(result['folder'])}")
+
+
 @models_app.command("rebuild")
 def models_rebuild(
     name: Annotated[str, typer.Argument(help="Rebuild model name, e.g. tysirai/X-STR@v1.")],
@@ -1227,6 +1256,10 @@ def sample_command(
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
+    backend: Annotated[
+        str | None,
+        typer.Option(help="Build of the model: torch, onnx, ... (default: the one of its card)."),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Draw samples from a generative model, one seed per sample."""
@@ -1235,7 +1268,7 @@ def sample_command(
         result = service.sample(
             name, out, n=n, first_seed=first_seed, solver=solver, steps=steps,
             batch_size=batch_size, device=device, resume=resume, shard=_shard(shard),
-            trust_code=trust_code, progress=say, precision=precision,
+            trust_code=trust_code, progress=say, precision=precision, backend=backend,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)

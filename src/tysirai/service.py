@@ -610,6 +610,25 @@ def models_get(name: str, *, backend: str | None = None) -> dict[str, Any]:
     return {**record, "warnings": caught}
 
 
+def models_save(
+    name: str, folder: Path, *, full: bool = False, task: str | None = None
+) -> dict[str, Any]:
+    """Save a model into the new or empty `folder` (`GraphModel.save_pretrained`): `folder`, `name`
+    (with its version or commit), `full` and `warnings`. `task` as for `tysirai.load`."""
+    from tysirai.api import load
+    from tysirai.hosts import HostError, IntegrityError
+    from tysirai.hosts.names import RefError
+
+    if folder.exists() and (not folder.is_dir() or any(folder.iterdir())):
+        raise UsageError(f"{folder} is not an empty folder")
+    caught: list[str] = []
+    failed = (HostError, IntegrityError, OSError, RuntimeError, ValueError)
+    with _raised(usage=(RefError,), failed=failed), _warnings(caught):
+        model = load(name, task=task)
+        model.save_pretrained(folder, full=full)
+    return {"folder": str(folder), "name": model.loaded_from, "full": full, "warnings": caught}
+
+
 def models_rebuild(name: str, originals: Sequence[Path], *, trust_code: bool = False) -> str:
     """Make the weights of a rebuild model from its original files, into the local cache;
     returns the folder."""
@@ -654,7 +673,7 @@ def models_check(
         ValueError,
     )
     with _raised(usage=(RefError,), failed=failed), _warnings(caught):
-        if COMMIT.fullmatch(name.rpartition("@")[2]):  # name can also be a plain folder
+        if COMMIT.fullmatch(name.rpartition("@")[2]) and not Path(name).is_dir():
             raise FidelityError(f"{name}: a model of another library has no fidelity set")
         card, report = check_model(name, trust_code=trust_code, weights=weights, backend=backend)
     made = card.lineage.comparison
@@ -1653,6 +1672,7 @@ def sample(
     trust_code: bool = False,
     progress: Say = None,
     precision: str = "no",
+    backend: str | None = None,
 ) -> dict[str, Any]:
     """Draw `n` samples of a generative model into the folder `out` (`tysirai.sampling`)."""
     _check_device(device)
@@ -1665,7 +1685,7 @@ def sample(
         return draw(
             name, out, n=n, first_seed=first_seed, solver=solver, steps=steps,
             batch_size=batch_size, device=device, resume=resume, shard=shard,
-            trust_code=trust_code, progress=progress, precision=precision,
+            trust_code=trust_code, progress=progress, precision=precision, backend=backend,
         )  # fmt: skip
 
 

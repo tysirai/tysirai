@@ -50,6 +50,7 @@ if TYPE_CHECKING:
     from tysirai.catalog.cards import DatasetCard
     from tysirai.eval.protocol import Protocol
     from tysirai.models.cards import ModelCard
+    from tysirai.train.recipe import Schedule
 
 README_NAME = "README.md"
 TRAINING_NAME = "training.json"
@@ -430,6 +431,18 @@ def _repo_graph(ref: str) -> bool:
     return True
 
 
+def _schedule(schedule: Schedule) -> str:
+    """The schedule of a recipe in words."""
+    parts = [_code(schedule.name), f"{schedule.warmup_steps} warmup steps"]
+    if schedule.milestones:
+        parts.append(
+            f"times {schedule.factor:g} at the steps {', '.join(map(str, schedule.milestones))}"
+        )
+    if schedule.restarts:
+        parts.append(f"{schedule.restarts} restarts")
+    return ", ".join(parts)
+
+
 def training_section(record: dict[str, Any], card: ModelCard) -> str:
     """The Training section of a README from a training record (`TRAINING_SCHEMA`): the recipe
     as it was run, the code commit, the hardware and the final loss, or for a `probe/1` recipe
@@ -498,7 +511,7 @@ def training_section(record: dict[str, Any], card: ModelCard) -> str:
         ("Targets", targets),
         ("Loss", _code(recipe.objective.type if recipe.objective else recipe.kind)),
         ("Optimizer", f"{_code(o.name)}: {used}"),
-        ("Schedule", f"{_code(recipe.schedule.name)}, {recipe.schedule.warmup_steps} warmup steps"),
+        ("Schedule", _schedule(recipe.schedule)),
         ("Steps", f"{length}, batch {recipe.batch_size}"),
         ("Gradient clipping", str(recipe.grad_clip) if recipe.grad_clip else "none"),
         ("Precision", "float32" if recipe.precision == "no" else _code(recipe.precision)),

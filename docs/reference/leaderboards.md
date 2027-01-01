@@ -127,7 +127,7 @@ build fails, the skipped runs are listed with the reasons.
 are null for a row that is not ranked, items 15 and 16), `model`, `version`, `models` (only for a row of several models: the model of each protocol), `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
 version that made the run), `made_with` (what the runs were made with, below), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
-`datasets` (per dataset: `n`, each metric, and the groups the run scored: `mae_by_group`, `mae_by_layer`), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
+`datasets` (per dataset: `n`, each metric, and the groups the run scored: `mae_by_group`, `mae_by_layer`, `groups_by`), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
 FLOPs and the counter that measured them), and from the model card: `task`, `type` (the model
 type facet of the card, for example `specialized` or `vlm`), `paper`, `arxiv`,
 `year`, `code` and `licenses`. `arxiv` and `year` are read from the free-text `paper` of the
@@ -241,7 +241,9 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    and the AUROCs are computed again on each resample (a drawn image counts as many times as it
    is drawn). An image without a prediction from a model takes the worst scores for its labels (item 15), so
    every row is resampled on the same images. With several protocols the metric is computed
-   again on each dataset, and the means are weighted as the primary value.
+   again on each dataset, and the means are weighted as the primary value. The ECE and the Brier
+   score (`ece_mean`, `brier_<class>`) take the same path; they leave an image without a
+   prediction out.
 10. **VQA metrics.** `exact_match` and `token_recall` are means over the questions: the
    per-sample value is the score of each question (1 or 0 for `exact_match`). For the `_closed`
    and `_open` parts, a question of the other part has no value and is left out, as a sample
@@ -252,11 +254,12 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    so the rows pair the same questions; set `data_variant` when copies of several variants
    exist.
 11. **Single-label metrics.** On a protocol with a `multiclass` section, a board ranks by
-   `accuracy`, `balanced_accuracy`, `auroc` or `quadratic_kappa`. Balanced accuracy, AUROC and
-   kappa are not means of per-sample values (kappa takes the draws as sample weights), so the samples are resampled as the images of item 9, with the same draws
-   for every row, and the metric is computed again on each resample; accuracy takes the same
-   path. A class without a drawn sample has no recall, as a class that is not a label of the
-   dataset. A sample without a prediction is filled as item 15 says (a wrong class, or the
+   `accuracy`, `balanced_accuracy`, `f1_macro`, `auroc`, `quadratic_kappa`, `ece`,
+   `brier`, `aurc`, `augrc`, `accuracy@cov<N>` or `coverage@err<N>`. Most of them are not means of per-sample values (kappa takes the draws as sample weights), so the samples are resampled as the images of item 9, with the same draws
+   for every row, and the metric is computed again on each resample; accuracy and the Brier score
+   take the same path. A class without a drawn sample has no recall, as a class that is not a label of the
+   dataset, and a class that is neither a drawn label nor an answer has no F1. A sample that the
+   prefix dropped (`not_found: drop`) is not scored, drawn or counted in `coverage`, as in the run. A sample without a prediction is filled as item 15 says (a wrong class, or the
    worst answer for AUROC and kappa), so every row is resampled on the same samples. With more than
    two classes, the AUROC of a resample is the mean over the classes it can score (a class
    without a drawn sample, or with only its own samples, has none); with two classes it is the
@@ -264,8 +267,7 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    AUROC with two classes) stops the build, as for AP and multi-label AUROC: the dataset is too
    small for the bootstrap. As for VQA, every run
    must have read the same data (card, variant and files), since the sample ids of a parquet
-   variant are row positions. `f1_macro` does not rank a board yet. A single-label board has one
-   protocol.
+   variant are row positions. A single-label board has one protocol.
 12. **Clusters.** When the card of an averaged dataset names a `cluster` (several images of one
    patient, several questions of one image), or a `clusters.tsv` beside it lists one
    ([dataset cards](dataset-cards.md), Section 8), the bootstrap draws whole clusters of that dataset
@@ -363,7 +365,12 @@ snapshot tag, so a new snapshot appears without a change of code. Its tabs:
    and a link to the dataset card. On the age board, also the MAE by group of the test set,
    with a selector: the age groups (`mae_by_group` of the row) and each layer of
    `mae_by_layer` (gender, race), each cell with the images scored in the group. The view is
-   hidden when no row of the test set has groups.
+   hidden when no row of the test set has groups. On a single-label board (brain,
+   histopathology, retina), also a chart of the error on the 5%, 10%, ... 100% of the samples that
+   each model is surest of (`error_at_coverage` of the row), with a table of the values. The build
+   computes them from the stored predictions, so no model runs again; the chart is hidden for an
+   edition built before them. The first eight models of the board have a color each, the others
+   are grey.
 3. **Datasets**: the test sets of the protocol from `datasets` of `board.json`: name (a link
    to the card on Hugging Face), title, group, split, samples, whether it is averaged, paper,
    year, source, license, and whether the terms allow redistribution and commercial use.

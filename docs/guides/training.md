@@ -45,7 +45,7 @@ checkpoint_keep: 2                   # the newest ones and the best epoch; defau
    `cross_entropy` takes `label_smoothing`, from 0 (the default) to below 1, for example `{type: cross_entropy, logits: <node>:<port>, label_smoothing: 0.1}`: this part of each target is spread evenly over the K classes, the right one included, as in torch. The `loss` of `log.jsonl` is the smoothed one, so it is higher than without it and does not go to 0; the validation scores the true labels.
    `class_weight` gives rare classes more weight in `cross_entropy` and `bce` (Section 1.12).
    These five are the losses of a recipe; a generative model has an `objective` instead (Section 1.8). A model is a `torch.nn.Module`, so another loss (a focal loss, or one from your own package) is trained in a plain PyTorch loop and the model saved with `save_pretrained`; the [plugin template](https://github.com/tysirai/examples/tree/main/plugin) of the examples does this, with a node, a metric and a protocol of its own.
-4. `schedule`: `constant`, `cosine` or `linear` decay to zero at the last step, after `warmup_steps` of linear warmup.
+4. `schedule`: `constant`, `cosine` or `linear` decay to zero at the last step, after `warmup_steps` of linear warmup; also `step`, `one_cycle` and `cosine` with restarts (Section 1.13).
 5. `resize` is applied when the batch is made. Without it, the images of a batch must have the same size, unless the graph input accepts images of different sizes.
 6. `data.filter_targets: true` keeps only the samples whose label the CTC decoder can read: every character in its alphabet (case folded as the loss does), at most its `max_length` characters, and no more frames than the model gives (one per character, plus a blank between two equal characters). With `resize` the frames are measured on the first sample; without it, on each image size, which decodes every image. The clova STR training code filters on the first two. Without the filter, a label that cannot be aligned to the frames of the model stops the training.
 7. `adadelta` takes `rho` and `eps` (torch's defaults 0.9 and 1e-6; the clova STR models used 0.95 and 1e-8). `adam` and `adamw` take `betas` and `eps` (torch's defaults `[0.9, 0.999]` and 1e-8), for example `{name: adamw, lr: 1.0e-4, betas: [0.9, 0.99]}`; the other optimizers refuse `betas`. A run saved before `betas` existed keeps the values that it was trained with.
@@ -135,7 +135,7 @@ seeds: [42, 43, 44, 45, 46]
 4. **Epochs.** `epochs` replaces `steps` (one of the two): `epochs` times the number of full batches of the training rows. The schedule decays to zero at the last step.
 5. **Validation.** After every epoch, or as `validate_every` says (item 10), the validation rows are run without augmentation, and the argmax of `loss.logits` is scored against `target` with the binary metrics of the protocols ([protocols](../reference/protocols.md), Section 11): `accuracy`, `precision`, `recall`, `f1`, `specificity`. With more than two classes, `accuracy` and `f1_macro` (the mean F1 over the classes that are a label or a prediction). Both also give `balanced_accuracy`, the mean recall over the classes that are a label: with rare classes it says more than `accuracy` (Section 1.12). With an `l1` or `mse` loss, the values are scored with `mae`. With a `bce` loss (install the `cxr` extra, which brings scikit-learn: `pip install "tysirai[train,vision,cxr]"`), each class is scored with its AUROC (`auroc_0`, `auroc_1`, ... by class index, on the labels 0 and 1), and `auroc_mean` is their mean. A `ctc` loss has no validation. `select.metric` must fit the loss: `mae` for `l1` and `mse` (minimized unless `mode` is given), `auroc_mean` for `bce`, a class metric for `cross_entropy`; a metric that the validation of the model does not give (`f1_macro` with two classes, `f1` with more) stops the run at the first epoch.
 6. **Selection.** With `select`, the model saved in `model/` is the one of the epoch with the best value of `metric` (`mode: max` or `min`); a tie keeps the earlier epoch, and an epoch whose metric is undefined is never chosen. `train.json` names the selected epoch and step.
-7. **Test parts.** A `val` split that is the test part of a benchmark of the catalog, for example the `test` split of a card whose official benchmark tests on it, is refused, because `select` would choose the epoch on the test samples. So is a split that a protocol of the catalog scores, whatever its name: `valid` of COCO-Text is a test set of `str/benchmark@v1`. A split whose name starts with `test` is refused too, as some datasets have neither file. The rule cannot know which fold a model is for, so a fold of AgeDB or UTKFace that a cross-validation protocol tests on is refused as well, although it is a correct choice for the model of another fold. `data.val_on_test: true` allows all of these, and can be added to the recipe of a run that is resumed; the recipe, recorded in `recipe.json`, marks the run, and an evaluation on a split that chose the model has the `leak_check` `selected` ([evaluation](evaluation.md)). A probe recipe (section 7) has the same check and flag.
+7. **Test parts.** A `val` split that is the test part of a benchmark of the catalog, for example the `test` split of a card whose official benchmark tests on it, is refused, because `select` would choose the epoch on the test samples. So is a split that a protocol scores, of the catalog or of the card of the dataset, whatever its name: `valid` of COCO-Text is a test set of `str/benchmark@v1`. The `val` part of a split that is divided by `parts` is allowed, also when a protocol scores the whole split. A split whose name starts with `test` is refused too, as some datasets have neither file. The rule cannot know which fold a model is for, so a fold of AgeDB or UTKFace that a cross-validation protocol tests on is refused as well, although it is a correct choice for the model of another fold. `data.val_on_test: true` allows all of these, and can be added to the recipe of a run that is resumed; the recipe, recorded in `recipe.json`, marks the run, and an evaluation on a split that chose the model has the `leak_check` `selected` ([evaluation](evaluation.md)). A probe recipe (section 7) has the same check and flag.
 8. **Seeds.** With `seeds`, each seed runs as a recipe with that `seed` into its own folder `<out>/seed-<seed>/`. The seed fixes the order of the samples, the augmentation draws and the new weights. The order of an epoch is drawn with the seed `seed + epoch` by default, so consecutive seeds share most of their orders (seed 42 at epoch 1 reads the order of seed 43 at epoch 0); `order: pair` draws it from the pair (seed, epoch) instead, so each seed and epoch get their own order. The default stays `seed + epoch` so that the runs of older recipes are trained again in the same order.
 9. **Sensitive labels.** `media` can be a field that is made from a label, such as an image marked by the gender. When the label is sensitive, the recipe is refused, unless `allow_sensitive: [gender]` in `data` names it. `training.json` of the model then has it in `sensitive_inputs`. A target needs no permission. What is sensitive: [dataset cards](../reference/dataset-cards.md), Section 16.1. A probe has the same key.
 
@@ -289,7 +289,8 @@ A protocol with a `generation` section scores the samples ([Protocols](../refere
 ### 1.10 Worker processes for the images
 
 At each checkpoint the run says how long a step waited for its images, for example
-`data: 0.29 s of 0.50 s per step`. When this is a large part of the step, read them in processes:
+`data: 0.29 s of 0.50 s per step`. When the wait is a fifth or more of the time of the steps 11 to
+60, the run warns once, and names what can help. Mostly it is to read the images in processes:
 
 ```bash
 tysirai train recipe.yaml --out runs/x --workers 4
@@ -380,6 +381,21 @@ select: {metric: balanced_accuracy}   # with either one
 
 A recipe without these fields trains as before. Tests: `tests/unit/test_class_balance.py`.
 
+### 1.13 Schedules with steps, one cycle and restarts
+
+```yaml
+schedule: {name: step, milestones: [3000, 6000], factor: 0.1, warmup_steps: 500}
+# or
+schedule: {name: one_cycle}
+# or
+schedule: {name: cosine, restarts: 3, warmup_steps: 500}
+```
+
+1. **`step`.** The rate is multiplied by `factor` (default 0.1) at each step of `milestones`, as in `MultiStepLR` of PyTorch. The steps are those of the run, warmup included. A milestone after the last step has no effect.
+2. **`one_cycle`.** The rate rises from `lr / 25` to `lr` in the first 30% of the steps and falls to `lr / 250000` at the last one, both with a cosine: the defaults of `OneCycleLR`. Only the rate changes: the momentum (or the first beta of Adam) stays that of the recipe, as with `cycle_momentum=False`. It takes no `warmup_steps`.
+3. **`cosine` with `restarts`.** The steps after the warmup are divided into `restarts + 1` equal parts; in each the rate falls from `lr` towards zero, and the next one starts again at `lr`, as in `CosineAnnealingWarmRestarts`.
+4. **Resume.** The rate depends only on the step and the length of the recipe, so a run that was stopped and continued gives the same weights. A field of another schedule is an error.
+
 ## 2. Output folder
 
 | File | Content |
@@ -390,7 +406,7 @@ A recipe without these fields trains as before. Tests: `tests/unit/test_class_ba
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
 | `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several; with `ema`, the averaged weights), read with `weights_only=True`. All of them stay, unless the recipe has `checkpoint_keep` (Section 3) |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model`. With an `objective`, also `generation.json` (Section 1.8) |
-| `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the thread settings (`threads`, Section 3), the code (`code`: git commit and `dirty`, `null` for a wheel), the packages outside TysirAI that gave a node (`plugins`, as in [`run.json`](evaluation.md), read when the last attempt started) and `attempts`: the start time, the code and the end of each attempt, with the type of an error and not its text; for a graph file, its git blob id (`graph_blob`) |
+| `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the thread settings (`threads`, Section 3), the code (`code`: git commit and `dirty`, `null` for a wheel), the packages outside TysirAI that gave a node (`plugins`, as in [`run.json`](evaluation.md), read when the last attempt started) and `attempts`: the start time, the code and the end of each attempt, with the type of an error and not its text; for a graph file, its git blob id (`graph_blob`) and, if it uses [modules](../reference/graph-format.md), the source of each module node (`modules`) |
 | `attempts.jsonl` | two lines per attempt: its start (`started`, `code`) and its end (`finished`, `state`, `from_step`, `step`). `state` is `done`, `stopped` (`--stop-after`), `cancelled` (Ctrl+C, SIGTERM, SIGHUP) or `failed`, with `error`: the type, the first line and the category of the exception (Section 3.3). An attempt without an end was killed (out of memory, power loss). `--resume` prints how the last attempt ended |
 | `error.txt` | the traceback of each failed attempt; it can hold local paths, so do not publish it |
 | `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |

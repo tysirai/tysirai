@@ -55,6 +55,7 @@ from tysirai.hosts.integrity import (
     chosen,
     commit_folder,
     manifest,
+    refuse_draft,
     remove_damaged,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
@@ -179,6 +180,7 @@ class FilesystemHost:
         if not folder.is_dir():
             raise NotFoundError(f"{folder} is not a folder")
         files = manifest(folder)
+        refuse_draft(files)
         if not files:
             raise ValueError(f"{folder} has no files to publish")
         if MANIFEST in files:

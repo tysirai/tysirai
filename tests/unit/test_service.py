@@ -9,12 +9,15 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
+from typer.testing import CliRunner
 
 from tysirai import service
 from tysirai.catalog.names import Names
 from tysirai.catalog.scanner import Registry
+from tysirai.cli.main import app
 from tysirai.eval.protocol import dataset_protocols, load_protocol
 from tysirai.service import ServiceError, UsageError
 
@@ -363,3 +366,26 @@ def test_a_graph_runs_on_an_image(tmp_path: Path) -> None:
         service.run_image({**graph, "inputs": {"x": "text"}}, tmp_path / "a.png")
     with pytest.raises(service.ServiceError):
         service.run_image(graph, tmp_path / "missing.png")
+
+
+def test_sampling_takes_the_build_of_a_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai import api
+    from tysirai.sampling import sample
+
+    asked: list[Any] = []
+
+    def load(name: str, *, backend: str | None = None, **_: Any) -> Any:
+        asked.append(backend)
+        raise ValueError("it has no build")
+
+    monkeypatch.setattr(api, "load", load)
+    with pytest.raises(service.UsageError, match="no build"):
+        service.sample("lab/toy@v1", tmp_path / "out", n=1, device="cpu", backend="onnx")
+    command = ["sample", "lab/toy@v1", "--out", str(tmp_path / "out"), "--n", "1"]
+    result = CliRunner().invoke(app, [*command, "--device", "cpu", "--backend", "torch"])
+    assert result.exit_code != 0 and asked == ["onnx", "torch"]
+    loaded: Any = object()
+    with pytest.raises(ValueError, match="when the model is loaded"):
+        sample(loaded, tmp_path / "out", n=1, device="cpu", backend="onnx")

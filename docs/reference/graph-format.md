@@ -358,8 +358,9 @@ A module is a part of a graph without weights, saved on this machine by the Desi
 ```
 
 1. The file is `<home>/modules/<name>/v<N>.json` (`TYSIRAI_HOME`, default `~/.tysirai`), schema `module/1`: `name`, `version`, `doc`, `settings` and `graph`, a `graph/1` document. A setting names one or more arguments (`"width": ["conv.out_channels", "norm.num_features"]`), and its default is their value in the graph.
-2. `tysirai validate`, `tysirai.build` and the Design tab inline the modules first: the nodes of `one` become `one__<node>`. Each use gets its own new weights. A saved model is the flat graph, so it does not need the module files.
+2. `tysirai validate`, `tysirai.build`, `tysirai train` and the Design tab inline the modules first: the nodes of `one` become `one__<node>`. Each use gets its own new weights. A saved model is the flat graph, so it does not need the module files.
 3. The outputs of a module may have no semantic tag; those of the whole graph need one.
 4. A module may use other modules and published components, but not itself.
 5. A version is never changed. A graph names the exact version; there is no `latest`.
-6. The trainer and the MCP server do not read modules. The Design tab gives the trainer the flat graph.
+6. A recipe names the nodes of a module by their new names: `loss.logits: one__conv:out`. `train.json` records the modules of the graph (`modules`), and the saved model is the flat graph.
+7. The MCP server and the linear probes do not read modules.

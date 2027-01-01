@@ -109,9 +109,9 @@ def load(
     is loaded. The `file://` address of a checkpoint of `tysirai train`
     (`<out>/checkpoints/step-<N>`) gives the model at that step.
 
-    `task` is for a model of another library that can do more than one thing: `classification`
-    or `features` (the encoder of a classifier). Without it, the settings of the model decide.
-    No code of its repository is run.
+    `task` is for a model of another library that can do more than one thing: `classification`,
+    `features` (the encoder of a classifier) or `generation` (a vision-language model).
+    Without it, the settings of the model decide. No code of its repository is run.
     """
     if (found := find_outside(name, hosts, task=task, stacklevel=3)) is not None:
         if overrides or backend is not None:
@@ -175,6 +175,10 @@ class OutsideModel:
         """The weights and the settings, as `model.provenance` of a repository has them."""
         return {rel: d for rel, d in self.about.sha256.items() if (self.folder / rel).is_file()}
 
+    @property
+    def texts(self) -> dict[str, str]:
+        return {rel: self.about.sha256[rel] for rel in settings_files(self.about)}
+
 
 def find_outside(
     name: str,
@@ -195,8 +199,8 @@ def find_outside(
             return None
         sizes = {p.name: p.stat().st_size for p in folder.iterdir() if p.is_file()}
         about = Outside("folder", folder.name, "", sizes)
-        settings_files(about)  # refuses a folder without safe weights
-        digests = {rel: sha256_file(folder / rel) for rel in weight_files(about, folder)}
+        read = [*settings_files(about), *weight_files(about, folder)]  # refuses pickle weights
+        digests = {rel: sha256_file(folder / rel) for rel in read}
         return OutsideModel(folder, replace(about, sha256=digests), f"file://{folder}")
     commit = ref.version if COMMIT.fullmatch(ref.version or "") else None
     if ref.version is not None and commit is None:
@@ -217,7 +221,12 @@ def find_outside(
         except (NotFoundError, IntegrityError):
             pass
 
-    def check(settings: Path) -> None:
+    def check(settings: Path, found: Outside) -> None:
+        if resolver.served(org := found.repo.partition("/")[0], stores):  # a renamed repository
+            raise RefError(
+                f"{name} is now {found.repo}, and {org} is an organization of a host of TysirAI, "
+                "whose models are only looked for there"
+            )
         if not is_outside(settings):
             raise OutsideError(
                 f"{name}: its config.json is not one of transformers or timm; for a model of "
@@ -250,10 +259,12 @@ def _load_outside(found: OutsideModel, task: str | None) -> GraphModel:
     if not local:
         source |= {"repository": about.repo, "commit": about.commit}
     try:
-        model = load_outside(found.folder, source, task, inside=local)
+        model = load_outside(found.folder, source, task, inside=local, texts=found.texts)
     except OutsideModelError as exc:
         raise OutsideModelError(f"{found.name}: {exc}") from exc
     model.loaded_from = found.name
+    model.outside = {k: source.get(k) for k in ("host", "repository", "commit")}
+    model.outside["license"] = about.license
     if not local:
         model.provenance = {
             "name": found.name,

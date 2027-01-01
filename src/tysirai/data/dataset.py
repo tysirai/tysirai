@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import random
 import re
@@ -29,7 +30,7 @@ from typing import TYPE_CHECKING, Any, Literal
 import numpy as np
 
 from tysirai.catalog.benchmarks import benchmarks_on
-from tysirai.catalog.cards import DatasetCard
+from tysirai.catalog.cards import CARD_FILE, CardError, DatasetCard
 from tysirai.catalog.folds import FoldRule, divide, one_group, write_benchmark
 from tysirai.catalog.names import load_names
 from tysirai.catalog.protocols import (
@@ -107,8 +108,13 @@ class Split:
         steps: tuple[_Step, ...] = (),
         form: Format | None = None,
         epoch: int = 0,
+        home: Path | None = None,
+        short: str | None = None,
     ) -> None:
-        self._data, self.card, self.name = data, card, name
+        self._data, self._card, self.name = data, card, name
+        self._home, self._short = home, short
+        """The folder of the card, and the SHA-256 of the whole card when `_card` is without its
+        lists (in a worker)."""
         self.changed = changed
         """Whether samples were chosen or labels changed: the scores of a protocol are never of
         such a split."""
@@ -117,9 +123,25 @@ class Split:
     def _with(self, data: Any = None, **change: Any) -> Split:
         about: dict[str, Any] = {
             "test": self._test, "changed": self.changed, "steps": self._steps,
-            "form": self._form, "epoch": self._epoch,
+            "form": self._form, "epoch": self._epoch, "home": self._home, "short": self._short,
         }  # fmt: skip
-        return Split(self._data if data is None else data, self.card, self.name, **about | change)
+        return Split(self._data if data is None else data, self._card, self.name, **about | change)
+
+    def __getstate__(self) -> dict[str, Any]:
+        """For a worker process: a card can list 500,000 files, and reading a sample needs none."""
+        if self._short or self._home is None or not (self._home / CARD_FILE).is_file():
+            return self.__dict__
+        return self.__dict__ | {"_card": self._card.without_lists(), "_short": _sha(self._card)}
+
+    @property
+    def card(self) -> DatasetCard:
+        """The card of the dataset."""
+        if self._short and self._home is not None:
+            card = DatasetCard.load(self._home)
+            if _sha(card) != self._short:
+                raise CardError(["the card changed after the split was opened"], str(self._home))
+            self._card, self._short = card, None
+        return self._card
 
     # what it is
 
@@ -128,7 +150,7 @@ class Split:
 
     def __repr__(self) -> str:
         more = ", changed" if self.changed else ""
-        ref = f"{self.card.name}@{self.card.version}"
+        ref = f"{self._card.name}@{self._card.version}"
         return f"Split({ref} {self.name}, {len(self):,} samples, {self.fields}{more})"
 
     @property
@@ -179,15 +201,16 @@ class Split:
         try:
             row: Row = self._data[i]
         except Exception as exc:
-            raise_named(exc, self._data, [i], Place.of(self.card, self.name))
+            raise_named(exc, self._data, [i], Place.of(self._card, self.name))
         return row
 
     def _read(self, row: Row) -> Row:
-        for step in self._steps:
+        for i, step in enumerate(self._steps, 1):
             if step.seed is None:
                 row = step.function(row)
             else:
-                row = _augmented(step, row, self.card, self._epoch)
+                tensors = self._form == "torch" and i == len(self._steps)
+                row = _augmented(step, row, self._card, self._epoch, tensors)
         return row if self._form is None else {k: _as(v, self._form) for k, v in row.items()}
 
     def batches(self, size: int) -> Iterator[dict[str, Any]]:
@@ -306,7 +329,7 @@ class Split:
         if _of_torchvision(transform) and (
             still := [
                 n for n in self.fields
-                if (layer := self.card.layers.get(n)) is not None
+                if (layer := self._card.layers.get(n)) is not None
                 and (
                     layer.level in ("pixel", "point", "voxel")
                     or any(word in layer.type for word in _IN_PLACE)
@@ -320,7 +343,7 @@ class Split:
         if (
             _of_torchvision(transform)
             and _removes_boxes(transform)
-            and (tied := _of_boxes(self.fields, self.card))
+            and (tied := _of_boxes(self.fields, self._card))
         ):
             raise ValueError(
                 f"augment: SanitizeBoundingBoxes removes boxes, but not their part of {tied}: "
@@ -376,11 +399,17 @@ def _seeded(*key: Any) -> Iterator[None]:
             np.random.set_state(arrays)
 
 
-def _augmented(step: _Step, row: Row, card: DatasetCard, epoch: int) -> Row:
+def _sha(card: DatasetCard) -> str:
+    """SHA-256 of a card with its lists of files, which its JSON can leave out."""
+    lists = [[key, v.files, v.splits] for key, v in card.variants.items()]
+    return hashlib.sha256((card.model_dump_json() + json.dumps(lists)).encode()).hexdigest()
+
+
+def _augmented(step: _Step, row: Row, card: DatasetCard, epoch: int, tensors: bool) -> Row:
     with _seeded(step.seed, row[ID], epoch):
         if not _of_torchvision(step.function):
             return dict(step.function(row))
-        return row | _moved(step.function, row, card)
+        return row | _moved(step.function, row, card, tensors)
 
 
 def _removes_boxes(transform: Any) -> bool:
@@ -403,8 +432,9 @@ def _of_boxes(fields: Iterable[str], card: DatasetCard) -> list[str]:
     ]  # fmt: skip
 
 
-def _moved(transform: Callable[..., Any], row: Row, card: DatasetCard) -> Row:
-    """The images and the boxes of a sample after one draw of a transform of torchvision."""
+def _moved(transform: Callable[..., Any], row: Row, card: DatasetCard, tensors: bool) -> Row:
+    """The images and the boxes of a sample after one draw of a transform of torchvision. With
+    `tensors`, the images stay `uint8` tensors `(C, H, W)`, the values of `with_format("torch")`."""
     import torch
     from PIL import Image
     from torchvision import tv_tensors
@@ -432,7 +462,9 @@ def _moved(transform: Callable[..., Any], row: Row, card: DatasetCard) -> Row:
     for k in images:
         if out[k].dtype != torch.uint8:
             raise ValueError("augment: the image is not uint8 any more: scaling is for the model")
-        made[k] = F.to_pil_image(out[k])
+        # a copy: a crop is a view, which would keep and send the whole image
+        plain = out[k].as_subclass(torch.Tensor)
+        made[k] = plain.to("cpu", copy=True) if tensors else F.to_pil_image(out[k])
     for k in boxes:
         single = bool(row[k]) and not isinstance(row[k][0], list | tuple)
         if len(out[k]) != len(given[k]):
@@ -550,7 +582,7 @@ class DatasetProtocol:
             name = tests[0]
         d = self.dataset
         data = load_set(self.source, name, d.registry)
-        return Split(data, d.card, f"{self.name} {name}", test=name in tests)
+        return Split(data, d.card, f"{self.name} {name}", test=name in tests, home=d.found.folder)
 
     @property
     def folds(self) -> list[Fold]:
@@ -639,7 +671,7 @@ class _CatalogProtocol(DatasetProtocol):
         entry = self.source.entry
         fields = [*entry["inputs"].values(), entry["target"], entry["target_std"]]
         split = self.dataset.split(name, list(dict.fromkeys(f for f in fields if f)))
-        return Split(split._data, split.card, f"{self.name} {name}", test=True)
+        return Split(split._data, split.card, f"{self.name} {name}", test=True, home=split._home)
 
     @property
     def folds(self) -> list[Fold]:
@@ -768,7 +800,7 @@ class Dataset:
         data, _ = _load_one(self.ref, name, needs, missing, self.registry, self._where, False)
         if fields is not None:
             data = data.select_columns([ID, *dict.fromkeys(fields)])
-        return Split(data, self.card, name, test=test)
+        return Split(data, self.card, name, test=test, home=self.found.folder)
 
     @property
     def _where(self) -> list[Path]:
@@ -795,7 +827,8 @@ class Dataset:
     def _official(self, parts: dict[str, str], fields: Sequence[str] | None, name: str) -> Split:
         """An official split that is a part of a fold: its test part may have any name."""
         split = self.split(name, fields)
-        return Split(split._data, split.card, name, test=split._test or name == parts.get("test"))
+        test = split._test or name == parts.get("test")
+        return Split(split._data, split.card, name, test=test, home=split._home)
 
     def make_folds(
         self,
