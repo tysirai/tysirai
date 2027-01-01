@@ -52,7 +52,7 @@ from tysirai.catalog.protocols import (
     row_ids,
     version_codes,
 )
-from tysirai.catalog.scanner import LISTED, Copy, Registry, verify_files, verify_split
+from tysirai.catalog.scanner import LISTED, Copy, Registry, damaged, verify_files, verify_split
 from tysirai.catalog.selection import Selection, split_name, whole_id
 from tysirai.catalog.tiers import Found, find_card
 from tysirai.data.broken import hides_names
@@ -267,6 +267,22 @@ def removal(sources: Iterable[SplitSource]) -> dict[str, Any]:
     return {"removed": {"version": listed.version, "samples": len(ids)}}
 
 
+def _changed_files(registry: Registry, card: DatasetCard, split: str) -> str:
+    """For an error: each copy of `card` with a changed file that `split` can use, one of the
+    split or of no split. A folder that is a good copy of another version, that is not there now,
+    or whose variant does not have the split is left out."""
+    text = ""
+    for copy in damaged([c for c in registry.copies.values() if c.name == card.name]):
+        if copy.version != card.version or copy.variant not in card.variants:
+            continue
+        splits = card.variants[copy.variant].splits
+        if split in splits and Path(copy.root).is_dir():
+            others = {rel for names in splits.values() for rel in names} - set(splits[split])
+            if used := [rel for rel in copy.changed if rel not in others]:
+                text += f"; {copy.root} has a changed {used[0]}"
+    return text
+
+
 def resolve_split(
     name: str,
     split: str,
@@ -348,8 +364,9 @@ def resolve_split(
     if not copies:
         source = card.acquire.source
         raise DataNotFoundError(
-            f"no local copy of {card.name}@{card.version} split {split!r}. Obtain the data "
-            f"({source}), then run: tysirai data scan FOLDER"
+            f"no local copy of {card.name}@{card.version} split {split!r}"
+            + _changed_files(registry, card, split)
+            + f". Obtain the data ({source}), then run: tysirai data scan FOLDER"
             + (
                 f"; or, to write it from the official files: tysirai data make "
                 f"{card.name}@{card.version} --from FOLDER --out NEW_FOLDER"

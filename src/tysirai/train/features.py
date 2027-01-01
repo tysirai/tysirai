@@ -289,7 +289,7 @@ def split_features(
 
 def _prefix(name: str) -> tuple[Any, Any]:
     """The protocol `name` and its prefix; only registered node types are built."""
-    from tysirai.eval.evaluator import load_prefix
+    from tysirai.eval.prefix import load_prefix
     from tysirai.eval.protocol import load_protocol
 
     protocol = load_protocol(name)
