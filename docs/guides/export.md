@@ -20,7 +20,7 @@ To build the network again in another framework by hand, `--to layers` writes [e
 A graph is more than a network: it resizes and normalizes the images before the network, and decodes its outputs after it (CTC or attention decoding to text, for example). The export takes the part in between, the one that runs as tensors from end to end:
 
 1. It starts at the input of the first node with weights. The nodes before it stay in Python, since they read images of any size.
-2. It ends at the tensors that the outputs are made from: from each output of the graph, it steps back over the nodes whose output is not a tensor. Tensors of the network that a later node reads are outputs too.
+2. It ends at the tensors that the outputs are made from: from each output of the graph, it steps back over the nodes that give something else than tensors (a decoder that gives a text and its scores), through every value that such a node reads. Tensors of the network that a later node reads are outputs too.
 3. The nodes after it stay in Python.
 
 `--start node:port` and `--end node:port` (repeatable) replace the values found. The first dimension of the input and of the outputs is the batch, of any size.

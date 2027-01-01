@@ -21,7 +21,7 @@ from tysirai.train.pairs import PairsRecipe
 from tysirai.train.probe import load_probe_recipe
 
 SOURCE = Path(tysirai.__file__).parent
-PEEKS = {"api.py", "service.py", "train/pairs.py", "train/probe.py"}
+PEEKS = {"service.py", "train/pairs.py", "train/probe.py"}
 """Files that read the kind of a file with `yaml.safe_load`; its reader then refuses the key."""
 
 
