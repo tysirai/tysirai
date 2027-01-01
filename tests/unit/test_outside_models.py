@@ -288,7 +288,7 @@ def test_the_names_that_are_not_a_model(hub: FakeHub) -> None:
     [
         ({"model_type": "bert"}, None, "preparation of the images is not known"),
         ({"model_type": "llama"}, "classification", "does not fit this model"),
-        ({"model_type": "smolvlm"}, None, "vision-language model"),
+        ({"model_type": "smolvlm"}, None, "no chat template"),
         ({"model_type": "own-net", "auto_map": {}}, None, "code of its repository"),
         ({"model_type": "vit", "quantization_config": {"bits": 4}}, None, "quantized"),
         ({"architecture": "no_net"}, None, "does not know"),

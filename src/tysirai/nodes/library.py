@@ -313,16 +313,9 @@ class _Library(Node):
         if self.net is not None:
             return self.net
         if self._loaded is None:
-            from tysirai.hosts.integrity import IntegrityError
-            from tysirai.hosts.outside import fetch_outside
+            from tysirai.hosts.outside import fetch_source
 
-            folder, found = fetch_outside(self.source["repository"], self.source["commit"])
-            for name, digest in self.source["files"].items():
-                if found.sha256.get(name) != digest:
-                    raise IntegrityError(
-                        f"{found.repo}@{found.commit}: {name} is not the file of this graph"
-                    )
-            self.take(folder)
+            self.take(fetch_source(self.source))
         loaded = self._loaded
         assert loaded is not None
         if next(loaded.parameters()).device != self.anchor.device:

@@ -25,7 +25,7 @@ import re
 import shutil
 import sys
 import uuid
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -48,6 +48,7 @@ __all__ = [
     "HuggingFaceRepositories",
     "OutsideError",
     "fetch_outside",
+    "fetch_source",
     "settings_files",
     "weight_files",
 ]
@@ -90,6 +91,18 @@ def fetch_outside(
         )
     folder = host.get(found, weights)
     return folder, host.find(found.repo, found.commit)  # as recorded, with every SHA-256
+
+
+def fetch_source(source: Mapping[str, Any]) -> Path:
+    """The folder with the files of the `source` of a node: `repository`, `commit` and `files`, each
+    path with its SHA-256. A file that is not the one of the graph is an error."""
+    folder, found = fetch_outside(source["repository"], source["commit"])
+    for name, digest in source["files"].items():
+        if found.sha256.get(name) != digest:
+            raise IntegrityError(
+                f"{found.repo}@{found.commit}: {name} is not the file of this graph"
+            )
+    return folder
 
 
 def settings_files(found: Outside) -> list[str]:

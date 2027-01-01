@@ -109,9 +109,9 @@ def load(
     is loaded. The `file://` address of a checkpoint of `tysirai train`
     (`<out>/checkpoints/step-<N>`) gives the model at that step.
 
-    `task` is for a model of another library that can do more than one thing: `classification`
-    or `features` (the encoder of a classifier). Without it, the settings of the model decide.
-    No code of its repository is run.
+    `task` is for a model of another library that can do more than one thing: `classification`,
+    `features` (the encoder of a classifier) or `generation` (a vision-language model).
+    Without it, the settings of the model decide. No code of its repository is run.
     """
     if (found := find_outside(name, hosts, task=task, stacklevel=3)) is not None:
         if overrides or backend is not None:
@@ -170,6 +170,10 @@ class OutsideModel:
     def files(self) -> dict[str, str]:
         return {rel: self.about.sha256[rel] for rel in weight_files(self.about, self.folder)}
 
+    @property
+    def texts(self) -> dict[str, str]:
+        return {rel: self.about.sha256[rel] for rel in settings_files(self.about)}
+
 
 def find_outside(
     name: str,
@@ -190,8 +194,8 @@ def find_outside(
             return None
         sizes = {p.name: p.stat().st_size for p in folder.iterdir() if p.is_file()}
         about = Outside("folder", folder.name, "", sizes)
-        settings_files(about)  # refuses a folder without safe weights
-        digests = {rel: sha256_file(folder / rel) for rel in weight_files(about, folder)}
+        read = [*settings_files(about), *weight_files(about, folder)]  # refuses pickle weights
+        digests = {rel: sha256_file(folder / rel) for rel in read}
         return OutsideModel(folder, replace(about, sha256=digests), f"file://{folder}")
     commit = ref.version if COMMIT.fullmatch(ref.version or "") else None
     if ref.version is not None and commit is None:
@@ -245,7 +249,7 @@ def _load_outside(found: OutsideModel, task: str | None) -> GraphModel:
     if not local:
         source |= {"repository": about.repo, "commit": about.commit}
     try:
-        model = load_outside(found.folder, source, task, inside=local)
+        model = load_outside(found.folder, source, task, inside=local, texts=found.texts)
     except OutsideModelError as exc:
         raise OutsideModelError(f"{found.name}: {exc}") from exc
     model.loaded_from = found.name

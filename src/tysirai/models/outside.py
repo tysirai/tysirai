@@ -51,10 +51,12 @@ def plan(folder: Path, task: str | None = None) -> tuple[str, str, dict[str, Any
     library = "timm" if "architecture" in settings else "transformers"
     task = _task(library, settings, task)
     if task == "generation":
-        raise OutsideModelError(
-            "a vision-language model is not loaded by its name yet; write a graph with "
-            "vlm.External@2 (https://tysirai.com/docs/guides/vlm/)"
-        )
+        if not _has_template(folder):
+            raise OutsideModelError(
+                "the repository has no chat template, so its prompt is not known: write a graph "
+                "with vlm.External@3 (https://tysirai.com/docs/guides/vlm/)"
+            )
+        return library, task, settings, {"type": "vlm.QuestionPrompt@1"}
     try:
         check_settings(library, settings)
     except ValueError as exc:
@@ -65,11 +67,19 @@ def plan(folder: Path, task: str | None = None) -> tuple[str, str, dict[str, Any
 
 
 def load_outside(
-    folder: Path, source: Mapping[str, Any], task: str | None = None, *, inside: bool = False
+    folder: Path,
+    source: Mapping[str, Any],
+    task: str | None = None,
+    *,
+    inside: bool = False,
+    texts: Mapping[str, str] | None = None,
 ) -> GraphModel:
     """The model in `folder`. `source` is what its network node records about where it comes from;
-    with `inside` the weights become weights of the graph."""
+    with `inside` the weights become weights of the graph. `texts` has the SHA-256 of the settings
+    files, which a vision-language model reads beside its weights."""
     library, task, settings, images = plan(folder, task)
+    if task == "generation":
+        return _generation(folder, source, settings, images, texts or {})
     args: dict[str, Any] = {"library": library, "settings": settings, "source": dict(source)}
     if task == "classification":
         return _built("cls.LibraryClassifier@1", args, images, folder, inside)
@@ -92,7 +102,7 @@ def write_draft(folder: Path, about: Mapping[str, Any]) -> Path:
 
     repo, license_ = about.get("repository"), about.get("license") or "unknown"
     source = json.loads((folder / CONFIG_NAME).read_text(encoding="utf-8"))["nodes"]["model"]
-    light = repo is not None and source["args"]["weights"] == "source"
+    light = repo is not None and source["args"].get("weights") != "inside"
     external = {"repository": repo, "revision": about.get("commit"), "license": license_}
     origin = f"{repo} at {about.get('commit')} ({about.get('host')})"
     card = make_card(
@@ -109,6 +119,61 @@ def write_draft(folder: Path, about: Mapping[str, Any]) -> Path:
     head += "# by `publish`.\n"
     path.write_text(head + card.to_yaml(), encoding="utf-8", newline="\n")
     return path
+
+
+ANSWER = 128
+"""Tokens of an answer at most; the output `cut` marks an answer that reached them."""
+
+
+def _has_template(folder: Path) -> bool:
+    if any((folder / name).is_file() for name in ("chat_template.json", "chat_template.jinja")):
+        return True
+    return any(
+        (folder / name).is_file() and "chat_template" in _read(folder / name)
+        for name in ("processor_config.json", "tokenizer_config.json")
+    )
+
+
+def _generation(
+    folder: Path,
+    source: Mapping[str, Any],
+    settings: Mapping[str, Any],
+    prompt: dict[str, Any],
+    texts: Mapping[str, str],
+) -> GraphModel:
+    """A vision-language model: one question for each image, answered by greedy decoding."""
+    from tysirai.nodes.library import MissingWeightsError
+    from tysirai.vlm.generate import DTYPES
+
+    text = settings.get("text_config")
+    given = [
+        c.get("dtype") or c.get("torch_dtype") for c in (settings, text) if isinstance(c, dict)
+    ]
+    made = GraphModel(
+        {
+            "schema": "graph/1",
+            "inputs": {"images": "image", "questions": "text"},
+            "nodes": {
+                "prompt": {"inputs": {"images": "images", "questions": "questions"}, **prompt},
+                "model": {
+                    "type": "vlm.External@3",
+                    "args": {
+                        "source": {**source, "files": {**texts, **source["files"]}},
+                        "dtype": next((d for d in given if d in DTYPES), "float32"),
+                        "max_new_tokens": ANSWER,
+                    },
+                    "inputs": {"chat": "prompt:chat"},
+                },
+            },
+            "outputs": {"text": "model:text", "cut": "model:cut"},
+        }
+    )
+    node: Any = made.executor.node("model")
+    try:
+        node.take(folder)
+    except (MissingWeightsError, ValueError) as exc:
+        raise OutsideModelError(str(exc)) from exc
+    return made.eval()
 
 
 class _Pooler(Exception):
