@@ -25,7 +25,7 @@ The network is built again from the file and the weights alone, and takes the pl
 | `python` | the nodes of the graph `before` and `after` the network |
 | `constants` | numbers of the network that are not in the weights file: up to 64 values in `values`, larger ones in `layers.safetensors` |
 | `operations` | Section 3, in the order in which they run |
-| `left_out` | operations that change nothing in evaluation mode, such as dropout, with their number. PyTorch writes a dropout in evaluation mode as `clone` |
+| `left_out` | operations that change nothing in evaluation mode, such as dropout, with their number. Some versions of PyTorch write a dropout in evaluation mode as `clone`, others leave it out themselves |
 | `check` | Section 1 |
 
 A size is a number, `batch`, or a multiple of it such as `26*batch`. When the network fixes the size of the batch, every size is a number.
