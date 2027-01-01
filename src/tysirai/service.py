@@ -1667,6 +1667,7 @@ def sample(
     trust_code: bool = False,
     progress: Say = None,
     precision: str = "no",
+    backend: str | None = None,
 ) -> dict[str, Any]:
     """Draw `n` samples of a generative model into the folder `out` (`tysirai.sampling`)."""
     _check_device(device)
@@ -1679,7 +1680,7 @@ def sample(
         return draw(
             name, out, n=n, first_seed=first_seed, solver=solver, steps=steps,
             batch_size=batch_size, device=device, resume=resume, shard=shard,
-            trust_code=trust_code, progress=progress, precision=precision,
+            trust_code=trust_code, progress=progress, precision=precision, backend=backend,
         )  # fmt: skip
 
 

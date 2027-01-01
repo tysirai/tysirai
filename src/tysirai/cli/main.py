@@ -1220,6 +1220,10 @@ def sample_command(
     trust_code: Annotated[
         bool, typer.Option("--trust-code", help="Allow code named by the graph.")
     ] = False,
+    backend: Annotated[
+        str | None,
+        typer.Option(help="Build of the model: torch, onnx, ... (default: the one of its card)."),
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Draw samples from a generative model, one seed per sample."""
@@ -1228,7 +1232,7 @@ def sample_command(
         result = service.sample(
             name, out, n=n, first_seed=first_seed, solver=solver, steps=steps,
             batch_size=batch_size, device=device, resume=resume, shard=_shard(shard),
-            trust_code=trust_code, progress=say, precision=precision,
+            trust_code=trust_code, progress=say, precision=precision, backend=backend,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)

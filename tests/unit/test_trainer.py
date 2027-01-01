@@ -320,6 +320,52 @@ def test_a_run_started_without_graph_blob_records_none(tmp_path: Path) -> None:
     assert "graph_blob" not in json.loads((out / "train.json").read_text(encoding="utf-8"))
 
 
+def _module_recipe(tmp_path: Path, node_type: str, **changes: Any) -> Recipe:
+    """A recipe whose graph has its network in the module `net` of the Design tab."""
+    from tysirai import modules
+    from tysirai.core.schema import GraphDocument
+
+    net = {**GRAPH["nodes"]["cols"], "type": node_type, "inputs": {"images": "x"}}
+    part = {"schema": "graph/1", "inputs": {"x": "image"}, "nodes": {"cols": net},
+            "outputs": {"logits": "cols:logits"}}  # fmt: skip
+    graph = GraphDocument.model_validate(part)
+    source = modules.write("net", graph, {"classes": ["cols.classes"]}, "").source
+    recipe = _recipe(tmp_path, loss={"type": "ctc", "logits": "body__cols:logits"}, **changes)
+    nodes = {
+        "body": {"type": "graph", "source": source, "args": {"classes": 3},
+                 "inputs": {"x": "images"}},
+        "decode": {**GRAPH["nodes"]["decode"], "inputs": {"logits": "body:logits"}},
+    }  # fmt: skip
+    (tmp_path / "graph.json").write_text(json.dumps({**GRAPH, "nodes": nodes}), encoding="utf-8")
+    return recipe
+
+
+def test_a_graph_with_a_module_is_trained(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai import modules
+
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    recipe = _module_recipe(tmp_path, "traintest.Columns@1", steps=12)
+    out = tmp_path / "run"
+    train(recipe, out, data=_data(), device="cpu", stop_after=5)
+    folder = train(recipe, out, data=_data(), device="cpu", resume=True)
+    record = json.loads((out / "train.json").read_text(encoding="utf-8"))
+    assert record["modules"] == {"body": "module://net@v1"}
+    for file in modules.root().rglob("*.json"):  # the saved model does not need it
+        file.unlink()
+    assert set(GraphModel.from_pretrained(folder).graph.nodes) == {"body__cols", "decode"}
+    with pytest.raises(ValueError, match="no module module://net@v1 on this machine"):
+        train(recipe, tmp_path / "again", data=_data(), device="cpu")
+
+
+def test_code_in_a_module_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from tysirai.core.model import UntrustedCodeError
+
+    monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
+    recipe = _module_recipe(tmp_path, "some_package.Net", steps=1)
+    with pytest.raises(UntrustedCodeError, match=r"some_package\.Net"):
+        train(recipe, tmp_path / "run", data=_data(), device="cpu")
+
+
 def test_recipes_that_do_not_fit_are_refused(tmp_path: Path) -> None:
     with pytest.raises(TrainingError, match="no output"):
         train(_recipe(tmp_path, loss={"type": "ctc", "logits": "cols:nothing"}), tmp_path / "a",

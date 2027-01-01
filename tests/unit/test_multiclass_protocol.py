@@ -432,7 +432,7 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
 
     # the board: the metric is computed again on sample resamples
     from tysirai.models.cards import ModelCard
-    from tysirai.runs.leaderboard import BoardError, BoardSpec, PublishedModel, build_board
+    from tysirai.runs.leaderboard import BoardSpec, PublishedModel, build_board
 
     files = {"config.json": "a" * 64}
     card_of_model = ModelCard.parse(
@@ -450,7 +450,7 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     model.provenance = {"name": "lab/tones@v1", "host": "fs", "revision": "r1", "files": files}
     store = RunStore(tmp_path / "board-runs")
     evaluate(model, spec, device="cpu", store=store, catalogs=[catalog])
-    for metric, want in (("balanced_accuracy", 2.5 / 3), ("accuracy", 0.8)):
+    for metric, want in (("balanced_accuracy", 2.5 / 3), ("accuracy", 0.8), ("f1_macro", 7 / 9)):
         board = BoardSpec.parse(
             {
                 "name": "toy-colours",
@@ -485,18 +485,6 @@ def test_a_multiclass_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
         (hard,) = test["hardest"]  # e.png, blue taken for red: one wrong class of three
         assert hard["predictions"] == {"lab/tones@v1": CLASSES[0]}
         assert test["confusion"]["lab/tones@v1"][2] == [1, 0, 1, 0]
-    board = board.model_copy(
-        update={"primary": board.primary.model_copy(update={"metric": "f1_macro"})}
-    )
-    with pytest.raises(BoardError, match="ranks by accuracy"):
-        build_board(
-            board,
-            [store],
-            tmp_path / "board-f1",
-            models=lambda name: PublishedModel(card_of_model, dict(files), "r1"),
-            protocol=spec,
-            cards=lambda ref: card,
-        )
 
 
 @pytest.mark.parametrize("k", [2, 3])
@@ -514,7 +502,7 @@ def test_resampled_multiclass_weights_count_samples_and_fill_failures(k: int) ->
     scored[3] = 0  # a sample without a prediction
     for metric in ("accuracy", "balanced_accuracy", "auroc", "quadratic_kappa"):
         filled = fill_missing(probs, labels, scored.astype(bool), metric)  # as the build does
-        found = build._resampled_multiclass((filled, labels, scored, metric), counts)
+        found = build._resampled_multiclass((filled, labels, scored, metric, np.ones(n)), counts)
         for value, w in zip(found, counts, strict=True):
             drawn = np.repeat(np.arange(n), w.astype(int))  # the resample, sample by sample
             want = _metric(metric, filled[drawn], labels[drawn])
@@ -603,7 +591,9 @@ def test_the_board_scores_a_missing_prediction_as_the_scorer(metric: str) -> Non
         for i, (p, y) in enumerate(zip(probs, labels, strict=True))
     ]
     run = SimpleNamespace(id="r", predictions=lambda dataset: records)
-    protocol = SimpleNamespace(multiclass=SimpleNamespace(classes=["a", "b", "c"]))
+    protocol = SimpleNamespace(
+        prefix_found=False, multiclass=SimpleNamespace(classes=["a", "b", "c"])
+    )
     primary = want.values[metric]
     assert primary is not None
     build._multiclass_scores("lab/a@v1", run, protocol, ["d"], metric, primary)  # type: ignore[arg-type]
@@ -625,6 +615,8 @@ def test_run_and_board_agree_with_missing_answers(metric: str) -> None:
         for i, (p, y) in enumerate(zip(given, labels, strict=True))
     ]
     run = SimpleNamespace(id="r", predictions=lambda name: rows)
-    protocol = SimpleNamespace(multiclass=SimpleNamespace(classes=["a", "b", "c"]))
+    protocol = SimpleNamespace(
+        prefix_found=False, multiclass=SimpleNamespace(classes=["a", "b", "c"])
+    )
     # it raises when its value is not the one of the run
     build._multiclass_scores("m", run, protocol, ["d"], metric, found.get(metric))  # type: ignore[arg-type]
