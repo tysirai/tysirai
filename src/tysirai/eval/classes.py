@@ -199,8 +199,9 @@ def source_of(model: GraphModel) -> dict[str, Any] | None:
     installed version; None for a model of TysirAI."""
     for key in model.executor.keys:
         node = model.executor.node(key)
-        source, library = getattr(node, "source", None), getattr(node, "library", None)
-        if isinstance(source, dict) and isinstance(library, str):
+        source = getattr(node, "source", None)
+        if isinstance(source, dict):
+            library = str(getattr(node, "library", "transformers"))  # a VLM node has no other
             return {**source, "library": library, "version": version(library)}
     return None
 

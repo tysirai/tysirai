@@ -349,7 +349,7 @@ def test_a_sample_without_a_prediction_has_no_mass(monkeypatch: pytest.MonkeyPat
     from tysirai.eval import evaluator
 
     def predict(*args: Any) -> Any:
-        args[-1].update({0: {"mass": 0.9}, 1: {"mass": 0.1}})
+        args[-2].update({0: {"mass": 0.9}, 1: {"mass": 0.1}})
         return [[0.2, 0.8], [0.6, 0.4]], [True, False], None
 
     monkeypatch.setattr(evaluator, "_predict_scores", predict)
@@ -358,7 +358,7 @@ def test_a_sample_without_a_prediction_has_no_mass(monkeypatch: pytest.MonkeyPat
     )
     batch: Any = SimpleNamespace(
         model=None, protocol=protocol, media=[], device=None, prefix=None, cache=None,
-        rows={"sample_id": ["a", "b"], "y": [1, 0]}, asked={},
+        rows={"sample_id": ["a", "b"], "y": [1, 0]}, asked={}, match=None,
     )  # fmt: skip
     records, _ = evaluator._records_scores(batch)
     assert [r["prediction"] for r in records] == [[0.2, 0.8], None]

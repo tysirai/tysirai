@@ -183,7 +183,9 @@ def test_the_full_form_and_a_stack_are_models_of_another_library_too(place: Path
     )
     for other in (full, _run(place, stack)):
         assert torch.equal(_predictions(other), _predictions(plain))
-        assert other.record["model"]["source"] == plain.record["model"]["source"]
+        source = dict(other.record["model"]["source"])
+        source.pop("saved_with", None)  # a saved model names the version that wrote it
+        assert source == plain.record["model"]["source"]
         assert other.record["model"]["classes"] == plain.record["model"]["classes"]
 
 
