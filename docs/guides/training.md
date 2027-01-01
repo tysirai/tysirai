@@ -289,7 +289,8 @@ A protocol with a `generation` section scores the samples ([Protocols](../refere
 ### 1.10 Worker processes for the images
 
 At each checkpoint the run says how long a step waited for its images, for example
-`data: 0.29 s of 0.50 s per step`. When this is a large part of the step, read them in processes:
+`data: 0.29 s of 0.50 s per step`. When the wait is a fifth or more of the time of the steps 11 to
+60, the run warns once, and names what can help. Mostly it is to read the images in processes:
 
 ```bash
 tysirai train recipe.yaml --out runs/x --workers 4
