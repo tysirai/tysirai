@@ -59,6 +59,8 @@ from tysirai.data.loaders import (
     load_set,
     read_column,
 )
+from tysirai.hosts.names import COMMIT, LATEST, parse_ref
+from tysirai.hosts.resolver import open_hosts, served
 
 if TYPE_CHECKING:
     from tysirai.eval.protocol import Protocol
@@ -958,20 +960,29 @@ class Dataset:
 def open_dataset(
     name: str, *, download: bool = False, to: str | Path | None = None,
     source: str | Path | None = None,
-    inputs: Sequence[str] = (),
+    inputs: Sequence[str] = (), subset: str | None = None,
     registry: Registry | None = None, catalogs: list[Path] | None = None,
 ) -> Dataset:  # fmt: skip
     """The dataset `org/name@v1` of the catalogs, or `hf://datasets/user/name` of Hugging Face,
     which gets a draft card fixed to one commit. Nothing is downloaded without `download=True`,
-    which gets a card that no catalog has from Hugging Face, and the files, to the folder `to`.
+    which gets a card that no catalog has from Hugging Face, and the files, to the folder `to`; a
+    dataset of somebody else, `user/name` or `user/name@commit`, gets a draft card too.
     `source` is a folder with published datasets, for example on a shared disk, in place of Hugging
-    Face. `inputs` are the columns that a model gets, when a draft card cannot tell."""
-    if name.startswith("hf://"):
-        from tysirai.data.own import from_hub
+    Face. `inputs` are the columns that a model gets, when a draft card cannot tell, and `subset`
+    is one configuration of a dataset that has several: a dataset of its own,
+    `user/name--subset`."""
+    from tysirai.data.own import from_hub, subset_name
 
-        return from_hub(name, download=download, inputs=inputs)
+    folder = None if to is None else Path(to)
+    if name.startswith("hf://"):
+        return from_hub(name, download=download, to=folder, inputs=inputs, subset=subset)
+    if subset is not None:
+        repo, at, version = name.partition("@")
+        part = subset_name(repo, subset) + at + version
+    else:
+        part = name
     try:
-        found = find_card(name, catalogs)
+        found = find_card(part, catalogs)
     except CatalogError as exc:
         if not download:
             raise CatalogError(
@@ -979,6 +990,13 @@ def open_dataset(
             ) from None
         from tysirai.data.share import FolderDatasets, fetch_card
 
-        found = fetch_card(name, host=None if source is None else FolderDatasets(source))
+        ref = parse_ref(name)
+        commit = ref.version if COMMIT.fullmatch(ref.version or "") else None
+        newest = ref.version in (None, LATEST)
+        if source is None and (commit or newest) and not served(ref.org or "", open_hosts()):
+            address = f"hf://datasets/{ref.repo}" + (f"@{commit}" if commit else "")
+            made = from_hub(address, download=True, to=folder, inputs=inputs, subset=subset)
+            return Dataset(made.found, registry)
+        found = fetch_card(part, host=None if source is None else FolderDatasets(source))
     dataset = Dataset(found, registry)
     return dataset.download(to) if download else dataset

@@ -48,8 +48,11 @@ def draw_sets(
 ) -> Any:
     """The samples of all sets of the protocol in the folder `out`: those that it lacks are
     drawn. Settings other than those of the protocol are refused."""
-    from tysirai.sampling import load_samples, sample
+    from tysirai.sampling import SamplingError, load_samples, sample
 
+    if (model.generation or {}).get("objective", {}).get("condition"):
+        # shortcut: the protocol does not say which classes to draw; add it when a board needs it
+        raise SamplingError("a generation protocol cannot draw from a model with a condition yet")
     n = min(spec.samples, limit or spec.samples)
     sample(
         model, out, n=n * spec.sets, first_seed=spec.first_seed, solver=spec.solver,

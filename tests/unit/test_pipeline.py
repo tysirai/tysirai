@@ -1244,3 +1244,12 @@ def test_a_whole_file_with_a_variable_rate_is_not_called_cut(tmp_path: Path, suf
     times = [i / 30 for i in range(60)] + [2 + i / 10 for i in range(40)]
     video = Video(path=_video(tmp_path / f"phone.{suffix}", times))  # the MKV announces 180
     assert len(list(video)) == 100 and video.ended == "end of file" and not video.note
+
+
+@pytest.mark.parametrize("stream", [False, True])
+def test_a_run_names_the_runtime_settings_without_an_effect_once(stream: bool) -> None:
+    d = doc()
+    d["runtime"] = {"deterministic": True}
+    with pytest.warns(UserWarning, match="settings deterministic of the graph") as caught:
+        pipeline.run(d, stream=stream, device="cpu")
+    assert sum("have no effect" in str(w.message) for w in caught) == 1

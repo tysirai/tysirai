@@ -712,3 +712,31 @@ def test_the_checks_of_a_graph_import_no_unregistered_code(
     assert "known versions" in validate(doc)[0]
     doc.nodes["n"].type = "Linear"
     assert "invalid type name" in validate(doc)[0] and "trust_code" not in validate(doc)[0]
+
+
+def test_each_graph_of_a_stack_is_named_with_its_settings_without_an_effect(tmp_path: Path) -> None:
+    head = {
+        "schema": "graph/1",
+        "task": "toy/head",
+        "inputs": {"x": "features"},
+        "nodes": {"n": {"type": "composetest.Score@1", "inputs": {"features": "x"}}},
+        "outputs": {"age:score": "n:score"},
+        "runtime": {"taps": ["n:score"]},
+    }
+    stack = {
+        "schema": "graph/1",
+        "task": "toy/stack",
+        "inputs": {"x": "features"},
+        "nodes": {"head": {"type": "graph", "source": "${head}", "inputs": {"x": "x"}}},
+        "slots": {"head": ""},
+        "outputs": {"score": "head:age:score"},
+        "runtime": {"deterministic": True},
+    }
+    with pytest.warns(UserWarning, match="taps of the graph 'toy/head' have no effect"):
+        GraphModel(head).save_pretrained(tmp_path / "head")
+    with pytest.warns(UserWarning) as caught:
+        compose(stack, slots={"head": f"file://{(tmp_path / 'head').as_posix()}"})
+    said = [str(w.message) for w in caught if "no effect" in str(w.message)]
+    assert len(said) == 2
+    assert "taps of the graph 'toy/head'" in said[0]
+    assert "deterministic of the graph 'toy/stack'" in said[1]

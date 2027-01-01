@@ -55,6 +55,7 @@ from huggingface_hub.utils import (
 )
 
 from tysirai.core.schema import load_yaml
+from tysirai.files import replace
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, VersionExistsError
 from tysirai.hosts.config import cache_dir
 from tysirai.hosts.exporters.huggingface import README_NAME, export_readme
@@ -91,7 +92,9 @@ KEEP = frozenset({GITATTRIBUTES, "README.md"})
 _TAG = re.compile(r"v[1-9][0-9]*")
 _SHA256 = re.compile(r"[0-9a-f]{64}")
 _LISTINGS = threading.Semaphore(8)
-"""The listings that run at once: one that never ends keeps its thread."""
+"""The listings that run at once: one that never ends keeps its thread, and its place for
+`_GIVEN_UP` seconds."""
+_GIVEN_UP = 300.0  # seconds until a listing that never ends gives its place back
 _RETRY_WAIT = 1.0  # seconds before the second lookup of a repository reported missing
 # the base error of the HTTP library of huggingface_hub (httpx, or httpx2 in 2.x): its
 # transport errors (connection, timeout) are not an OSError, unlike the HTTP errors of the Hub
@@ -339,6 +342,7 @@ class HuggingFaceHost:
                 remove_damaged(target, wanted)  # fetched again
                 absent = absent_files(target, wanted)
             if not absent:
+                self._keep_record(target, resolved)
                 return target
             if self._offline():
                 raise IntegrityError(
@@ -373,7 +377,23 @@ class HuggingFaceHost:
         except BaseException:
             shutil.rmtree(tmp, ignore_errors=True)
             raise
+        self._keep_record(target, resolved)
         return target
+
+    def _keep_record(self, target: Path, resolved: Resolved) -> None:
+        """Write the record of a cached version again when it is missing or damaged: without it, the
+        version cannot be used offline."""
+        if self._offline():  # the version was resolved from the record
+            return
+        try:
+            self._pinned(resolved.repo, resolved.version)
+        except IntegrityError:
+            tmp = target / f".{MANIFEST}.{uuid.uuid4().hex}.tmp"
+            try:
+                _write_manifest(tmp, resolved.version, resolved.files, resolved.revision)
+                replace(tmp, target / MANIFEST)
+            finally:
+                tmp.unlink(missing_ok=True)
 
     def read_file(self, resolved: Resolved, rel: str) -> bytes:
         """One file of a version: from the cached version if there is one, else downloaded
@@ -520,17 +540,29 @@ def _within_limit(call: Callable[[], T]) -> T:
     if not _LISTINGS.acquire(timeout=hf_constants.HF_HUB_ETAG_TIMEOUT):
         raise TimeoutError("earlier requests still wait for an answer of the Hub")
 
+    places, held = _LISTINGS, threading.Lock()
+
+    def leave() -> None:  # once: when the request ends, or some time after nobody waits for it
+        if held.acquire(blocking=False):
+            places.release()
+
     def run() -> None:
         try:
             done.set_result(call())
         except BaseException as exc:
             done.set_exception(exc)
         finally:
-            _LISTINGS.release()
+            leave()
 
     # a daemon: a request that never ends must not keep the program from ending
     threading.Thread(target=run, daemon=True).start()
-    return done.result(max(0.0, end - time.monotonic()))
+    try:
+        return done.result(max(0.0, end - time.monotonic()))
+    except TimeoutError:
+        timer = threading.Timer(_GIVEN_UP, leave)
+        timer.daemon = True
+        timer.start()
+        raise
 
 
 def _literal(path: str) -> str:

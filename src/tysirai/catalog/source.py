@@ -25,12 +25,12 @@ from __future__ import annotations
 import json
 import logging
 import os
+import uuid
 from pathlib import Path
 from typing import Any
 
-import yaml
-
 from tysirai.core.schema import load_yaml
+from tysirai.files import replace
 from tysirai.hosts.config import home, load_config
 from tysirai.hosts.integrity import IntegrityError, check_files
 from tysirai.hosts.names import LATEST, parse_ref, redact
@@ -146,16 +146,10 @@ def status(*, latest: bool = True) -> dict[str, Any]:
         report["in_use"] = "local folder"
     elif latest:
         try:
-            if parsed.kind == "hf":
-                from tysirai.hosts.huggingface import HuggingFaceHost
+            from tysirai.api import resolve_ref
 
-                assert parsed.org is not None
-                versions = HuggingFaceHost(f"hf://{parsed.org}", parsed.org).versions(parsed.repo)
-            else:
-                from tysirai.hosts.resolver import open_hosts, resolve
-
-                versions = [resolve(parsed.repo, None, open_hosts())[1].version]
-            report["latest"] = str(parsed.with_version(versions[-1])) if versions else None
+            newest = resolve_ref(parsed.with_version(LATEST))[1].version
+            report["latest"] = str(parsed.with_version(newest))
         except Exception as exc:
             report["latest_error"] = str(exc)
     return report
@@ -183,4 +177,9 @@ def _read_state() -> dict[str, Any]:
 def _write_state(data: dict[str, Any]) -> None:
     path = home() / STATE_FILE
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+    tmp = path.with_name(f".{path.name}.{uuid.uuid4().hex}.tmp")
+    try:
+        tmp.write_text(json.dumps(data, indent=2) + "\n", encoding="utf-8")
+        replace(tmp, path)
+    finally:
+        tmp.unlink(missing_ok=True)

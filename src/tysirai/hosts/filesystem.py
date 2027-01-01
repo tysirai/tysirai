@@ -59,6 +59,7 @@ from tysirai.hosts.integrity import (
     remove_damaged,
 )
 from tysirai.hosts.names import LATEST, check_version, version_number
+from tysirai.hosts.pinned import refuse_offline
 
 MANIFEST = HOST_MANIFEST
 logger = logging.getLogger(__name__)
@@ -141,11 +142,13 @@ class FilesystemHost:
             try:
                 absent = absent_files(target, wanted)
             except IntegrityError:
+                self._copies(resolved)
                 remove_damaged(target, wanted)  # fetched again
                 absent = absent_files(target, wanted)
             if not absent:
                 return target
             wanted = absent
+        self._copies(resolved)
         target.parent.mkdir(parents=True, exist_ok=True)
         tmp = target.parent / f".tmp-{uuid.uuid4().hex}"
         tmp.mkdir()
@@ -165,11 +168,23 @@ class FilesystemHost:
             raise
         return target
 
+    def _copies(self, resolved: Resolved) -> None:
+        """Refuse to copy from a remote host while nothing may be downloaded."""
+        if not isinstance(self.fs, LocalFileSystem):
+            refuse_offline(f"{resolved.repo}@{resolved.version} of {self.name!r}")
+
     def read_file(self, resolved: Resolved, rel: str) -> bytes:
         """One file of a version, read from the host and checked against its checksum."""
         check_relative(rel)
         if rel not in resolved.files:
             raise IntegrityError(f"{rel} is not a file of the version")
+        try:
+            self._copies(resolved)
+        except HostError:
+            cached = self.cache / resolved.repo / resolved.version / rel
+            if not cached.is_file():
+                raise
+            return check_bytes(rel, cached.read_bytes(), resolved.files)
         src = f"{self._repo_dir(resolved.repo)}/{resolved.version}/{rel}"
         return check_bytes(rel, self.fs.cat_file(src), resolved.files)
 

@@ -618,3 +618,43 @@ def test_a_note_is_read_beside_the_versions(
     monkeypatch.setattr(hub, "hf_hub_download", lost)
     with pytest.raises(HostError, match="cannot be reached"):  # not taken for an absent file
         host.read_note("tysirai/m", "training.json")
+
+
+@pytest.mark.parametrize("damage", ["missing", "cut off"])
+def test_a_cached_version_gets_its_record_again(
+    host: HuggingFaceHost,
+    hub: FakeHub,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    damage: str,
+) -> None:
+    host.publish(make_folder(tmp_path / "a"), "tysirai/toy", "v1")
+    folder = host.fetch(host.resolve("tysirai/toy", "v1"))
+    record = folder / "manifest.json"
+    whole = record.read_bytes()
+    if damage == "missing":
+        record.unlink()
+    else:
+        record.write_bytes(whole[:20])
+    assert host.fetch(host.resolve("tysirai/toy", "v1")) == folder
+    assert record.read_bytes() == whole
+    monkeypatch.setattr(HuggingFaceHost, "_offline", staticmethod(lambda: True))
+    assert host.fetch(host.resolve("tysirai/toy", "v1")) == folder
+
+
+def test_requests_that_never_return_give_their_places_back(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tysirai.hosts import huggingface
+
+    monkeypatch.setattr(huggingface.hf_constants, "HF_HUB_ETAG_TIMEOUT", 0.05)
+    monkeypatch.setattr(huggingface, "_LISTINGS", threading.BoundedSemaphore(1))
+    monkeypatch.setattr(huggingface, "_GIVEN_UP", 0.1)
+    release = threading.Event()
+    try:
+        with pytest.raises(TimeoutError):
+            huggingface._within_limit(lambda: release.wait(20))
+        monkeypatch.setattr(huggingface.hf_constants, "HF_HUB_ETAG_TIMEOUT", 5)
+        assert huggingface._within_limit(lambda: 3) == 3  # the first one still waits
+    finally:
+        release.set()

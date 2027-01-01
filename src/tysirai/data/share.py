@@ -20,7 +20,7 @@ import os
 import shutil
 import tempfile
 import warnings
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
@@ -28,12 +28,15 @@ from typing import TYPE_CHECKING, Any, Protocol
 import yaml
 
 from tysirai.catalog.cards import CARD_FILE, DatasetCard
+from tysirai.catalog.listed import card_name, file_code
 from tysirai.catalog.protocols import PROTOCOLS_FILE, benchmarks_of, read_benchmark
 from tysirai.catalog.scanner import Copy, Registry
 from tysirai.catalog.tiers import Found, imports_folder
+from tysirai.files import replace
 from tysirai.hosts.base import HostError, NotFoundError, VersionExistsError
 from tysirai.hosts.integrity import check_relative, sha256_file
 from tysirai.hosts.names import parse_ref
+from tysirai.hosts.pinned import refuse_offline
 
 if TYPE_CHECKING:
     from tysirai.data.dataset import Dataset
@@ -113,7 +116,7 @@ class FolderDatasets:
         draft = Path(tempfile.mkdtemp(prefix=".put-", dir=target.parent))
         try:
             shutil.copytree(folder, draft / "files")
-            os.replace(draft / "files", target)
+            replace(draft / "files", target)
         finally:
             shutil.rmtree(draft, ignore_errors=True)
         return str(target)
@@ -140,6 +143,16 @@ class HuggingFaceDatasets:
             )
             return {i.path: int(i.size) for i in items if hasattr(i, "size")}
 
+    def terms(self, repo: str, commit: str) -> str | None:
+        """The license that the page names, if it does."""
+        with _reached(repo):
+            about = self.api.dataset_info(repo, revision=commit).card_data or {}
+        named = about.get("license")
+        if named == "other":
+            named = about.get("license_name") or named
+        text = ", ".join(map(str, named)) if isinstance(named, list) else str(named or "")
+        return None if text in ("", "unknown") else text
+
     def get(self, repo: str, commit: str, rel: str, folder: Path) -> Path:
         with _reached(repo):
             return Path(
@@ -150,6 +163,11 @@ class HuggingFaceDatasets:
 
     def put(self, folder: Path, repo: str, version: str, private: bool) -> str:
         address = f"https://huggingface.co/datasets/{repo}"
+        if "--" in repo:
+            raise HostError(
+                f"{repo} is a subset of a dataset of Hugging Face, which takes no name with '--': "
+                "make a dataset with a name of your own (from_hf)"
+            )
         with _reached(repo):
             if self.api.repo_exists(repo, repo_type="dataset"):
                 if private and not self.api.dataset_info(repo).private:
@@ -218,6 +236,7 @@ def fetch_card(name: str, *, host: DatasetHost | None = None, revision: str | No
     ref = parse_ref(name)
     if ref.kind != "logical":
         raise ValueError(f"{name!r}: a dataset is named org/name@v1")
+    refuse_offline(f"the card of {name}")
     host = host if host is not None else HuggingFaceDatasets()
     version = None if ref.version == "latest" else ref.version
     commit = revision if revision is not None else host.commit(ref.repo, version)
@@ -246,9 +265,9 @@ def fetch_card(name: str, *, host: DatasetHost | None = None, revision: str | No
         catalog = draft / "catalog"
         folder = catalog / card.short_name
         catalog.mkdir()
-        os.replace(draft / INSIDE, folder)
+        replace(draft / INSIDE, folder)
         if (folder / "benchmarks").is_dir():
-            os.replace(folder / "benchmarks", catalog / "benchmarks")
+            replace(folder / "benchmarks", catalog / "benchmarks")
         if (folder / ORIGIN).is_file() and not _on_hub(folder / ORIGIN):
             raise HostError(f"{ref.repo}: its {ORIGIN} names a folder")
         if not (folder / ORIGIN).is_file():  # else the card names another repository
@@ -259,22 +278,32 @@ def fetch_card(name: str, *, host: DatasetHost | None = None, revision: str | No
             known = DatasetCard.load(target / card.short_name)
             if known.model_dump() != card.model_dump():
                 raise HostError(f"{target} has another {card.name}@{card.version}: look at it")
-            shutil.rmtree(target)  # written by this function; the protocols can be newer
-        os.replace(catalog, target)
+            # written by this function; the protocols can be newer
+            replace(target, draft / "old")
+        try:
+            replace(catalog, target)
+        except OSError:
+            if (draft / "old").is_dir():
+                replace(draft / "old", target)
+            raise
     finally:
         shutil.rmtree(draft, ignore_errors=True)
     return Found(DatasetCard.load(target / card.short_name), target, True)
 
 
 def fetch_files(
-    host: DatasetHost, repo: str, commit: str, files: dict[str, int], root: Path
-) -> None:
-    """Get files into `root`; one that is there with its size is kept, and checked by the scan."""
+    host: DatasetHost, repo: str, commit: str, files: dict[str, int], root: Path,
+    listed: Callable[[str, Path], bool] | None = None,
+) -> None:  # fmt: skip
+    """Get files into `root`; one that is there with its size is kept, and checked by the scan.
+    `listed` tells whether a new file is the one of the card."""
     from concurrent.futures import ThreadPoolExecutor
 
     for rel in files:
         check_relative(rel)
     todo = [r for r, n in files.items() if not _there(root / r, n)]
+    if todo:
+        refuse_offline(f"{todo[0]} of {repo}")
     root.mkdir(parents=True, exist_ok=True)
     size, free = sum(files[r] for r in todo), shutil.disk_usage(root).free
     if free < size:
@@ -282,8 +311,11 @@ def fetch_files(
     draft = root / ".download"  # kept after a stop, so the next call goes on
     with ThreadPoolExecutor(4) as pool:
         for rel in pool.map(lambda r: (host.get(repo, commit, r, draft), r)[1], todo):
+            if listed is not None and not listed(rel, draft / rel):
+                (draft / rel).unlink()
+                raise HostError(f"{rel} of {repo} is not the file of the card: get it again")
             (root / rel).parent.mkdir(parents=True, exist_ok=True)
-            os.replace(draft / rel, root / rel)
+            replace(draft / rel, root / rel)
     shutil.rmtree(draft, ignore_errors=True)
 
 
@@ -332,7 +364,11 @@ def download(dataset: Dataset, to: Path | None) -> None:
                 f"its card was published. Get the files from: {card.acquire.source}"
             )
         if found:
-            fetch_files(host, repo, commit, files, root)
+
+            def in_card(rel: str, path: Path) -> bool:
+                return file_code(card_name(rel), sha256_file(path)) in listed.names
+
+            fetch_files(host, repo, commit, files, root, in_card)
     if not found:
         release = archives.read(dataset.ref)
         plan = archives.plan_download(release, root / "archives")

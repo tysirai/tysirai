@@ -122,6 +122,7 @@ def test_the_samples_follow_the_data(tmp_path: Path) -> None:
     record = json.loads((out / "generation.json").read_text(encoding="utf-8"))
     assert record["schema"] == "generation/1" and record["shape"] == [2]
     assert record["times"] == {"data": 0, "noise": 1} and record["objective"]["restore"]
+    assert not {"condition", "drop_condition"} & set(record["objective"])  # older versions read it
     pytest.importorskip("diffusers")
     x = Sampler(tysirai.load(f"file://{out}")).draw(range(500))  # in the unit of the data
     left = x[:, 0] < 120
