@@ -9,8 +9,9 @@ is tagged with the version of the card, so `org/name@v1` names that card on the 
 in TysirAI (for example in the `model-index` of the model cards).
 
 Every card file is read once, before any network call; the card, its README and the uploaded
-bytes all come from that read. The manifests of a card (`dataset-card/2`) are published with it,
-next to `card.yaml`; their bytes are checked against the SHA-256 the card holds.
+bytes all come from that read. The manifests of a card (`dataset-card/2`), or its `files.yaml` and
+its lists (`dataset-card/3`), are published with it, next to `card.yaml`; their bytes are checked
+against the SHA-256 the card holds.
 
 Versions are frozen: when the tag exists, the card at the tag must be the catalog's card byte
 for byte, or the script stops (a changed card needs a new version). Only the README on the main
@@ -46,6 +47,7 @@ import argparse
 import hashlib
 import sys
 from pathlib import Path
+from typing import Any
 
 import yaml
 from huggingface_hub import CommitOperationAdd, CommitOperationDelete, HfApi, hf_hub_download
@@ -54,6 +56,8 @@ from huggingface_hub.utils import EntryNotFoundError, RepositoryNotFoundError
 
 from tysirai.catalog.cards import DatasetCard, load_catalog
 from tysirai.catalog.names import Names, load_names
+from tysirai.catalog.protocols import dataset_entries, read_protocols
+from tysirai.catalog.tiers import Found
 from tysirai.eval.protocol import Protocol, dataset_protocols
 from tysirai.hosts.exporters.huggingface import README_NAME, export_dataset_readme
 
@@ -73,7 +77,7 @@ def _remote(repo: str, filename: str, revision: str) -> bytes | None:
 
 def _earlier_card(card_bytes: bytes | None) -> tuple[str | None, dict[str, str]]:
     """The version of a published `card.yaml` and its manifests (canonical path to SHA-256);
-    nothing when there is no card."""
+    nothing when there is no card. For a card of the format 3: the files that it names."""
     data = yaml.safe_load(card_bytes) if card_bytes else None
     if not isinstance(data, dict):
         return None, {}
@@ -88,7 +92,40 @@ def _earlier_card(card_bytes: bytes | None) -> tuple[str | None, dict[str, str]]
             and isinstance(m.get("sha256"), str)
         ):
             manifests[Path(m["path"]).as_posix()] = m["sha256"]
+    if data.get("card") == "dataset-card/3":
+        card = DatasetCard.model_validate(data)
+        manifests = {Path(f).as_posix(): digest for f, digest in _listed_files(card).items()}
     return version, manifests
+
+
+def _listed_files(card: DatasetCard) -> dict[str, str]:
+    """The files beside a card of the format 3 whose SHA-256 it holds: `files.yaml`, its list and
+    the lists of its alternatives. The others, such as `protocols.yaml`, can change under the same
+    version, so they stay in the catalog."""
+    lists = [a.files for a in card.alternatives.values() if a.files is not None]
+    return {**card.sha256, **{f.list: f.sha256 for f in lists}}
+
+
+def _own_protocols(card: DatasetCard, catalog: Path) -> list[dict[str, Any]]:
+    """The protocols of the `protocols.yaml` beside a card, without the drafts, in the form of
+    `dataset_protocols`; not those that a user imported."""
+    found = Found(card, catalog, True)
+    entries, _ = dataset_entries(found)
+    rows = []
+    for key in read_protocols(found)[0]:
+        entry = entries[key]
+        if entry.get("status") == "draft":
+            continue
+        used = entry["data"].get("split") or entry["data"]["benchmark"]
+        rows.append(
+            {
+                "name": f"{card.name}/{key}",
+                "task": entry.get("task") or card.tasks[0],
+                "label": entry["target"],
+                "splits": used if isinstance(used, list) else [used],
+            }
+        )
+    return rows
 
 
 def _tags(api: HfApi, repo: str) -> set[str] | None:
@@ -147,6 +184,11 @@ def main() -> None:
             if hashlib.sha256(data).hexdigest() != variant.manifest.sha256:
                 sys.exit(f"{name}: {variant.manifest.path} changed while it was read")
             manifests[Path(variant.manifest.path).as_posix()] = data  # as the Hub names it
+        for file, digest in _listed_files(card).items():
+            data = (args.folder / short / file).read_bytes()
+            if hashlib.sha256(data).hexdigest() != digest:
+                sys.exit(f"{name}: {file} changed while it was read")
+            manifests[Path(file).as_posix()] = data
         cards[name] = (card, card_bytes, manifests)
 
     # of this catalog only: the ones of a user's own catalogs are not for the public page
@@ -157,7 +199,9 @@ def main() -> None:
     )
     api = HfApi()
     for name, (card, card_bytes, manifests) in sorted(cards.items()):
-        readme = export_dataset_readme(card, protocols.get(name, []))
+        ref = f"{name}@{card.version}"  # a protocol of an earlier version has other splits
+        others = [p for p in protocols.get(name, []) if names.same_version(ref, p["dataset"])]
+        readme = export_dataset_readme(card, [*_own_protocols(card, args.folder), *others])
         HubCard(readme).validate(repo_type="dataset")  # the Hub's own check, before any write
         tags = _tags(api, name)
         if (
