@@ -29,6 +29,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 - [Pipelines](guides/pipelines.md): `tysirai run`, one graph file with a video source, the models and the sinks.
 - [Video nodes](guides/video.md): clips of a dataset for a video backbone, and their classification.
 - [Exporting a model](guides/export.md): `tysirai export` to ONNX or TensorFlow Lite, checked on the fidelity set.
+- [The list of layers](reference/layers.md): `layers.json`, every operation of a network, to build it again in another framework.
 - [GitHub Action](guides/github-action.md): evaluate a model on a protocol in a GitHub workflow.
 
 ## Reference
