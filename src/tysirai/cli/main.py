@@ -930,16 +930,20 @@ def _show_scores(result: dict[str, Any]) -> None:
         key=lambda m: (list(titles).index(m) if m in titles else len(titles), m),
     )
 
-    from tysirai.eval.metrics.card import cards_named
+    from tysirai.eval.metrics.card import cards_named, unit_symbol
+
+    def head(metric: str) -> str:
+        unit = unit_symbol(metric)
+        return titles.get(metric, metric.upper()) + (f" ({unit})" if unit else "")
 
     def cell(metric: str, value: float | None) -> str:
         if value is None:
             return "-"
         if {c.unit for c in cards_named(metric)} == {"share"}:  # a name of two units: as it is
             return f"{100 * value:.2f}"  # shares shown as percentages
-        return f"{value:.3f}"  # years, pixels and scores as they are
+        return f"{value:.3f}"  # years, pixels, millimeters and scores as they are
 
-    table = Table("Group", *(titles.get(m, m.upper()) for m in shown))
+    table = Table("Group", *(head(m) for m in shown))
     for group, values in averages.items():
         table.add_row(escape(group), *(cell(m, values[m]) if m in values else "" for m in shown))
     console.print(table)
@@ -1829,11 +1833,13 @@ def leaderboard_build(
     if as_json:
         typer.echo(json.dumps({"out": report["out"], "rows": report["rows"]}, indent=2))
         return
+    unit = report["unit"]  # the symbol of a physical unit, or None
     table = Table(
-        "Rank", "Group", "Model", Column("Primary", justify="right"),
+        "Rank", "Group", "Model",
+        Column(f"Primary ({unit})" if unit else "Primary", justify="right"),
         Column("Interval", justify="right"), "Run",
     )  # fmt: skip
-    scale = 1 if report["lower_is_better"] else 100  # errors in their unit, else percent
+    scale = 1 if unit or report["lower_is_better"] else 100  # errors in their unit, else percent
     for row in report["rows"]:
         # null: every resample gives the same value, so there is no interval
         interval = " to ".join(f"{scale * bound:.2f}" for bound in row["ci"] or [])

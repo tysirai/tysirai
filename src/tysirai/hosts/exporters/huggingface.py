@@ -265,19 +265,23 @@ def board_results(
     One result per dataset of each protocol and metric, then the board average (the mean over
     the averaged datasets) with the results dataset `repo` at the tag `snapshot` as dataset.
     Values are rounded to 2 decimals, as on the board page: a share (`unit: share` on the metric
-    card) in percent, any other metric (MAE) in its unit. `board` names the board (`str`); every
-    result cites the
+    card) in percent, any other metric (MAE) in its unit, with the symbol of a physical
+    unit in its name (`psnr (dB)`). `board` names the board (`str`); every result cites the
     snapshot and the run of its protocol (a board on several protocols has one run each); the
     average cites the runs of the `averaged` protocol refs (default: all). A score the row does
     not have (a test set where the model scored no sample) is left out, not invented.
     """
-    from tysirai.eval.metrics.card import cards_named
+    from tysirai.eval.metrics.card import cards_named, unit_symbol
 
     protocols = protocols if isinstance(protocols, list) else [protocols]
 
     def value(metric: str, x: float) -> float:
         share = all(c.unit == "share" for c in cards_named(metric))  # true without a card
         return round(100 * x if share else x, 2)
+
+    def title(metric: str) -> str:
+        unit = unit_symbol(metric)
+        return METRIC_NAMES.get(metric, metric) + (f" ({unit})" if unit else "")
 
     def common(run: str) -> dict[str, Any]:
         return {
@@ -302,7 +306,7 @@ def board_results(
                         dataset_split="+".join(entry.splits),
                         dataset_revision=version or None,
                         metric_type=metric,
-                        metric_name=METRIC_NAMES.get(metric, metric),
+                        metric_name=title(metric),
                         metric_value=value(metric, score),
                         **common(runs[protocol.ref]),
                     )
@@ -318,7 +322,7 @@ def board_results(
                 dataset_name=label,
                 dataset_revision=snapshot,
                 metric_type=metric,
-                metric_name=f"{METRIC_NAMES.get(metric, metric)}, average",
+                metric_name=f"{title(metric)}, average",
                 metric_value=value(metric, x),
                 **common(", ".join(runs[ref] for ref in contributors)),
             )
