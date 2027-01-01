@@ -23,7 +23,7 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -47,9 +47,17 @@ CLASSES = 200
 """Texts with at most this many values, each used twice on average, are classes."""
 SHARD = 500 * 10**6
 """The size of a parquet file, about."""
+SPLITS = {
+    "train": ("train", "training"),
+    "validation": ("validation", "valid", "val", "dev"),
+    "test": ("test", "testing", "eval", "evaluation"),
+}
+"""The names of the folders and files that are splits, as `datasets` has them."""
 MEDIA = {"Image": "image", "Audio": "audio", "Video": "video"}
 ROW_NUMBERS = {"id", "idx", "index", "unnamed: 0", "__index_level_0__"}
 """Columns that count the rows when no value repeats, so they are no label."""
+KINDS = {".csv": "csv", ".tsv": "csv", ".json": "json", ".jsonl": "json", ".parquet": "parquet"}
+"""The table files, and the reader of `datasets` for each."""
 LIST = "manifests/release.tsv.gz"
 UNKNOWN = "unknown"
 
@@ -67,24 +75,50 @@ def from_files(
     if not path.exists():
         raise ValueError(f"{path} does not exist")
     _free(name, version)
-    kinds = {".csv": "csv", ".tsv": "csv", ".json": "json", ".jsonl": "json", ".parquet": "parquet"}
-    if path.is_file() and path.suffix.lower() not in kinds:
-        raise ValueError(f"{path.name}: a file is one of {', '.join(kinds)}; else give a folder")
+    if path.is_file() and path.suffix.lower() not in KINDS:
+        raise ValueError(f"{path.name}: a file is one of {', '.join(KINDS)}; else give a folder")
     home().mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".init-", dir=home(), ignore_cleanup_errors=True) as t:
         try:
             if path.is_file():
                 more = {"sep": "\t"} if path.suffix.lower() == ".tsv" else {}
                 data = datasets.load_dataset(
-                    kinds[path.suffix.lower()], data_files=str(path), cache_dir=t, **more
+                    KINDS[path.suffix.lower()], data_files=str(path), cache_dir=t, **more
                 )
             else:
-                data = datasets.load_dataset(str(path.resolve()), cache_dir=t)
+                files = _split_files(path)
+                data = datasets.load_dataset(str(path.resolve()), data_files=files, cache_dir=t)
         except (datasets.exceptions.DatasetsError, FileNotFoundError) as exc:
             raise ValueError(f"{path}: datasets cannot read it: {exc}") from exc
         made = from_hf(data, name, version=version, inputs=inputs, task=task, to=to)
         del data  # Windows does not delete an open file
         return made
+
+
+def _split_files(path: Path) -> dict[str, list[str]] | None:
+    """The files of each split of a folder; None leaves it to `datasets`. That library also takes a
+    class named `crash test` for a split: its images are then in the wrong split or in two, and
+    those of other classes in none."""
+
+    def split_of(word: str) -> str | None:
+        return next((split for split, names in SPLITS.items() if word.lower() in names), None)
+
+    folders = [p.name for p in sorted(path.iterdir()) if p.is_dir() and p.name[0] not in "._"]
+    found: dict[str, list[str]] = {}
+    for name in folders:
+        if (split := split_of(name)) is not None:
+            found.setdefault(split, []).append(f"{name}/**")
+    if found:
+        if other := [name for name in folders if split_of(name) is None]:
+            raise ValueError(f"{path}: the folders {other[:5]} are beside those of the splits")
+        return found
+    for file in path.rglob("*"):
+        *parents, _ = file.relative_to(path).parts
+        table = file.suffix.lower() in KINDS
+        words = [*parents, *(re.split(r"[-._ ]", file.stem)[:1] if table or not parents else [])]
+        if any(split_of(word) for word in words):
+            return None
+    return {"train": ["**"]}
 
 
 def from_hf(
@@ -109,7 +143,7 @@ def from_hf(
     root = to if to is not None else home() / "data" / name / version
     if root.exists() and any(root.iterdir()):
         raise ValueError(f"{root} is not empty: choose another folder (to)")
-    about = _describe(tables, inputs)  # before anything is written
+    about = _describe(tables, inputs, _class_columns(data))  # before anything is written
     root.parent.mkdir(parents=True, exist_ok=True)
     draft = Path(tempfile.mkdtemp(prefix=".own-", dir=root.parent))
     try:
@@ -208,17 +242,16 @@ def from_hub(
         raise CatalogError(f"{repo}: {strange[:3]} are not files of the repository")
     root = to if to is not None else home() / "data" / name / version
     fetch_files(host, repo, commit, {rel: files[rel] for rel in rels}, root)
-    tables = {
-        split: _named(
-            datasets.load_dataset(
-                "parquet", data_files=[str(root / r) for r in sorted(rels) if rels[r] == split],
-                split="train",
-            )
+    data = {
+        split: datasets.load_dataset(
+            "parquet", data_files=[str(root / r) for r in sorted(rels) if rels[r] == split],
+            split="train",
         )
         for split in dict.fromkeys(rels.values())
     }  # fmt: skip
+    tables = {split: _named(table) for split, table in data.items()}
     sizes = {split: len(table) for split, table in tables.items()}
-    about = _describe(tables, inputs)
+    about = _describe(tables, inputs, _class_columns(data))
     dataset = _register(root, rels, sizes, about, name, version, UNKNOWN, source, terms)
     write_origin(dataset.found.folder, "huggingface", repo, commit)
     return dataset
@@ -277,6 +310,16 @@ def _named(table: Any) -> Any:
     return class_names(table)
 
 
+def _class_columns(tables: Mapping[str, Any]) -> set[str]:
+    """The columns that hold classes by their type, however many there are."""
+    import datasets
+
+    return {
+        name for table in tables.values() for name, kind in table.features.items()
+        if isinstance(kind, datasets.ClassLabel)
+    }  # fmt: skip
+
+
 def _bytes(table: Any) -> int:
     """The size of a table with its files, which are not in it yet."""
     size = int(table.data.nbytes)
@@ -288,7 +331,9 @@ def _bytes(table: Any) -> int:
     return size
 
 
-def _describe(tables: Mapping[str, Any], inputs: Sequence[str]) -> dict[str, Any]:
+def _describe(
+    tables: Mapping[str, Any], inputs: Sequence[str], classes: Collection[str] = ()
+) -> dict[str, Any]:
     """The sections `samples` and `layers` of a card, from the data."""
     features = next(iter(tables.values())).features
     if other := [split for split, t in tables.items() if t.features != features]:
@@ -321,7 +366,7 @@ def _describe(tables: Mapping[str, Any], inputs: Sequence[str]) -> dict[str, Any
         labels = {name: about for name, about in labels.items() if name not in rows}
     texts = [
         name for name, (_, known) in labels.items()
-        if known and isinstance(known[0], str) and not _classes(known)
+        if known and isinstance(known[0], str) and name not in classes and not _classes(known)
     ]  # fmt: skip
     if not media and len(texts) == 1:
         media[texts[0]] = "text"
@@ -333,7 +378,7 @@ def _describe(tables: Mapping[str, Any], inputs: Sequence[str]) -> dict[str, Any
             "level": "sample",
             "scheme": f"the column {name} of the source; describe here how it was made",
             "coverage": round(len(known) / total, 6) if total else 0.0,
-            **_layer(kind, known),
+            **_layer(kind, known, name in classes),
         }
     if not layers:
         raise ValueError(f"the data has no label beside {[*media]}, and a card needs one")
@@ -363,7 +408,7 @@ def _input(name: str, known: list[Any]) -> tuple[str, dict[str, Any] | None]:
     return "number", None
 
 
-def _layer(kind: Any, known: list[Any]) -> dict[str, Any]:
+def _layer(kind: Any, known: list[Any], classes: bool = False) -> dict[str, Any]:
     """The type of a label column, and its values or its range."""
     import datasets
 
@@ -372,7 +417,7 @@ def _layer(kind: Any, known: list[Any]) -> dict[str, Any]:
     if isinstance(known[0], bool):
         return {"type": "label.bool"}
     if isinstance(known[0], str):
-        if not _classes(known):
+        if not classes and not _classes(known):
             return {"type": "label.text"}
         return {"type": "label.class", "values": {v: v for v in sorted(set(known)) if v}}
     if isinstance(known[0], int | float):
