@@ -25,7 +25,7 @@ from typing import Any
 
 from tysirai.catalog.groups import shared_groups
 from tysirai.catalog.names import known_names
-from tysirai.catalog.protocols import benchmarks_of, fold_codes
+from tysirai.catalog.protocols import benchmarks_of, fold_codes, row_ids
 from tysirai.catalog.scanner import Registry
 from tysirai.catalog.selection import Selection
 from tysirai.catalog.tiers import Found, find_card
@@ -211,15 +211,21 @@ def _benchmarks(found: Found, splits: dict[str, _Split], add: Any) -> None:
     """Identical files in train and test of the folds of each benchmark of the dataset."""
     if found.card.listed is None:
         return
-    rule = found.card.samples.id
     same = {i: s for data in splits.values() for i, s in zip(data.ids, data.same, strict=True)}
-    known = {c: rule.format(path=p) for d in splits.values() for c, p in d.source.known.items()}
+    known = row_ids(found.card) if found.card.in_rows else {
+        c: found.card.samples.id.format(path=p)
+        for d in splits.values()
+        for c, p in d.source.known.items()
+    }  # fmt: skip
     for ref, (spec, parts) in benchmarks_of(found).items():
         rows, count = [], 0
         for i, fold in enumerate(spec.folds):
-            train = {c for name, codes in parts.items() if name not in fold["test"] for c in codes}
+            if "train" in fold:
+                train = {*fold_codes(found, f"{ref}#{i}-train")}
+            else:  # published folds that name only their test parts: the rest is for training
+                train = {c for name, of in parts.items() if name not in fold["test"] for c in of}
             seen = {same.get(known.get(c, "")) for c in train} - {None}
-            test = [known[c] for c in fold_codes(found, f"{ref}#{i}") if c in known]
+            test = [known[c] for c in fold_codes(found, f"{ref}#{i}") if known.get(c) in same]
             count += len(test)
             rows += [sample for sample in test if same.get(sample) in seen]
         add(

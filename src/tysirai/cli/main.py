@@ -1029,6 +1029,19 @@ def evaluate_command(
             _show_scores(result)
 
 
+def _score(metric: str, value: float | None) -> str:
+    """The value of a metric as the tables show it."""
+    from tysirai.eval.metrics.card import cards_named
+
+    if value is None:
+        return "-"
+    # the deviation over the folds (`accuracy_std`) has the unit of its metric
+    cards = cards_named(metric) or cards_named(metric.removesuffix("_std"))
+    if {c.unit for c in cards} == {"share"}:  # a name of two units: as it is
+        return f"{100 * value:.2f}"  # shares shown as percentages
+    return f"{value:.3f}"  # years, pixels and scores as they are
+
+
 def _show_scores(result: dict[str, Any]) -> None:
     titles = {"word_accuracy": "Word accuracy", "one_minus_ned": "1 - NED", "mae": "MAE"}
     titles |= {"epsilon_error": "Epsilon-error", "class_accuracy": "Accuracy", "one_off": "One-off"}
@@ -1038,20 +1051,9 @@ def _show_scores(result: dict[str, Any]) -> None:
         key=lambda m: (list(titles).index(m) if m in titles else len(titles), m),
     )
 
-    from tysirai.eval.metrics.card import cards_named
-
-    def cell(metric: str, value: float | None) -> str:
-        if value is None:
-            return "-"
-        # the deviation over the folds (`accuracy_std`) has the unit of its metric
-        cards = cards_named(metric) or cards_named(metric.removesuffix("_std"))
-        if {c.unit for c in cards} == {"share"}:  # a name of two units: as it is
-            return f"{100 * value:.2f}"  # shares shown as percentages
-        return f"{value:.3f}"  # years, pixels and scores as they are
-
     table = Table("Group", *(titles.get(m, m.upper()) for m in shown))
     for group, values in averages.items():
-        table.add_row(escape(group), *(cell(m, values[m]) if m in values else "" for m in shown))
+        table.add_row(escape(group), *(_score(m, values[m]) if m in values else "" for m in shown))
     console.print(table)
     reused = " (reused)" if result["reused"] else ""
     console.print(f"run {result['id']}{reused}: {escape(result['path'])}")
@@ -1087,10 +1089,9 @@ def evaluate_suite_command(
     metrics = list(made["average"])
     table = Table("Protocol", *metrics, "Run")
     for protocol, scores in made["scores"].items():
-        shown = ["-" if scores[m] is None else f"{scores[m]:.4f}" for m in metrics]
+        shown = [_score(m, scores[m]) for m in metrics]
         table.add_row(escape(protocol), *shown, made["runs"][protocol])
-    average = ["-" if v is None else f"{v:.4f}" for v in made["average"].values()]
-    table.add_row("average", *average, "")
+    table.add_row("average", *(_score(m, v) for m, v in made["average"].items()), "")
     console.print(table)
 
 
