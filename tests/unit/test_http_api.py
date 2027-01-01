@@ -143,6 +143,45 @@ def test_the_page_link_sets_a_cookie(client: TestClient) -> None:
     assert bare.get("/api/runs").status_code == 200  # the cookie stands for the header
 
 
+@pytest.mark.parametrize(
+    ("origin", "status"),
+    [
+        ("http://testserver", 200),
+        (None, 403),
+        ("null", 403),
+        ("http://testserver:9000", 403),
+        ("http://127.0.0.1", 403),
+        ("http://testserver.example.org", 403),
+        ("http://[", 403),
+    ],
+)
+def test_the_cookie_is_for_the_page_of_the_server(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch, origin: str | None, status: int
+) -> None:
+    from tysirai import jobs
+
+    calls: list[str] = []
+    monkeypatch.setattr(jobs, "cancel", lambda job: calls.append(job) or {})
+    bare = TestClient(client.app, cookies={COOKIE: TOKEN})
+    headers = {} if origin is None else {"Origin": origin}
+    assert bare.delete("/api/jobs/one", headers=headers).status_code == status
+    assert calls == ["one"] * (status == 200)
+    answer = bare.post("/api/jobs/none", headers=headers)  # no body and no type
+    assert (answer.status_code == 403) is (status == 403)
+    assert bare.get("/api/runs", headers=headers).status_code == 200  # changes nothing
+    program = TestClient(client.app, headers={"Authorization": f"Bearer {TOKEN}"})
+    assert program.delete("/api/jobs/two", headers=headers).status_code == 200
+
+
+@pytest.mark.parametrize("kind", [None, "text/plain", "application/x-www-form-urlencoded"])
+def test_a_body_is_json(client: TestClient, kind: str | None) -> None:
+    headers = {} if kind is None else {"Content-Type": kind}
+    answer = client.post("/api/jobs/doctor", content=b"{}", headers=headers)
+    assert answer.status_code == 415 and "application/json" in answer.json()["error"]
+    headers = {"Content-Type": "Application/JSON; charset=utf-8"}
+    assert client.post("/api/jobs/none", content=b"{}", headers=headers).status_code != 415
+
+
 def test_answers_equal_the_service_functions(client: TestClient) -> None:
     assert client.get("/api/runs").json() == service.runs_list()
     filtered = client.get("/api/runs", params={"dataset": "lab/Absent", "outdated": "true"})

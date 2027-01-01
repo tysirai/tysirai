@@ -65,3 +65,7 @@ lineage:
 
 The evaluator refuses a run in which a tested sample is in that part: for an official part,
 when the protocol reads that split; for a file part, when a tested sample id is in the file.
+
+The folds of a dataset card of the format 3 (`benchmark/2`, for example
+`age/utkface-5splits@v2`) are named in the same way, with `fold: 1` for the second one. Their
+samples are compared by the codes of the list of the card.

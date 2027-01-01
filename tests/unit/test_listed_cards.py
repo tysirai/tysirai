@@ -18,6 +18,7 @@ from typer.testing import CliRunner
 
 import tysirai.packs.age  # noqa: F401  (the face tags)
 from tysirai import service
+from tysirai.catalog.benchmarks import BenchmarkError
 from tysirai.catalog.cards import DatasetCard
 from tysirai.catalog.listed import _parse_list, file_code, name_pattern
 from tysirai.catalog.names import Names
@@ -31,9 +32,11 @@ from tysirai.data.loaders import DataNotFoundError, load_dataset, resolve_split
 from tysirai.eval.evaluator import (
     EvaluationError,
     _check_training_data,
+    _known_of_part,
     _leak_check,
     full_image,
 )
+from tysirai.eval.overlap_reports import Compared, Report
 from tysirai.eval.protocol import ProtocolError, load_protocol
 from tysirai.hosts.filesystem import FilesystemHost
 from tysirai.hosts.integrity import IntegrityError
@@ -386,6 +389,87 @@ def test_the_leak_check_compares_the_samples_of_versions_and_folds(
     chosen = trained("c", "lab/Toy@v1")
     chosen.checkpoint["training"]["selected_on"] = [{"dataset": "lab/Toy@v2", "split": "all"}]
     assert _leak_check(chosen, srcs, names)["status"] == "selected"
+
+
+@pytest.mark.parametrize("place", ["core", "catalog"])
+def test_the_folds_of_a_card_as_training_data(catalog: Path, tmp_path: Path, place: str) -> None:
+    """A model card that names a fold of a `benchmark/2` (#1176)."""
+    from tysirai.runs.leaderboard.build import _training
+
+    if place == "core":
+        shutil.copytree(catalog / "benchmarks", tmp_path / "core/benchmarks")
+    service.data_scan([tmp_path / "data"])
+    srcs, names = [resolve_split("lab/Toy@v2", "age/toy@v1#0")], Names()
+    ids, entry = list(srcs[0].files), SimpleNamespace(name="fold0")
+
+    def trained(fold: int, part: str = "test", benchmark: str = "age/toy@v1") -> Any:
+        used = [TrainingData(dataset="lab/Toy@v2", benchmark=benchmark, part=part, fold=fold)]
+        return SimpleNamespace(card=SimpleNamespace(lineage=SimpleNamespace(training_data=used)))
+
+    _check_training_data(trained(1), entry, srcs, ids, names)
+    assert _leak_check(trained(1), srcs, names) == {"status": "checked"}
+    with pytest.raises(EvaluationError, match=r"data of the model \(age/toy@v1, part test"):
+        _check_training_data(trained(0), entry, srcs, ids, names)
+    with pytest.raises(BenchmarkError, match="2 folds, not fold 2"):
+        _check_training_data(trained(2), entry, srcs, ids, names)
+    with pytest.raises(BenchmarkError, match="no part 'val'"):
+        _check_training_data(trained(1, "val"), entry, srcs, ids, names)
+    with pytest.raises(EvaluationError, match="catalog does not have"):
+        _check_training_data(trained(1, benchmark="age/none@v1"), entry, srcs, ids, names)
+
+    tested = SimpleNamespace(datasets=[SimpleNamespace(dataset="lab/Toy@v2")])
+    parts: Any = [SimpleNamespace(protocol=tested)]
+    assert _training(trained(1).card, parts)["test_overlap"] is False
+    assert _training(trained(1, benchmark="age/none@v1").card, parts)["test_overlap"] is True
+
+
+@pytest.mark.parametrize("names", ["hidden", "readable"])
+def test_an_overlap_report_and_a_fold_of_the_training_dataset(catalog: Path, names: str) -> None:
+    make_card(catalog, names)
+    paths = list(FILES)
+    report = Report.model_validate(
+        {
+            "overlap": "overlap/1",
+            "left": {"dataset": "lab/Other@v1", "split": "test", "n": 2},
+            "right": {"dataset": "lab/Toy@v2", "split": "all", "n": 6},
+            "method": {"name": "dhash", "bits": 64, "max_distance": 2},
+            "pairs": [{"left": "x", "right": paths[0]}, {"left": "y", "right": paths[2]}],
+            "reviewed": True,
+        }
+    )
+    item = TrainingData(dataset="lab/Toy@v2", benchmark="age/toy@v1", part="test", fold=0)
+    compared = Compared("lab/Other@v1", ["test"], {"toy.json": (report, "0" * 64)})
+    known = _known_of_part(item, compared, Names())
+    if names == "readable":  # the fold has the first two files, so only the pair of `x`
+        assert "1 samples are in both" in known and compared.samples == {"x"}
+    else:  # the codes of the list do not tell the names of the pairs
+        assert known == "its samples are not compared" and not compared.samples
+
+
+def test_nothing_is_chosen_on_the_scored_samples_of_a_card(catalog: Path) -> None:
+    from tysirai.train.recipe import TrainSplit, val_on_test
+
+    def why(split: str, dataset: str = "lab/Toy@v2") -> str | None:
+        return val_on_test([TrainSplit(dataset=dataset, split=split)], allowed=False)
+
+    path = catalog / "Toy/protocols.yaml"
+    parts = {"split": "all", "parts": {"train": 0.5, "val": 0.2, "test": 0.3}, "part": "test"}
+    benchmark = {"benchmark": "age/toy@v1", "fold": "each"}
+    entries: dict[str, Any] = {"age@v1": {"data": benchmark}, "cut@v1": {"data": parts}}
+    write(path, {"protocols": "protocols/1", "dataset": "lab/Toy@v2", **entries})
+    for split in ("age/toy@v1#0", "age/toy@v1#1-test"):
+        assert "is the test part of age/toy@v1" in (why(split) or "")
+    assert why("age/toy@v1#0-val") is None
+    cut = "all?parts=train:0.5,val:0.2,test:0.3&seed=0&part="
+    for dataset in ("lab/Toy@v2", "lab/Toy"):
+        assert "is scored by lab/Toy/cut@v1" in (why(cut + "test", dataset) or "")
+        assert "is scored by lab/Toy/cut@v1" in (why("all", dataset) or "")  # it has the test part
+        assert why(cut + "val", dataset) is None
+    entries["whole@v1"] = {"data": {"split": "all"}}
+    write(path, {"protocols": "protocols/1", "dataset": "lab/Toy@v2", **entries})
+    assert why(cut + "val") is None  # a protocol of every sample does not forbid the other parts
+    assert "lab/Toy/whole@v1" in (why("all") or "")
+    assert why("all", "lab/Unknown@v1") is None
 
 
 def test_load_dataset(catalog: Path, tmp_path: Path) -> None:

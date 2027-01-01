@@ -382,26 +382,28 @@ def test_a_multilabel_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.Mo
     parts: Any = [SimpleNamespace(protocol=spec)]
     for on, flagged in (("lab/Findings@v1", False), ("lab/Findings@v2", True)):
         # a part of another version of the dataset is not kept apart from the tested one
-        monkeypatch.setattr(build, "load_benchmark", lambda ref, on=on: SimpleNamespace(dataset=on))
+        monkeypatch.setattr(
+            build, "find_benchmark", lambda ref, of, on=on: SimpleNamespace(dataset=on)
+        )
         assert build._training(declaring, parts) == {
             "training": ["lab/Findings"],
             "test_overlap": flagged,
         }
     # a board on two versions: the part declared on v1 does not cover v2
     monkeypatch.setattr(
-        build, "load_benchmark", lambda ref: SimpleNamespace(dataset="lab/Findings@v1")
+        build, "find_benchmark", lambda ref, of: SimpleNamespace(dataset="lab/Findings@v1")
     )
     both = SimpleNamespace(datasets=[SimpleNamespace(dataset=f"lab/Findings@v{i}") for i in (1, 2)])
     assert build._training(declaring, [SimpleNamespace(protocol=both)])["test_overlap"] is True
 
-    def missing(ref: str) -> Any:
+    def missing(ref: str, of: str) -> Any:
         raise build.BenchmarkError(f"benchmark {ref} not found")
 
-    monkeypatch.setattr(build, "load_benchmark", missing)  # not in the catalog: flagged
+    monkeypatch.setattr(build, "find_benchmark", missing)  # not in the catalog: flagged
     assert build._training(declaring, parts)["test_overlap"] is True
     # #472: false only when the evaluator compared the ids, unknown (None) otherwise
     monkeypatch.setattr(
-        build, "load_benchmark", lambda ref: SimpleNamespace(dataset="lab/Findings@v1")
+        build, "find_benchmark", lambda ref, of: SimpleNamespace(dataset="lab/Findings@v1")
     )
     unknown = SimpleNamespace(record={"leak_check": {"F": {"status": "unknown", "reasons": ["x"]}}})
     checked = SimpleNamespace(record={"leak_check": {"F": {"status": "checked"}}})

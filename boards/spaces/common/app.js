@@ -135,6 +135,7 @@ function drawDataset() {
   if (card) link.setAttribute("href", card);
   drawTable($("dataset-table"), B.datasetTable(shown(), current));
   drawGroups(current);
+  drawCurves(current);
 }
 
 /** The MAE by group of a test set, on pages that have the view (age): not looked up with $. */
@@ -154,6 +155,56 @@ function drawGroups(dataset) {
   select.replaceChildren(...names.map((n) => el("option", { value: n }, title(n))));
   select.value = current;
   drawTable(document.getElementById("groups-table"), B.groupTable(shown(), dataset, current));
+}
+
+/** The error against the share of the samples answered (#965), on the pages of single-label
+ * boards: not looked up with $. The legend gives the values at the share under the pointer. */
+function drawCurves(dataset) {
+  const body = document.getElementById("curves-body");
+  if (!body) return;
+  const curves = B.errorCurves(state.rows, shown(), dataset);
+  body.hidden = !curves.length;
+  if (!curves.length) return;
+  const W = 980, H = 400, L = 60, R = 20, T = 20, Bm = 50;
+  const { svg, add } = drawing("Error against the share of the samples answered", W, H);
+  const max = Math.max(...curves.flatMap((c) => c.points.map((p) => p.y)));
+  const step = B.tickStep(max);
+  const top = Math.max(1, Math.ceil(max / step)) * step;
+  const sx = (v) => L + (v / 100) * (W - L - R);
+  const sy = (v) => H - Bm - (v / top) * (H - T - Bm);
+  for (let v = 0; v <= top; v += step) {
+    add("line", { x1: L, x2: W - R, y1: sy(v), y2: sy(v), class: "grid" });
+    add("text", { x: L - 8, y: sy(v) + 4, class: "tick", "text-anchor": "end" }, String(v));
+  }
+  for (let v = 0; v <= 100; v += 20) {
+    add("text", { x: sx(v), y: H - Bm + 18, class: "tick", "text-anchor": "middle" }, String(v));
+  }
+  add("text", { x: (L + W - R) / 2, y: H - 10, class: "axis", "text-anchor": "middle" }, "Samples answered, the surest first (%)");
+  add("text", { x: 16, y: (T + H - Bm) / 2, class: "axis", "text-anchor": "middle", transform: `rotate(-90 16 ${(T + H - Bm) / 2})` }, "Error on them (%)");
+  // the grey curves first, so that they are under the colored ones
+  for (const c of [...curves].sort((a, b) => (a.slot ? 1 : 0) - (b.slot ? 1 : 0))) {
+    const d = c.points.map((p, i) => `${i ? "L" : "M"}${sx(p.x)} ${sy(p.y)}`).join(" ");
+    const path = add("path", { d, class: `curve curve-${c.slot}` });
+    path.appendChild(document.createElementNS("http://www.w3.org/2000/svg", "title")).textContent = c.model;
+  }
+  const { points } = curves[0];
+  const mark = add("line", { y1: T, y2: H - Bm, class: "pointer" });
+  const legend = document.getElementById("curves-legend");
+  const showAt = (i) => {
+    mark.setAttribute("x1", sx(points[i].x));
+    mark.setAttribute("x2", sx(points[i].x));
+    document.getElementById("curves-at").textContent = `Error on the surest ${points[i].x}% of the samples (%):`;
+    legend.replaceChildren(...curves.map((c) => el("span", { class: `key key-${c.slot}` }, `${c.model}: ${c.points[i].y.toFixed(2)}`)));
+  };
+  svg.addEventListener("pointermove", (e) => {
+    const box = svg.getBoundingClientRect();
+    const at = (((e.clientX - box.left) * W) / box.width - L) / (W - L - R);
+    showAt(Math.min(points.length - 1, Math.max(0, Math.round(at * points.length) - 1)));
+  });
+  svg.addEventListener("pointerleave", () => showAt(points.length - 1));
+  showAt(points.length - 1);
+  document.getElementById("curves-plot").replaceChildren(svg);
+  drawTable(document.getElementById("curves-table"), B.curveTable(curves));
 }
 
 // the parts of the Samples tab, only on pages that have one (#423): not looked up with $
@@ -206,17 +257,12 @@ function drawDatasets() {
   drawTable($("datasets-table"), data);
 }
 
-/** A scatter plot in SVG, with a label per point. */
-function drawPlot() {
-  if (!state.board) return;  // no board loaded: the controls change nothing
-  const x = $("x-axis").value;
-  const y = $("y-axis").value;
-  const pts = B.points(shown(), x, y);
-  const W = 980, H = 440, L = 60, R = 170, T = 20, Bm = 50;
+/** An empty SVG drawing with a name, and a function that adds an element to it. */
+function drawing(label, width, height) {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
-  svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+  svg.setAttribute("viewBox", `0 0 ${width} ${height}`);
   svg.setAttribute("role", "img");
-  svg.setAttribute("aria-label", `${y} against ${x}`);
+  svg.setAttribute("aria-label", label);
   const add = (tag, attrs, text) => {
     const n = document.createElementNS("http://www.w3.org/2000/svg", tag);
     for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
@@ -224,6 +270,17 @@ function drawPlot() {
     svg.appendChild(n);
     return n;
   };
+  return { svg, add };
+}
+
+/** A scatter plot in SVG, with a label per point. */
+function drawPlot() {
+  if (!state.board) return;  // no board loaded: the controls change nothing
+  const x = $("x-axis").value;
+  const y = $("y-axis").value;
+  const pts = B.points(shown(), x, y);
+  const W = 980, H = 440, L = 60, R = 170, T = 20, Bm = 50;
+  const { svg, add } = drawing(`${y} against ${x}`, W, H);
   if (!pts.length) {
     $("plot").replaceChildren(el("p", {}, "No model has this value."));
     return;
@@ -340,8 +397,10 @@ function clearBoard() {
   $("caption").textContent = "";
   for (const id of ["board-table", "dataset-table", "datasets-table", "plot", "dataset"]) $(id).replaceChildren();
   $("dataset-card").hidden = true;
-  const groups = document.getElementById("groups-body");
-  if (groups) groups.hidden = true;
+  for (const id of ["groups-body", "curves-body"]) {
+    const body = document.getElementById(id);
+    if (body) body.hidden = true;
+  }
   drawSamples();  // hides the views of the earlier board
 }
 

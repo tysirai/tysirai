@@ -214,6 +214,21 @@ def test_the_check_counts_the_checkpoints_of_the_run(
         assert check._disk(recipe, 12, size, (number + 1) * size + 1, place / "new").status == "ok"
 
 
+def test_an_output_on_a_drive_that_does_not_exist(
+    place: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai import check
+
+    assert check._existing(place / "new/run") == place
+    with monkeypatch.context() as patch:  # the parent of a drive is the drive itself
+        patch.setattr(Path, "exists", lambda self: False)
+        assert check._existing(place / "new/run") is None
+    monkeypatch.setattr(check, "_existing", lambda out: None)
+    code, by = _train(place, _recipe(place))
+    assert code == 1 and [c["status"] for c in by["disk"]] == ["fail"]
+    assert "does not exist" in by["disk"][0]["detail"]
+
+
 def test_the_check_says_how_many_rows_the_ids_keep(place: Path) -> None:
     split = {"dataset": "lab/Toy@v1"}
     lists = {"some.txt": ("train", 8), "few.txt": ("val", 3)}

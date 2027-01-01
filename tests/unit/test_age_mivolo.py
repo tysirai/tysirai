@@ -15,6 +15,7 @@ pytest.importorskip("timm")
 import tysirai.packs.age  # noqa: F401
 from tysirai.core.graph import Graph
 from tysirai.core.taxonomy import taxonomy_record
+from tysirai.hosts import pinned
 from tysirai.packs.age import mivolo as mivolo_module
 from tysirai.packs.age.mivolo import MEAN, STD, MiVOLO, MiVOLONet
 
@@ -40,6 +41,7 @@ def node(weights: dict[str, torch.Tensor], monkeypatch: pytest.MonkeyPatch) -> M
         return "weights"
 
     monkeypatch.setattr(huggingface_hub, "hf_hub_download", download)
+    monkeypatch.setattr(pinned, "_digest", lambda path: mivolo_module.MIVOLO_SHA256)
     monkeypatch.setattr(safetensors.torch, "load_file", lambda path: dict(weights))
     node = MiVOLO()
     node.seen = seen  # type: ignore[attr-defined]
@@ -58,6 +60,20 @@ def test_weights_load_strictly_and_are_not_saved(node: MiVOLO) -> None:
     }
     assert list(node.state_dict()) == [] and [n for n, _ in node.named_modules()] == [""]
     assert node.external_size()["parameters"] == 28761054
+
+
+def test_changed_weights_are_refused(
+    weights: dict[str, torch.Tensor], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    import huggingface_hub
+    from safetensors.torch import save_file
+
+    file = tmp_path / "model.safetensors"
+    save_file({k: v.contiguous() for k, v in weights.items()}, file)  # fits, other numbers
+    monkeypatch.setattr(huggingface_hub, "hf_hub_download", lambda *args, **kwargs: str(file))
+    with pytest.raises(ValueError, match="does not match its SHA-256"):
+        MiVOLO().load()
+    MiVOLO(revision="0" * 40).load()  # no hash is known for another commit
 
 
 def test_age_scale(node: MiVOLO, monkeypatch: pytest.MonkeyPatch) -> None:
