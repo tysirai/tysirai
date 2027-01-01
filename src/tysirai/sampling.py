@@ -4,9 +4,11 @@
 `generation.json`) into a folder:
 
 1. Sample `i` uses the seed `first_seed + i` for its first noise and for the noise of every step,
-   from its own CPU generator, so it does not depend on the batch, the part or the shard.
+   from its own CPU generator, so it does not depend on the batch, the part or the shard. With a
+   condition, it takes the class `i` of the list given, which starts again at its end.
 2. The samples are written in parts of `PART`, `part-<K>.arrow`, with the columns `seed` and
-   `sample`: a PNG image when the data are images, else a float32 array.
+   `sample`: a PNG image when the data are images, else a float32 array. A model with conditions
+   adds `condition_<graph input>`, the class of the sample.
 3. `sample.json` (`sample/1`) has what gives the samples (model, solver, steps, seeds, precision,
    and the step of a training checkpoint), and in `made_by` the parts of each call with its
    device, code and environment. A part counts as finished when it is listed there, so one that
@@ -19,7 +21,8 @@ from __future__ import annotations
 
 import contextlib
 import json
-from collections.abc import Callable, Sequence
+import math
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -31,6 +34,8 @@ from tysirai.files import replace
 
 if TYPE_CHECKING:
     from datasets import Dataset
+
+    from tysirai.train.recipe import Objective
 
 __all__ = ["PART", "PRECISIONS", "SOLVERS", "Sampler", "SamplingError", "load_samples", "sample"]
 
@@ -63,9 +68,35 @@ def not_generative(model: GraphModel) -> str:
     )
 
 
+def _classes(o: Objective, given: Mapping[str, int | Sequence[int]]) -> dict[str, list[int]]:
+    """The values `given` for the conditions of the model, each as a list, when they fit."""
+    said = {
+        k: f"0 to {c.classes - 1}" + (f", or {c.empty} for none" if c.empty is not None else "")
+        for k, c in o.condition.items()
+    }
+    if unknown := sorted(set(given) - set(said)):
+        raise SamplingError(f"the model has no condition {', '.join(map(repr, unknown))}")
+    if missing := [f"{k} ({v})" for k, v in said.items() if k not in given]:
+        raise SamplingError(f"the model needs a condition: {', '.join(missing)}")
+    found = {}
+    for name, value in given.items():
+        c, many = o.condition[name], [value] if isinstance(value, int | np.integer) else value
+        values = [v.tolist() if hasattr(v, "tolist") else v for v in many]
+        if not values:
+            raise ValueError(f"condition {name}: no value")
+        fits = {*range(c.classes), c.empty} - {None}
+        if bad := [v for v in values if not isinstance(v, int | float) or v not in fits]:
+            raise ValueError(f"condition {name}: {bad[0]!r}, expected {said[name]}")
+        found[name] = [int(v) for v in values]
+    return found
+
+
 class Sampler:
     """Draws samples of `model`, on the device it is on. `solver` is the one of its objective.
-    `precision` is that of the network only: the noise, the solver and `restore` are float32."""
+    `precision` is that of the network only: the noise, the solver and `restore` are float32.
+    `guidance` is for a model trained with `drop_condition`: each step takes
+    `none + guidance * (class - none)` of the outputs of the network with the class and with
+    none. At 1, the default, the network runs with the class only."""
 
     def __init__(
         self,
@@ -74,6 +105,7 @@ class Sampler:
         solver: str | None = None,
         steps: int = 50,
         precision: str = "no",
+        guidance: float = 1.0,
     ) -> None:
         from tysirai.train.objectives import make_objective
         from tysirai.train.recipe import Objective
@@ -94,6 +126,14 @@ class Sampler:
             raise SamplingError(f"no solver for the objective {o.type!r}; known: {SOLVERS}")
         if solver not in (None, fits):
             raise SamplingError(f"solver {solver!r}: the objective {o.type} needs {fits!r}")
+        if not (math.isfinite(guidance) and guidance >= 0):
+            raise ValueError(f"guidance: a number from 0, got {guidance}")
+        if guidance != 1 and o.drop_condition is None:
+            raise SamplingError(
+                "guidance: the model was trained without `drop_condition`, so it has no output "
+                "for none"
+            )
+        self.guidance = float(guidance)
         self.solver = fits
         self.objective = make_objective(o.type, o.settings)
         if o.type == "ddpm" and self.objective.betas is not None:
@@ -139,23 +179,39 @@ class Sampler:
         return torch.autocast(kind, dtype=self.dtype)
 
     @torch.no_grad()
-    def draw(self, seeds: Sequence[int]) -> torch.Tensor:
-        """One sample per seed, in the unit of the data, on the CPU."""
+    def draw(
+        self, seeds: Sequence[int], condition: Mapping[str, Sequence[int]] | None = None
+    ) -> torch.Tensor:
+        """One sample per seed, in the unit of the data, on the CPU. `condition` gives, for each
+        condition of the model, the class of each sample."""
         o, step = self.spec, self.model.executor.step
+        classes = _classes(o, condition or {})
+        for name, chosen in classes.items():
+            if len(chosen) != len(seeds):
+                raise ValueError(f"condition {name}: {len(chosen)} values for {len(seeds)} seeds")
         device = next((p.device for p in self.model.parameters()), torch.device("cpu"))
         draws = [torch.Generator().manual_seed(s) for s in seeds]
         x = torch.stack([torch.randn(self.shape, generator=g) for g in draws]).to(device)
-        solver = self._schedule()
-        for t in solver.timesteps:
-            values: dict[str, Any] = {o.clean: x, o.time: t.to(device).expand(len(seeds))}
+        wanted = {k: torch.tensor(v, device=device) for k, v in classes.items()}
+        none = {k: torch.full_like(v, o.condition[k].empty or 0) for k, v in wanted.items()}
+
+        def network(x: torch.Tensor, t: torch.Tensor, given: dict[str, Any]) -> torch.Tensor:
+            values: dict[str, Any] = {o.clean: x, o.time: t.to(device).expand(len(seeds)), **given}
             with self.autocast(device):
                 for name in self.net:
                     step(name, values)
-            given = values[o.output]
-            if self.dtype is not None:  # the solver rounds the sample to the dtype of the output
-                given = given.float()
+            found: torch.Tensor = values[o.output]
+            # the solver rounds the sample to the dtype of the output
+            return found if self.dtype is None else found.float()
+
+        solver = self._schedule()
+        for t in solver.timesteps:
+            given = network(x, t, wanted)
+            if self.guidance != 1:
+                free = network(x, t, none)
+                given = free + self.guidance * (given - free)
             x = solver.step(given, t, x, generator=draws, return_dict=False)[0]
-        values = {o.clean: x}
+        values: dict[str, Any] = {o.clean: x}
         for name in self.back:
             step(name, values)
         found: torch.Tensor = values[o.restore or o.clean].float().cpu()
@@ -180,7 +236,8 @@ def _features(sampler: Sampler, shape: Sequence[int]) -> Any:
         column = getattr(datasets, f"Array{len(shape)}D")(shape=tuple(shape), dtype="float32")
     else:
         raise SamplingError(f"samples of the shape {tuple(shape)} cannot be written")
-    return datasets.Features({"seed": datasets.Value("int64"), "sample": column})
+    classes = {f"condition_{k}": datasets.Value("int64") for k in sampler.spec.condition}
+    return datasets.Features({"seed": datasets.Value("int64"), **classes, "sample": column})
 
 
 def _cell(value: torch.Tensor, image: bool) -> Any:
@@ -192,7 +249,10 @@ def _cell(value: torch.Tensor, image: bool) -> Any:
     return Image.fromarray(pixels[:, :, 0] if pixels.shape[2] == 1 else pixels)
 
 
-def _write_part(path: Path, sampler: Sampler, seeds: range, batch_size: int) -> None:
+def _write_part(
+    path: Path, sampler: Sampler, seeds: range, batch_size: int, classes: dict[str, list[int]]
+) -> None:
+    """The samples of `seeds`; `classes` has the class of each one for each condition."""
     import pyarrow as pa
     from datasets import Dataset
 
@@ -201,10 +261,16 @@ def _write_part(path: Path, sampler: Sampler, seeds: range, batch_size: int) -> 
     with part.open("wb") as file:  # pyarrow keeps a file open that it opened itself
         for at in range(0, len(seeds), batch_size):
             chosen = list(seeds[at : at + batch_size])
-            found = sampler.draw(chosen)
-            cells = [_cell(v, sampler.image) for v in found]
+            own = {k: v[at : at + batch_size] for k, v in classes.items()}
+            found = sampler.draw(chosen, own)
+            samples = [_cell(v, sampler.image) for v in found]
             features = _features(sampler, found.shape[1:])
-            table = Dataset.from_dict({"seed": chosen, "sample": cells}, features=features).data
+            cells = {
+                "seed": chosen,
+                **{f"condition_{k}": v for k, v in own.items()},
+                "sample": samples,
+            }
+            table = Dataset.from_dict(cells, features=features).data
             writer = writer or pa.ipc.new_stream(file, table.table.schema)
             writer.write_table(table.table)
         writer.close()
@@ -249,13 +315,18 @@ def sample(
     trust_code: bool = False,
     progress: Callable[[str], None] | None = None,
     precision: str = "no",
+    condition: Mapping[str, int | Sequence[int]] | None = None,
+    guidance: float = 1.0,
     backend: str | None = None,
 ) -> dict[str, Any]:
     """Draw `n` samples of a generative model into the folder `out`, with the seeds `first_seed`
     to `first_seed + n - 1`. `shard=(i, m)` draws the part of one of `m` processes, all with the
     same folder; `resume` keeps the finished parts. `precision` (`no`, `fp16` or `bf16`) is that
-    of the network, and `backend` the build of a model with several. Gives `path`, `n`, `parts`,
-    `done` (the finished parts) and `complete`; `load_samples` reads the folder."""
+    of the network, and `backend` the build of a model with several. `condition` gives the class
+    for each condition of the model, by its graph input: a number for all samples, or a list (a
+    column of a dataset, for example) whose value `i` is for sample `i`, from the start again at
+    its end. `guidance` above 1 follows the class more strongly (`Sampler`). Gives `path`, `n`,
+    `parts`, `done` (the finished parts) and `complete`; `load_samples` reads the folder."""
     from filelock import FileLock
 
     from tysirai.api import load
@@ -286,7 +357,8 @@ def sample(
             f"the model has no address for {NAME}; save it and load it with tysirai.load"
         )
     model.to(device).eval()
-    sampler = Sampler(model, solver=solver, steps=steps, precision=precision)
+    sampler = Sampler(model, solver=solver, steps=steps, precision=precision, guidance=guidance)
+    classes = _classes(sampler.spec, condition or {})
     with sampler.autocast(device):
         found = precision_of(model, device)
     if sampler.dtype is not None and found["autocast"] is None:  # torch only warns
@@ -297,6 +369,8 @@ def sample(
         "solver": sampler.solver, "steps": steps, "first_seed": first_seed, "n": n, "part": PART,
         "column": "image" if sampler.image else "array", "precision": found,
     }  # fmt: skip
+    if classes:
+        gives |= {"condition": classes, "guidance": sampler.guidance}
     if model.checkpoint is not None:
         gives["checkpoint"] = {"step": model.checkpoint["step"]}
     gives = json.loads(json.dumps(gives))
@@ -329,7 +403,8 @@ def sample(
             continue
         first = first_seed + k * PART
         seeds = range(first, min(first + PART, first_seed + n))
-        _write_part(_file(out, k), sampler, seeds, batch_size)
+        own = {c: [v[(s - first_seed) % len(v)] for s in seeds] for c, v in classes.items()}
+        _write_part(_file(out, k), sampler, seeds, batch_size, own)
         made["parts"].append(k)
         with lock:  # another shard may have written since
             record = _read(out)

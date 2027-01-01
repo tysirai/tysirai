@@ -190,11 +190,11 @@ def test_shards_a_resume_and_batches_give_the_same_samples(
 
     draw, calls = Sampler.draw, []
 
-    def stopping(self: Sampler, seeds: Any) -> torch.Tensor:
+    def stopping(self: Sampler, seeds: Any, *more: Any) -> torch.Tensor:
         calls.append(seeds)
         if len(calls) == 6:  # in the middle of the third part
             raise KeyboardInterrupt
-        return draw(self, seeds)
+        return draw(self, seeds, *more)
 
     monkeypatch.setattr(Sampler, "draw", stopping)
     with pytest.raises(KeyboardInterrupt):

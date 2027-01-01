@@ -689,13 +689,16 @@ def data_init(
     ] = None,
     task: Annotated[str, typer.Option(help="Its task, e.g. facial-age-estimation.")] = "unknown",
     to: Annotated[Path | None, typer.Option(help="Folder for the parquet files.")] = None,
+    subset: Annotated[
+        str | None, typer.Option(help="One subset (configuration) of a dataset of Hugging Face.")
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Make a dataset from your images, audio or tables: parquet files and a draft card. Your files
     stay as they are, and nothing is sent anywhere."""
     try:
         made = service.data_init(
-            path, name, version=version, inputs=_listed(inputs), task=task, to=to
+            path, name, version=version, inputs=_listed(inputs), task=task, to=to, subset=subset
         )
     except ServiceError as exc:
         _fail(exc)
@@ -1211,6 +1214,17 @@ def sample_command(
     precision: Annotated[
         str, typer.Option(help="Precision of the network: no (as the weights), fp16 or bf16.")
     ] = "no",
+    condition: Annotated[
+        list[str] | None,
+        typer.Option(
+            help="Class of the samples, by the graph input that takes it, e.g. y=7; with y=0,1,2 "
+            "the samples take them in turn. Repeatable."
+        ),
+    ] = None,
+    guidance: Annotated[
+        float,
+        typer.Option(help="How strongly the samples follow the class; 1 is without guidance."),
+    ] = 1.0,
     device: Annotated[str | None, typer.Option(help="cpu, cuda, cuda:1, ...")] = None,
     resume: Annotated[bool, typer.Option("--resume", help="Keep the finished parts.")] = False,
     shard: Annotated[
@@ -1228,11 +1242,20 @@ def sample_command(
 ) -> None:
     """Draw samples from a generative model, one seed per sample."""
     say = None if as_json else (lambda message: console.print(escape(message)))
+    form = "NAME=CLASS, with whole numbers, e.g. y=7 or y=0,1,2"
+    classes = {}
+    for key, text in _pairs(condition, "--condition", form).items():
+        if re.fullmatch(r"-?[0-9]+(,-?[0-9]+)*", text) is None:
+            errors.print(f"[bold red]error[/]: --condition {escape(key)}={escape(text)}: "
+                         f"expected {form}", soft_wrap=True)  # fmt: skip
+            raise typer.Exit(2)
+        classes[key] = [int(v) for v in text.split(",")]
     try:
         result = service.sample(
             name, out, n=n, first_seed=first_seed, solver=solver, steps=steps,
             batch_size=batch_size, device=device, resume=resume, shard=_shard(shard),
             trust_code=trust_code, progress=say, precision=precision, backend=backend,
+            condition=classes, guidance=guidance,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)

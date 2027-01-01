@@ -195,6 +195,30 @@ def test_a_recipe_names_the_label(photos: Path, tmp_path: Path) -> None:  # noqa
     assert "sensitive_inputs" not in record
 
 
+def test_a_condition_of_a_generative_model_names_the_label(photos: Path, tmp_path: Path) -> None:  # noqa: F811
+    of_the_dataset(photos)
+    file = photos / "Toy/protocols.yaml"
+    data = yaml.safe_load(file.read_text(encoding="utf-8"))
+    data["fields"]["label"] = {"from": "gender", "map": {"a": 0, "b": 1}}
+    write(file, data)
+    saved = json.loads(recipe(tmp_path, media="image").model_dump_json(exclude_none=True))
+    del saved["loss"], saved["data"]["target"]
+    saved["objective"] = {
+        "type": "flow_matching", "input": "x", "time": "t", "output": "m:out",
+        "condition": {"y": {"field": "label", "classes": 2}},
+    }  # fmt: skip
+    out = tmp_path / "run"
+    for field in ("label", "gender"):  # made from the label, and the label itself
+        saved["objective"]["condition"]["y"]["field"] = field
+        said = r"objective\.condition: .*allow_sensitive: \[gender\]"
+        with pytest.raises(TrainingError, match=said):
+            train(Recipe.model_validate(saved), out, device="cpu")
+        assert not out.exists()
+    saved["data"]["allow_sensitive"] = ["gender"]
+    record = training_record(Recipe.model_validate(saved), out, GraphModel(GRAPH))
+    assert record["sensitive_inputs"] == ["gender"]
+
+
 def test_a_field_that_a_model_makes(photos: Path) -> None:  # noqa: F811
     of_the_dataset(photos)
     file = photos / "Toy/protocols.yaml"

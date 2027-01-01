@@ -23,7 +23,8 @@ import os
 import re
 import shutil
 import tempfile
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
+from glob import escape
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any
 
@@ -34,6 +35,7 @@ from tysirai.catalog.listed import TREE_FILE
 from tysirai.catalog.protocols import PROTOCOLS_FILE, ProtocolSource, dataset_entries
 from tysirai.catalog.scanner import Registry, scan
 from tysirai.catalog.tiers import CatalogError, Found, catalog_dirs, own_root
+from tysirai.core.schema import load_yaml
 from tysirai.hosts.config import home
 from tysirai.hosts.integrity import sha256_file
 from tysirai.hosts.names import parse_ref
@@ -47,7 +49,17 @@ CLASSES = 200
 """Texts with at most this many values, each used twice on average, are classes."""
 SHARD = 500 * 10**6
 """The size of a parquet file, about."""
+SPLITS = {
+    "train": ("train", "training"),
+    "validation": ("validation", "valid", "val", "dev"),
+    "test": ("test", "testing", "eval", "evaluation"),
+}
+"""The names of the folders and files that are splits, as `datasets` has them."""
 MEDIA = {"Image": "image", "Audio": "audio", "Video": "video"}
+ROW_NUMBERS = {"id", "idx", "index", "unnamed: 0", "__index_level_0__"}
+"""Columns that count the rows when no value repeats, so they are no label."""
+KINDS = {".csv": "csv", ".tsv": "csv", ".json": "json", ".jsonl": "json", ".parquet": "parquet"}
+"""The table files, and the reader of `datasets` for each."""
 LIST = "manifests/release.tsv.gz"
 UNKNOWN = "unknown"
 
@@ -58,26 +70,27 @@ def from_files(
 ) -> Dataset:  # fmt: skip
     """A dataset from a folder or a file that `datasets` can read: images or audio in a folder per
     class, with or without a `metadata.csv`, and CSV, JSON or parquet files. Folders or files named
-    train, test or validation are the splits."""
+    train, test or validation are the splits, unless the `README.md` of the folder names the files
+    of its splits."""
     import datasets
 
     path = Path(path)
     if not path.exists():
         raise ValueError(f"{path} does not exist")
     _free(name, version)
-    kinds = {".csv": "csv", ".tsv": "csv", ".json": "json", ".jsonl": "json", ".parquet": "parquet"}
-    if path.is_file() and path.suffix.lower() not in kinds:
-        raise ValueError(f"{path.name}: a file is one of {', '.join(kinds)}; else give a folder")
+    if path.is_file() and path.suffix.lower() not in KINDS:
+        raise ValueError(f"{path.name}: a file is one of {', '.join(KINDS)}; else give a folder")
     home().mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix=".init-", dir=home(), ignore_cleanup_errors=True) as t:
         try:
             if path.is_file():
                 more = {"sep": "\t"} if path.suffix.lower() == ".tsv" else {}
                 data = datasets.load_dataset(
-                    kinds[path.suffix.lower()], data_files=str(path), cache_dir=t, **more
+                    KINDS[path.suffix.lower()], data_files=str(path), cache_dir=t, **more
                 )
             else:
-                data = datasets.load_dataset(str(path.resolve()), cache_dir=t)
+                files = _split_files(path)
+                data = datasets.load_dataset(str(path.resolve()), data_files=files, cache_dir=t)
         except (datasets.exceptions.DatasetsError, FileNotFoundError) as exc:
             raise ValueError(f"{path}: datasets cannot read it: {exc}") from exc
         made = from_hf(data, name, version=version, inputs=inputs, task=task, to=to)
@@ -85,13 +98,57 @@ def from_files(
         return made
 
 
+def _declares_files(path: Path) -> bool:
+    """Whether the settings that `datasets` reads in a folder name the files of the splits."""
+    from huggingface_hub import metadata_load
+
+    settings: dict[str, Any] = {}
+    if (page := path / "README.md").is_file():
+        settings |= metadata_load(page) or {}
+    if (file := path / ".huggingface.yaml").is_file():  # it goes before the page
+        settings |= load_yaml(file.read_text(encoding="utf-8"), file.name, strict=False) or {}
+    return any({"data_files", "data_dir"} & {*config} for config in settings.get("configs") or [])
+
+
+def _split_files(path: Path) -> dict[str, list[str]] | None:
+    """The files of each split of a folder; None leaves it to `datasets`. That library also takes a
+    class named `crash test` for a split: its images are then in the wrong split or in two, and
+    those of other classes in none."""
+
+    if _declares_files(path):
+        return None
+
+    def split_of(word: str) -> str | None:
+        return next((split for split, names in SPLITS.items() if word.lower() in names), None)
+
+    inside = (p.relative_to(path) for p in sorted(path.rglob("*")) if p.is_dir())
+    folders = [p for p in inside if not any(part[0] in "._" for part in p.parts)]
+    named = [p for p in folders if split_of(p.name) is not None]
+    tops = [p for p in named if not any(other in p.parents for other in named)]
+    if tops:
+        found: dict[str, list[str]] = {}
+        for top in tops:
+            found.setdefault(split_of(top.name) or "", []).append(f"{escape(top.as_posix())}/**")
+        known = {*tops, *(parent for top in tops for parent in top.parents)}
+        if other := [p for p in folders if p not in known and not {*tops} & {*p.parents}]:
+            names = [p.as_posix() for p in other[:5]]
+            raise ValueError(f"{path}: the folders {names} are beside those of the splits")
+        return found
+    for file in path.rglob("*"):
+        named_here = file.suffix.lower() in KINDS or file.parent == path
+        if named_here and file.is_file() and split_of(re.split(r"[-._ ]", file.stem)[0]):
+            return None
+    return {"train": ["**"]}
+
+
 def from_hf(
     data: Any, name: str, *, version: str = "v1", inputs: Sequence[str] = (),
     task: str = UNKNOWN, to: Path | None = None, source: str | None = None,
+    terms: str | None = None,
 ) -> Dataset:  # fmt: skip
     """A `datasets.Dataset` or `DatasetDict` as the dataset `name`, `org/name`, written to the
     folder `to`. `inputs` are the columns that a model gets, when the data has no image, audio or
-    video column and no column of free text."""
+    video column and no column of free text. `terms` is the name of the license."""
     import datasets
     from datasets.table import embed_table_storage
 
@@ -106,7 +163,7 @@ def from_hf(
     root = to if to is not None else home() / "data" / name / version
     if root.exists() and any(root.iterdir()):
         raise ValueError(f"{root} is not empty: choose another folder (to)")
-    about = _describe(tables, inputs)  # before anything is written
+    about = _describe(tables, inputs, _class_columns(data))  # before anything is written
     root.parent.mkdir(parents=True, exist_ok=True)
     draft = Path(tempfile.mkdtemp(prefix=".own-", dir=root.parent))
     try:
@@ -125,12 +182,26 @@ def from_hf(
     finally:
         shutil.rmtree(draft, ignore_errors=True)
     sizes = {split: len(table) for split, table in tables.items()}
-    return _register(root, files, sizes, about, name, version, task, source)
+    return _register(root, files, sizes, about, name, version, task, source, terms)
 
 
-def from_hub(address: str, *, download: bool = False, inputs: Sequence[str] = ()) -> Dataset:
+def subset_name(repo: str, subset: str) -> str:
+    """The name of a subset as a dataset of its own, `user/name--subset`. Hugging Face refuses `--`
+    in a name, so no other dataset has it."""
+    # shortcut: two subsets that differ only in upper case share a folder on Windows
+    plain = re.sub(r"[^A-Za-z0-9._-]+", "-", subset).strip("._-")
+    if plain != subset:  # two subsets never get one name
+        plain = f"{plain}-{hashlib.sha256(subset.encode()).hexdigest()[:6]}".lstrip("-")
+    return f"{repo}--{plain}"
+
+
+def from_hub(
+    address: str, *, download: bool = False, to: Path | None = None, inputs: Sequence[str] = (),
+    subset: str | None = None,
+) -> Dataset:  # fmt: skip
     """The dataset `hf://datasets/user/name`, or `...@commit`, at one commit. One that TysirAI
-    published has its card; another one gets a draft, for which its files are needed."""
+    published has its card; another one gets a draft, for which its files are needed. `subset` is
+    one of its configurations, when it has several."""
     import datasets
     from datasets.packaged_modules.parquet.parquet import Parquet
 
@@ -144,14 +215,16 @@ def from_hub(address: str, *, download: bool = False, inputs: Sequence[str] = ()
     commit = host.commit(repo, match[2])
     files = host.files(repo, commit)
     if f"tysirai/{CARD_FILE}" in files:
+        if subset is not None:
+            raise CatalogError(f"{repo} has a card of TysirAI, which has no subsets")
         dataset = Dataset(fetch_card(repo, revision=commit))
-        return dataset.download() if download else dataset
-    version = "v1"
-    source = f"https://huggingface.co/datasets/{repo}/tree/{commit}"
-    for each in _versions(repo):
-        if each.lineage.source == source:  # made here before
-            return Dataset(Found(each, own_root(repo) / "datasets", True))
-        version = f"v{max(int(each.version[1:]) + 1, int(version[1:]))}"
+        return dataset.download(to) if download else dataset
+    tree = f"https://huggingface.co/datasets/{repo}/tree/{commit}"
+    name, source = repo, tree
+    if subset is not None:
+        name, source = subset_name(repo, subset), f"{tree}#{subset}"
+    if (made := _made(name, source)) is not None:
+        return made
     if not download:
         size = sum(files.values())
         raise CatalogError(
@@ -159,13 +232,25 @@ def from_hub(address: str, *, download: bool = False, inputs: Sequence[str] = ()
             f"({size / 1e6:,.1f} MB in the repository): download=True"
         )
     try:
-        builder = datasets.load_dataset_builder(repo, revision=commit)
-    except (datasets.exceptions.DatasetsError, FileNotFoundError, ValueError) as exc:
-        raise CatalogError(f"{repo}: datasets cannot read it: {exc}") from exc
+        subsets = datasets.get_dataset_config_names(repo, revision=commit)
+        if subset not in subsets and (subset is not None or len(subsets) > 1):
+            what = "choose one" if subset is None else f"{subset!r} is not one of them"
+            raise CatalogError(f"{repo} has the subsets {subsets}: {what} (subset)")
+        builder = datasets.load_dataset_builder(repo, subset or subsets[0], revision=commit)
+    except (datasets.exceptions.DatasetsError, FileNotFoundError, ValueError, RuntimeError) as exc:
+        if isinstance(exc, CatalogError):
+            raise
+        raise CatalogError(f"{repo}: datasets cannot read it: {exc}") from exc  # or has a script
+    if len(subsets) == 1:  # the dataset itself
+        name, source = repo, tree
+        if (made := _made(name, source)) is not None:
+            return made
+    version = f"v{max((int(card.version[1:]) for card in _versions(name)), default=0) + 1}"
+    terms = host.terms(repo, commit)
     if not isinstance(builder, Parquet):  # images in folders, CSV: written as parquet here
         return from_hf(
-            datasets.load_dataset(repo, builder.config.name, revision=commit), repo,
-            version=version, inputs=inputs, source=source,
+            datasets.load_dataset(repo, builder.config.name, revision=commit), name,
+            version=version, inputs=inputs, to=to, source=source, terms=terms,
         )  # fmt: skip
     start = f"hf://datasets/{repo}@{commit}/"
     rels = {
@@ -175,22 +260,31 @@ def from_hub(address: str, *, download: bool = False, inputs: Sequence[str] = ()
     }
     if strange := [rel for rel in rels if rel not in files]:
         raise CatalogError(f"{repo}: {strange[:3]} are not files of the repository")
-    root = home() / "data" / repo / version
+    root = to if to is not None else home() / "data" / name / version
     fetch_files(host, repo, commit, {rel: files[rel] for rel in rels}, root)
-    tables = {
-        split: _named(
-            datasets.load_dataset(
-                "parquet", data_files=[str(root / r) for r in sorted(rels) if rels[r] == split],
-                split="train",
-            )
+    data = {
+        split: datasets.load_dataset(
+            "parquet", data_files=[str(root / r) for r in sorted(rels) if rels[r] == split],
+            split="train",
         )
         for split in dict.fromkeys(rels.values())
     }  # fmt: skip
+    tables = {split: _named(table) for split, table in data.items()}
     sizes = {split: len(table) for split, table in tables.items()}
-    about = _describe(tables, inputs)
-    dataset = _register(root, rels, sizes, about, repo, version, UNKNOWN, source)
+    about = _describe(tables, inputs, _class_columns(data))
+    dataset = _register(root, rels, sizes, about, name, version, UNKNOWN, source, terms)
     write_origin(dataset.found.folder, "huggingface", repo, commit)
     return dataset
+
+
+def _made(name: str, source: str) -> Dataset | None:
+    """The dataset of the user that was made from `source` before."""
+    from tysirai.data.dataset import Dataset
+
+    for card in _versions(name):
+        if card.lineage.source == source:
+            return Dataset(Found(card, own_root(name) / "datasets", True))
+    return None
 
 
 def _versions(name: str) -> list[DatasetCard]:
@@ -236,6 +330,16 @@ def _named(table: Any) -> Any:
     return class_names(table)
 
 
+def _class_columns(tables: Mapping[str, Any]) -> set[str]:
+    """The columns that hold classes by their type, however many there are."""
+    import datasets
+
+    return {
+        name for table in tables.values() for name, kind in table.features.items()
+        if isinstance(kind, datasets.ClassLabel)
+    }  # fmt: skip
+
+
 def _bytes(table: Any) -> int:
     """The size of a table with its files, which are not in it yet."""
     size = int(table.data.nbytes)
@@ -247,7 +351,9 @@ def _bytes(table: Any) -> int:
     return size
 
 
-def _describe(tables: Mapping[str, Any], inputs: Sequence[str]) -> dict[str, Any]:
+def _describe(
+    tables: Mapping[str, Any], inputs: Sequence[str], classes: Collection[str] = ()
+) -> dict[str, Any]:
     """The sections `samples` and `layers` of a card, from the data."""
     features = next(iter(tables.values())).features
     if other := [split for split, t in tables.items() if t.features != features]:
@@ -258,13 +364,15 @@ def _describe(tables: Mapping[str, Any], inputs: Sequence[str]) -> dict[str, Any
     arrays: dict[str, Any] = {}
     layers: dict[str, Any] = {}
     labels: dict[str, tuple[Any, list[Any]]] = {}
+    rows: list[str] = []
     total = sum(map(len, tables.values()))
     for name, kind in features.items():
         if (found := MEDIA.get(type(kind).__name__)) is not None:
             if not inputs or name in inputs:
                 media[name] = found
             continue
-        cells = [v for t in tables.values() for v in t.with_format("arrow")[name].to_pylist()]
+        parts = [t.with_format("arrow")[name].to_pylist() for t in tables.values()]
+        cells = [v for part in parts for v in part]
         known = [v for v in cells if v is not None]
         if name in inputs:
             media[name], array = _input(name, known)
@@ -272,9 +380,13 @@ def _describe(tables: Mapping[str, Any], inputs: Sequence[str]) -> dict[str, Any
                 arrays[name] = array
         else:
             labels[name] = kind, known
+            if name.lower() in ROW_NUMBERS and all(len({*map(str, p)}) == len(p) for p in parts):
+                rows.append(name)
+    if len(labels) + len(media) > len(rows) + 1:  # an input and a label are left
+        labels = {name: about for name, about in labels.items() if name not in rows}
     texts = [
         name for name, (_, known) in labels.items()
-        if known and isinstance(known[0], str) and not _classes(known)
+        if known and isinstance(known[0], str) and name not in classes and not _classes(known)
     ]  # fmt: skip
     if not media and len(texts) == 1:
         media[texts[0]] = "text"
@@ -286,7 +398,7 @@ def _describe(tables: Mapping[str, Any], inputs: Sequence[str]) -> dict[str, Any
             "level": "sample",
             "scheme": f"the column {name} of the source; describe here how it was made",
             "coverage": round(len(known) / total, 6) if total else 0.0,
-            **_layer(kind, known),
+            **_layer(kind, known, name in classes),
         }
     if not layers:
         raise ValueError(f"the data has no label beside {[*media]}, and a card needs one")
@@ -316,7 +428,7 @@ def _input(name: str, known: list[Any]) -> tuple[str, dict[str, Any] | None]:
     return "number", None
 
 
-def _layer(kind: Any, known: list[Any]) -> dict[str, Any]:
+def _layer(kind: Any, known: list[Any], classes: bool = False) -> dict[str, Any]:
     """The type of a label column, and its values or its range."""
     import datasets
 
@@ -325,7 +437,7 @@ def _layer(kind: Any, known: list[Any]) -> dict[str, Any]:
     if isinstance(known[0], bool):
         return {"type": "label.bool"}
     if isinstance(known[0], str):
-        if not _classes(known):
+        if not classes and not _classes(known):
             return {"type": "label.text"}
         return {"type": "label.class", "values": {v: v for v in sorted(set(known)) if v}}
     if isinstance(known[0], int | float):
@@ -337,7 +449,7 @@ def _layer(kind: Any, known: list[Any]) -> dict[str, Any]:
 
 def _register(
     root: Path, files: dict[str, str], sizes: dict[str, int], about: dict[str, Any], name: str,
-    version: str, task: str, source: str | None,
+    version: str, task: str, source: str | None, terms: str | None = None,
 ) -> Dataset:  # fmt: skip
     """Write the draft card of the parquet `files` (path to split) under `root`, and record the
     copy."""
@@ -369,7 +481,7 @@ def _register(
             "card": "dataset-card/3", "name": name, "version": version, "title": short,
             "tasks": [task], "lineage": {"source": where},
             "license": {
-                "name": UNKNOWN, "redistribution": "unstated", "commercial": "unstated",
+                "name": terms or UNKNOWN, "redistribution": "unstated", "commercial": "unstated",
                 "checked": dt.date.today().isoformat(),
             },
             "acquire": {"access": UNKNOWN, "source": where},
@@ -414,8 +526,6 @@ def save_protocol(source: ProtocolSource) -> str:
             "protocols": "protocols/1", "dataset": f"{found.card.name}@{found.card.version}",
         }  # fmt: skip
         if path.is_file():
-            from tysirai.core.schema import load_yaml
-
             old = load_yaml(path.read_text(encoding="utf-8"))
         if fields:
             old["fields"] = {**(old.get("fields") or {}), **fields}

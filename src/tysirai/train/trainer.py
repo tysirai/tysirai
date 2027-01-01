@@ -252,7 +252,9 @@ def _train(
     of_cards = [*(recipe.data.train * of_card), *(recipe.data.val * val_of_card)]
     spec = _array_spec(recipe, of_cards)  # refused before a file is written
     try:
-        sensitive_media(of_cards, recipe.data.media, recipe.data.allow_sensitive)
+        sensitive_media(
+            of_cards, recipe.data.media, recipe.data.allow_sensitive, conditions=_conditions(recipe)
+        )
     except ValueError as exc:
         raise TrainingError(str(exc)) from exc
     array, val_array = spec if of_card else None, spec if val_of_card else None
@@ -381,6 +383,10 @@ def _train(
                 json.dumps({"of": len(checked), "rows": few_rows}) + "\n", encoding="utf-8"
             )
         checked = checked.select(few_rows)
+    for some, what in ((rows, "training"), (checked, "validation")):
+        # a transform in code may need the other columns: its labels are checked at their batch
+        if some is not None and getattr(some, "format", {}).get("type") != "custom":
+            read_conditions(some, recipe, range(len(some)), what)
     if recipe.data.filter_targets:
         before = len(rows)
         rows = _filter_targets(rows, model, recipe, input_name, array)
@@ -680,8 +686,9 @@ def _train(
                     parents = None
                     if recipe.mixes:
                         images, parents = _mix(images, recipe, step, rank * share + start)
-                    # an objective draws the times and the noise of these rows itself
-                    given = (images,) if loss_fn is not None else (images, few, epoch)
+                    # an objective draws the times and the noise of these rows itself; it has no
+                    # targets, but the values of its conditions
+                    given = (images,) if loss_fn is not None else (images, few, epoch, targets)
                     last_part = start + device_batch >= share
                     # the gradients are averaged over the processes once, at the last batch
                     with contextlib.ExitStack() as syncing:
@@ -1033,6 +1040,36 @@ def check_targets(
     return None
 
 
+def _conditions(recipe: Recipe) -> list[str]:
+    """The columns that a generative model takes as a condition."""
+    return (
+        [] if recipe.objective is None else [c.field for c in recipe.objective.condition.values()]
+    )
+
+
+def read_conditions(
+    batch: Any, recipe: Recipe, few: Sequence[int], what: str = "training"
+) -> dict[str, torch.Tensor]:
+    """The class of each row for the conditions of an objective, by their graph input. `batch`
+    has the columns of the rows `few`; a class out of range is refused, with its first row."""
+    found: dict[str, torch.Tensor] = {}
+    columns = getattr(batch, "column_names", batch)
+    for name, c in {} if recipe.objective is None else recipe.objective.condition.items():
+        if c.field not in columns:
+            raise TrainingError(f"condition {name}: the {what} data has no column {c.field!r}")
+        given = [v.tolist() if hasattr(v, "tolist") else v for v in batch[c.field]]
+        if bad := [i for i, v in enumerate(given) if v not in range(c.classes)]:
+            at = bad[0]
+            own = next((n for n in (recipe.data.id, "sample_id") if n in columns), None)
+            where = f"{what} row {few[at]}" if own is None else f"sample {batch[own][at]!r}"
+            raise TrainingError(
+                f"condition {name}: {where}: {c.field} {given[at]!r} is not a class from 0 to "
+                f"{c.classes - 1}; {len(bad)} of {len(given)} rows do not fit"
+            )
+        found[name] = torch.tensor([int(v) for v in given], dtype=torch.int64)
+    return found
+
+
 def _balance(
     recipe: Recipe, rows: Any, classes: int, out: Path, restoring: bool, main: bool
 ) -> list[float] | None:
@@ -1130,19 +1167,21 @@ def _upstream(model: GraphModel, ref: str, cut: str | None = None) -> tuple[set[
 def _parts(model: GraphModel, o: Objective) -> tuple[list[str], list[str]]:
     """The nodes before the noise is added, and those of the network, in their order. A graph
     whose network sees the data without the noise is refused: its loss would mean nothing."""
-    inputs = sorted(model.document.inputs)
-    if inputs != sorted([o.input, o.time]):
-        raise TrainingError(
-            f"objective: the graph inputs must be {o.input!r} and {o.time!r}, got {inputs}"
-        )
+    inputs, conditions = sorted(model.document.inputs), sorted(o.condition)
+    if inputs != sorted([o.input, o.time, *conditions]):
+        wanted = f"{o.input!r} and {o.time!r}"
+        if conditions:
+            wanted = f"{o.input!r}, {o.time!r} and the conditions {conditions}"
+        raise TrainingError(f"objective: the graph inputs must be {wanted}, got {inputs}")
     before, read = _upstream(model, o.clean) if o.prepare is not None else (set(), {o.input})
     if read != {o.input}:
         raise TrainingError(f"objective.prepare: {o.clean} must read {o.input!r} only")
     net, read = _upstream(model, o.output, o.clean)
-    if read != {o.clean, o.time}:
+    if read != {o.clean, o.time, *conditions}:
+        also = f", the conditions {conditions}" if conditions else ""
         raise TrainingError(
             f"objective.output: {o.output} must read the noisy value of {o.clean!r} and the time "
-            f"{o.time!r}, and nothing else; it reads {sorted(read)}"
+            f"{o.time!r}{also}, and nothing else; it reads {sorted(read)}"
         )
     if o.restore is not None and _upstream(model, o.restore, o.clean)[1] != {o.clean}:
         raise TrainingError(f"objective.restore: {o.restore} must read {o.clean!r} only")
@@ -1150,8 +1189,8 @@ def _parts(model: GraphModel, o: Objective) -> tuple[list[str], list[str]]:
 
 
 def _draws(seed: int, epoch: int, rows: list[int], tag: int) -> list[torch.Generator]:
-    """One generator per row. The tag (1 in training, 2 in validation) keeps the draws apart from
-    those of the augmentation and of the other tag."""
+    """One generator per row. The tag (1 in training, 2 in validation, 3 for the conditions that
+    are dropped) keeps the draws apart from those of the augmentation and of the other tags."""
     key = [np.random.SeedSequence([seed, row, epoch, tag]) for row in rows]
     return [torch.Generator().manual_seed(int(k.generate_state(1, np.uint64)[0])) for k in key]
 
@@ -1181,14 +1220,30 @@ class _Noisy(torch.nn.Module):
             )
         return x
 
-    def forward(self, images: Any, rows: list[int], epoch: int, tag: int = 1) -> Any:
+    def forward(
+        self,
+        images: Any,
+        rows: list[int],
+        epoch: int,
+        conditions: dict[str, torch.Tensor],
+        tag: int = 1,
+    ) -> Any:
+        batch, share = self.clean(images), self.spec.drop_condition
+        conditions = {k: v.to(batch.device) for k, v in conditions.items()}
+        if tag == 1 and share is not None:
+            # generators of their own: the times and the noise are those of a run without it
+            draws = [torch.rand((), generator=g) for g in _draws(self.seed, epoch, rows, 3)]
+            lost = torch.stack(draws).to(batch.device) < share
+            for k, v in conditions.items():
+                conditions[k] = v.masked_fill(lost, cast(int, self.spec.condition[k].empty))
+
         def run(x: torch.Tensor, t: torch.Tensor) -> Any:
-            values: dict[str, Any] = {self.spec.clean: x, self.spec.time: t}
+            values: dict[str, Any] = {self.spec.clean: x, self.spec.time: t, **conditions}
             for name in self.net:
                 self.model.executor.step(name, values)
             return values[self.spec.output]
 
-        return self.objective(run, self.clean(images), _draws(self.seed, epoch, rows, tag))
+        return self.objective(run, batch, _draws(self.seed, epoch, rows, tag))
 
 
 class _Rest(torch.nn.Module):
@@ -1840,7 +1895,7 @@ def _data(
 
     parts = []
     for s in splits:
-        needs = [recipe.data.media, recipe.data.target, *([recipe.data.id] if s.ids else [])]
+        needs = [*recipe.data_fields, *([recipe.data.id] if s.ids else [])]
         rows = load_dataset(s.dataset, s.split, needs=[n for n in needs if n is not None])
         if s.ids is not None:
             text = lists[s.ids].decode("utf-8")
@@ -2022,7 +2077,13 @@ def _validate_objective(
                     names=batch.get("sample_id"), array=array, at=few,
                 )  # fmt: skip
                 with accelerator.autocast():
-                    loss = noisy(_to(images, accelerator.device), few, 0, tag=2)
+                    loss = noisy(
+                        _to(images, accelerator.device),
+                        few,
+                        0,
+                        read_conditions(batch, recipe, few, "validation"),
+                        tag=2,
+                    )
                 parts.append((start, float(loss) * len(few)))
     finally:
         model.train()
@@ -2292,8 +2353,9 @@ def _compose(spec: str) -> Any:
 
 
 class _Parts(torch.utils.data.Dataset[Any]):
-    """The parts of the steps, by their epoch and rows: the targets, and the images on the CPU.
-    A copy of it goes to each worker process (#820), so it holds no model."""
+    """The parts of the steps, by their epoch and rows: the targets (of an objective, the values
+    of its conditions), and the images on the CPU. A copy of it goes to each worker process
+    (#820), so it holds no model."""
 
     def __init__(
         self, rows: Any, recipe: Recipe, ragged: bool, array: ArraySpec | None, kept: int | None
@@ -2311,7 +2373,9 @@ class _Parts(torch.utils.data.Dataset[Any]):
             batch[data.media], self.recipe, self.ragged, few, epoch, batch.get("sample_id"),
             self.array, self.kept, numbers,
         )  # fmt: skip
-        return (None if self.recipe.objective is not None else batch[data.target]), images
+        if self.recipe.objective is not None:
+            return read_conditions(batch, self.recipe, few), images
+        return batch[data.target], images
 
     def __getitem__(self, key: tuple[int, list[int]]) -> Any:
         if torch.utils.data.get_worker_info() is None:
@@ -2707,9 +2771,11 @@ def _generation_record(noisy: _Noisy, read: Callable[[], Any], device: Any) -> d
     random.setstate(of_python)  # a transform of the dataset may draw from these two
     np.random.set_state(of_numpy)
     o = noisy.spec
+    # without a condition, the two fields are left out: older versions would refuse the record
+    out = set() if o.condition else {"condition", "drop_condition"}
     record = {
         "schema": "generation/1",
-        "objective": o.model_dump(mode="json"),
+        "objective": o.model_dump(mode="json", exclude=out),
         "times": getattr(noisy.objective, "times", None),
         "shape": shape,
     }
@@ -2761,7 +2827,9 @@ def training_record(recipe: Recipe, out: Path, model: GraphModel) -> dict[str, A
     init = recipe.init if isinstance(recipe.init, str) else "pretrained"
     chosen = named(recipe.data.val) if recipe.select is not None else []
     spec, splits = _array_spec(recipe), [*recipe.data.train, *recipe.data.val]
-    read = sensitive_media(splits, recipe.data.media, None)  # refused before the training
+    read = sensitive_media(  # refused before the training
+        splits, recipe.data.media, None, conditions=_conditions(recipe)
+    )
     arrays = None if spec is None else {recipe.data.media: model_meaning(model.document, spec)}
     return training_data(recipe.model, init, named(recipe.data.train), chosen, arrays, read)
 

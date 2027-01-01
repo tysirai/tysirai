@@ -264,8 +264,10 @@
   ],
   "sample": [
    "--batch-size",
+   "--condition",
    "--device",
    "--first-seed",
+   "--guidance",
    "--json",
    "--n",
    "--out",
@@ -474,7 +476,9 @@
    "*shard",
    "*trust_code",
    "*progress",
-   "*precision"
+   "*precision",
+   "*condition",
+   "*guidance"
   ],
   "train": [
    "*args",
@@ -765,7 +769,9 @@
    "*shard",
    "*trust_code",
    "*progress",
-   "*precision"
+   "*precision",
+   "*condition",
+   "*guidance"
   ],
   "save_design": [
    "document",

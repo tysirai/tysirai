@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 import weakref
 from pathlib import Path
 from typing import Any, ClassVar
@@ -19,6 +20,7 @@ from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.schema import load_document
 from tysirai.core.types import Port, Tensor
+from tysirai.runtime.stream import StreamExecutor
 
 CALLS = {"double": 0, "half": 0}
 
@@ -345,3 +347,28 @@ def test_a_reserved_name_keeps_its_suffix(classifier_doc: dict[str, Any]) -> Non
     assert any(n.startswith("nodes.training_node.") for n in names)
     rules = [r["rename"]["to"] for r in weight_map(doc)["rules"]]
     assert r"nodes.training_node.\1" in rules
+
+
+def test_the_runtime_settings_without_an_effect_are_named_once(classifier_doc: dict) -> None:
+    classifier_doc["runtime"] = {
+        "devices": {"all": [0]},
+        "nodes": {"proj": {"bias": False}},
+        "taps": ["proj:out"],
+        "deterministic": True,
+        "placement": {"proj": "cpu"},
+        "edges": {"proj:out": {"max": 2}},
+    }
+    with pytest.warns(UserWarning) as caught:
+        model = GraphModel(classifier_doc)
+        model(x=torch.ones(1, 16))
+        StreamExecutor(model.executor)
+    (message,) = [str(w.message) for w in caught]
+    assert "deterministic, devices, nodes, taps" in message and "no effect" in message
+    assert "placement" not in message and "edges" not in message
+
+
+def test_runtime_settings_at_their_defaults_give_no_warning(classifier_doc: dict) -> None:
+    classifier_doc["runtime"] = {"deterministic": False, "taps": [], "edges": {"x": {"max": 2}}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        GraphModel(classifier_doc)
