@@ -39,7 +39,7 @@ import tysirai
 
 name = "HuggingFaceTB/SmolVLM-256M-Instruct@d039ab0d4b9311b617e8ffec1d06c8464364aeb3"
 model = tysirai.load(name).to("cuda")
-out = model(images=[image], questions=["What is in the image?"])   # uint8 tensors (3, H, W)
+out = model(images=[image], questions=["What is in the image?"])  # uint8 tensors (3, H, W)
 print(out["text"], out["cut"])
 ```
 
