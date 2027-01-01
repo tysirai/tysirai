@@ -15,6 +15,7 @@ Built on: torch.export.
 from __future__ import annotations
 
 import contextlib
+import itertools
 import math
 import re
 from collections import Counter
@@ -306,6 +307,8 @@ class _Writer:
         if not isinstance(value, torch.Tensor):
             raise LayersError(f"{name}: a constant of type {type(value).__name__}")
         value = value.detach().cpu()
+        if name in self.constants:  # each change at loading is a program that counts from 0
+            name = next(n for i in itertools.count(1) if (n := f"{name}-{i}") not in self.constants)
         entry: dict[str, Any] = self._value(value)
         if value.numel() <= SMALL:
             entry["values"] = _plain(value.tolist())
@@ -594,7 +597,7 @@ def _numbers(value: Any, batch: int, name: str = "") -> Any:
 
 def blocks(executor: Executor, nodes: list[str]) -> Iterator[tuple[str, nn.Module]]:
     """The blocks inside `nodes`: the direct members of each outermost list of layers, with
-    their names (`node.path`)."""
+    their names (`node.path`, with the path that `from` has in the file)."""
 
     def inside(module: nn.Module, path: str) -> Iterator[tuple[str, nn.Module]]:
         for name, child in module.named_children():
@@ -604,4 +607,5 @@ def blocks(executor: Executor, nodes: list[str]) -> Iterator[tuple[str, nn.Modul
                 yield from inside(child, f"{path}.{name}")
 
     for name in nodes:
-        yield from inside(executor.node(name), name)
+        for path, block in inside(executor.node(name), name):
+            yield path.replace(f"{name}.network.", f"{name}.", 1), block

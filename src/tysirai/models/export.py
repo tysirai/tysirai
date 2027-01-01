@@ -568,7 +568,9 @@ def _weights(model: GraphModel, cut: Cut, net: nn.Module, folder: Path, rebuilt:
             path = folder / source.file if source.file else next(paths)
             tensors = load_checkpoint(path, key=key, module=bool(source.module), max_bytes=MAX_BIN)
             if source.file:
-                out.add("main", source.file, source.sha256, tensors, key)
+                number = sum(not n.startswith(ORIGINAL) for n in out.files) + 1
+                short = "main" if number == 1 else f"main-{number}"
+                out.add(short, source.file, source.sha256, tensors, key)
                 continue
             found = _HUB_FILE.fullmatch(str(source.url))
             assert found is not None  # checked by _hub_originals
@@ -580,10 +582,14 @@ def _weights(model: GraphModel, cut: Cut, net: nn.Module, folder: Path, rebuilt:
                 tensors,
                 key,
             )
-        held = net.state_dict()
+        ours = tuple(f"executor.nodes.{model.executor.keys[n]}." for n in cut.nodes)
         out.match(
             list(out.files),
-            {k: (k, t) for k, t in held.items() if not k.startswith(inside)},
+            {
+                k: (k, t)
+                for k, t in net.state_dict().items()
+                if k.startswith(ours) and not k.startswith(inside)
+            },
         )
     for (name, node), prefix in zip(nodes.items(), inside, strict=True):
         original, short = node.original(), f"{HUB}{name}"

@@ -310,7 +310,8 @@ def test_weights_of_another_repository_in_float16_are_read_as_float32(
     args["dtype"] = dtype  # of the autocast
     node = {"type": "histo.HubTimmViT@1", "args": args}
     folder, _ = hub_model(tmp_path, monkeypatch, half, node)
-    result = export(f"file://{folder}", tmp_path / "out", to="layers")
+    result = export(f"file://{folder}", tmp_path / "out", to="layers", blocks=True)
+    assert "enc.blocks.0" in load_file(tmp_path / "out" / "blocks.safetensors")
     assert result.manifest["weights"]["hub-enc"]["read_as"] == "float32"
     steps = result.manifest["operations"]
     assert any(step["op"] == "to" and step["dtype"] == dtype for step in steps) == (
@@ -404,3 +405,79 @@ def test_a_rebuild_model_names_the_weights_of_its_original_files(
     parts = [s for s in found["operations"] if s.get("at_loading")]
     assert [s["settings"]["start"] for s in parts if s["op"] == "slice"] == [0, 16]
     assert found["check"]["max_abs_diff"] == {"net:logits": 0.0}
+
+
+def test_a_part_of_a_rebuild_model_needs_only_its_own_files(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The head has its weights in two files, and the encoder, which another repository has, is
+    not in the exported part."""
+    pytest.importorskip("timm")
+    import yaml
+
+    import tysirai.hosts.pinned
+    import tysirai.packs.histo
+    from tysirai.hosts.filesystem import FilesystemHost
+    from tysirai.hosts.integrity import sha256_file
+    from tysirai.nodes.hub import timm_vit
+
+    monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path / "cache"))
+    config = {**SMALL_VIT, "img_size": 32}
+    encoder = tmp_path / "enc.safetensors"
+    save_file(timm_vit("vit_small_patch16_224", config).state_dict(), encoder)
+    monkeypatch.setattr(tysirai.hosts.pinned, "fetch_hub", lambda *_: encoder)
+    args = {"model": "someone/encoder", "revision": "a" * 40, "sha256": "b" * 64,
+            "file": encoder.name, "arch": "vit_small_patch16_224", "args": config}  # fmt: skip
+    head = {"type": "cls.LinearHead@1", "args": {"in_features": 32, "num_classes": 3}}
+    model = GraphModel({
+        "schema": "graph/1", "task": "cls/toy", "inputs": {"x": "image"},
+        "nodes": {
+            "enc": {"type": "histo.HubTimmViT@1", "args": args, "inputs": {"pixels": "x"}},
+            "head": {**head, "inputs": {"features": "enc:features"}},
+        },
+        "outputs": {"cls:logits": "head:logits"},
+    })  # fmt: skip
+    folder = model.save_pretrained(tmp_path / "toy")
+    make_fidelity_set(model, {"x": torch.rand(4, 3, 32, 32)}, folder / "fidelity")
+    saved = load_file(folder / "model.safetensors")
+    (folder / "model.safetensors").unlink()
+    assert len(saved) == 2
+    sources = []
+    for name, value in saved.items():
+        file = folder / f"{name.rpartition('.')[2]}.safetensors"
+        save_file({name: value}, file)
+        sources.append({"file": file.name, "sha256": sha256_file(file)})
+    rules = {"schema": "weight-map/1", "rules": []}
+    (folder / "weight_map.yaml").write_text(yaml.safe_dump(rules), encoding="utf-8")
+    make_card(
+        folder,
+        name="tysirai/part",
+        version="v1",
+        licenses=LICENSES,
+        external=[{"repository": "someone/encoder", "revision": "a" * 40, "license": "MIT"}],
+        rebuild={"method": "remap", "sources": sources, "map": "weight_map.yaml"},
+        fidelity={"set": "fidelity", "tolerances": {"cls:logits": {"atol": 1e-6}}},
+    ).save(folder)
+    host = FilesystemHost("lab", str(tmp_path / "store"), cache=tmp_path / "host")
+    host.publish(folder, "tysirai/part", "v1")
+    result = export(
+        "tysirai/part@v1", tmp_path / "out", to="layers", start="enc:features", hosts=[host]
+    )
+    files = {name: one["file"] for name, one in result.manifest["weights"].items()}
+    assert files == {"main": sources[0]["file"], "main-2": sources[1]["file"]}
+    assert result.manifest["check"]["max_abs_diff"] == {"head:logits": 0.0}
+
+
+def test_constants_of_two_changes_at_loading_stay_apart() -> None:
+    class Keys:
+        keys: ClassVar[dict[str, str]] = {"a": "a", "b": "b"}
+
+    writer = layers._Writer({}, Keys(), False)  # type: ignore[arg-type]
+    large = {name: torch.rand(100) for name in Keys.keys}
+    for name, held in large.items():
+        change = layers.Change(f"hub-{name}:w", torch.ones(100), lambda x, held=held: x + held)
+        writer.change(f"executor.nodes.{name}.w", change)
+    assert len(writer.operations) == len(writer.tensors) == 2
+    for step, held in zip(writer.operations, large.values(), strict=True):
+        (ref,) = re.findall(r'constants:([^"]+)', json.dumps(step))
+        assert torch.equal(writer.tensors[ref], held)

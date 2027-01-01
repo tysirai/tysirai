@@ -51,7 +51,7 @@ A node such as `histo.HubTimmViT@1` reads its weights from a file of another rep
 4. When the network computes a weight from the file, such as a position embedding resized to another image size, the steps are operations with `"at_loading": true`. They come first, do not depend on the input, and need to run only once.
 5. A weight that the file does not have and that keeps its first value is in `constants`.
 
-A [rebuild model](../guides/rebuild.md) publishes no `model.safetensors`, so its weights are named in the same way: `original-1`, `original-2` are the original files of its card, and `main` is the file with the part that its publisher trained, such as `head.safetensors`. A weight that is a part of an original one, such as the query of a joint `qkv`, is cut out by an operation at loading. When an original file is not on Hugging Face, `main` is the `model.safetensors` that `tysirai models rebuild` makes on your computer.
+A [rebuild model](../guides/rebuild.md) publishes no `model.safetensors`, so its weights are named in the same way: `original-1`, `original-2` are the original files of its card, and `main` (then `main-2`) is the file with the part that its publisher trained, such as `head.safetensors`. A weight that is a part of an original one, such as the query of a joint `qkv`, is cut out by an operation at loading. When an original file is not on Hugging Face, `main` is the `model.safetensors` that `tysirai models rebuild` makes on your computer.
 
 The file can need an accepted license or a login at its repository.
 
