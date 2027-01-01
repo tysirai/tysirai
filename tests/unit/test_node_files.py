@@ -74,10 +74,15 @@ def test_files_are_saved_checked_and_loaded(tmp_path: Path) -> None:
         GraphModel.from_pretrained(folder)
 
 
-@pytest.mark.parametrize("name", ["config.json", "Model.safetensors", "tysirai.json"])
+@pytest.mark.parametrize("name", ["config.json", "Model.safetensors", "training.json"])
 def test_a_node_cannot_take_a_file_of_the_model(tmp_path: Path, name: str) -> None:
     with pytest.raises(IntegrityError, match="file of the model"):
         _saved(tmp_path / "m", name)
+
+
+def test_a_file_has_one_name(tmp_path: Path) -> None:
+    with pytest.raises(IntegrityError, match="write it as config.json"):
+        _saved(tmp_path / "m", "./config.json")
 
 
 def test_two_nodes_cannot_write_one_file(tmp_path: Path) -> None:
@@ -85,7 +90,9 @@ def test_two_nodes_cannot_write_one_file(tmp_path: Path) -> None:
         _saved(tmp_path / "m", "one.txt", "One.txt")
 
 
-@pytest.mark.parametrize("name", ["../out.txt", "a\\b.txt", "/out.txt", "C:/out.txt", "a/../b"])
+@pytest.mark.parametrize(
+    "name", ["../out.txt", "a\\b.txt", "/out.txt", "C:/out.txt", "a/../b", "./a"]
+)
 def test_a_recorded_name_stays_in_the_folder(tmp_path: Path, name: str) -> None:
     folder = _saved(tmp_path / "m")
     meta = json.loads((folder / META_NAME).read_text(encoding="utf-8"))

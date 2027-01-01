@@ -42,6 +42,11 @@ from tysirai.core.versions import parse_type_name
 CONFIG_NAME = "config.json"
 WEIGHTS_NAME = "model.safetensors"
 META_NAME = "tysirai.json"
+OUR_FILES = frozenset(
+    {CONFIG_NAME, WEIGHTS_NAME, META_NAME, "generation.json", "layers.json", "license",
+     "manifest.json", "readme.md", "training.json", "tysirai_card.yaml"}
+)  # fmt: skip
+"""Names in a model folder that no node can take, in lower case."""
 _TORCH_CLASS = re.compile(r"torch\.nn\.[A-Z][A-Za-z0-9]*")
 
 
@@ -150,11 +155,14 @@ class GraphModel(nn.Module):
     def _save_node_files(self, folder: Path) -> list[str]:
         """Let each node write its files; return their names, each checked as a load does."""
         names: list[str] = []
+        written: set[str] = set()
         for node in self.executor.keys:
             for name in self.executor.node(node).save_files(folder):
                 _check_node_file(folder, name)
-                if name.casefold() in (n.casefold() for n in names):  # one file on Windows
+                place = os.path.realpath(folder / name).casefold()  # also through a link
+                if place in written:
                     raise ValueError(f"node {node!r}: {name!r} is written twice")
+                written.add(place)
                 names.append(name)
         return names
 
@@ -348,7 +356,9 @@ def _check_node_file(folder: Path, name: str) -> None:
     """Raise `IntegrityError` unless `name` can be a file of a node in `folder`: a relative path
     that stays inside, also through links, and is none of our own files."""
     check_relative(name)
-    if name.casefold() in (CONFIG_NAME, WEIGHTS_NAME, META_NAME):
+    if name != PurePosixPath(name).as_posix():  # `./config.json` is `config.json`
+        raise IntegrityError(f"invalid file path {name!r}: write it as {PurePosixPath(name)}")
+    if name.casefold() in OUR_FILES:
         raise IntegrityError(f"{name!r} is a file of the model, not of a node")
     root = os.path.realpath(folder)
     if not os.path.realpath(os.path.join(root, name)).startswith(root.rstrip(os.sep) + os.sep):

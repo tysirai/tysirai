@@ -298,8 +298,9 @@ graph that you trust.
 A node class can keep files of its own in the folder with two methods: `save_files(folder)`
 writes them and returns their names, and `load_files(folder)` reads them after the weights. A
 name is a path inside the folder (`params/weights.npz`): an absolute path, `..`, a backslash, a
-link that leads outside and the three names of the table are refused, and so is a name that two
-nodes use. A stack and a probe copy these files with the weights. A recipe cannot train a model
+link that leads outside and the names of our own files (the table above, `tysirai_card.yaml`,
+`training.json`, `generation.json`, `layers.json`, `manifest.json`, `README.md`, `LICENSE`) are
+refused, and so is a file that two nodes write. A stack and a probe copy these files with the weights. A recipe cannot train a model
 with such a node yet, because a checkpoint holds tensors only.
 
 ## 9. Stacks
