@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -242,13 +244,70 @@ def test_the_graph_alone_gives_the_model_again(hub: FakeHub) -> None:
     from tysirai.core.model import GraphModel
 
     model = tysirai.load(f"lab/Model@{NEW}")
-    assert not [k for k in model.state_dict() if k.startswith("model")]  # weights stay outside
+    assert not model.executor.node("model").state_dict()  # weights stay outside
     again = GraphModel(model.document).eval()
     with torch.no_grad():
         assert torch.equal(
             again(images=_images())["cls:logits"], model(images=_images())["cls:logits"]
         )
     assert api.read_graph(f"lab/Model@{NEW}") == model.document
+
+
+def test_a_saved_model_loads_in_a_new_process(tmp_path: Path) -> None:
+    """There, only the import of TysirAI itself registers the nodes."""
+    model = tysirai.load(_address(_vit(tmp_path / "vit")))
+    assert model.executor.node("model").state_dict()  # inside, for a local folder
+    model.save_pretrained(tmp_path / "saved")
+    save_file({str(i): x for i, x in enumerate(_images())}, tmp_path / "images.safetensors")
+    code = """
+import sys
+import tysirai, tysirai.nodes
+assert not {"transformers", "timm"} & {*sys.modules}
+from safetensors.torch import load_file, save_file
+images = load_file(sys.argv[1] + "/images.safetensors")
+model = tysirai.load("file://" + sys.argv[1] + "/saved")
+save_file({"y": model(images=[images["0"], images["1"]])["cls:logits"].detach()}, sys.argv[2])
+"""
+    out = tmp_path / "out.safetensors"
+    done = subprocess.run(
+        [sys.executable, "-c", code, tmp_path.as_posix(), str(out)], capture_output=True, text=True
+    )
+    assert done.returncode == 0, done.stderr
+    with torch.no_grad():
+        assert torch.equal(load_file(out)["y"], model(images=_images())["cls:logits"])
+
+
+def test_a_repository_renamed_to_a_served_organization_is_refused(
+    hub: FakeHub, tmp_path: Path
+) -> None:
+    from tysirai.hosts.filesystem import FilesystemHost
+
+    (tmp_path / "store" / "ours").mkdir(parents=True)
+    store = FilesystemHost("disk", str(tmp_path / "store"), cache=tmp_path / "disk")
+    hub.id = "ours/Model"
+    with pytest.raises(RefError, match="is now ours/Model"):
+        tysirai.load(f"lab/Model@{NEW}", hosts=[store])
+    assert "model.safetensors" not in hub.calls
+
+
+def test_a_folder_named_like_a_commit_is_checked_as_a_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tysirai import service
+
+    asked: list[str] = []
+
+    def check_model(name: str, **_: Any) -> Any:
+        asked.append(name)
+        raise OSError("no card")
+
+    monkeypatch.setattr("tysirai.models.fidelity.check_model", check_model)
+    (folder := tmp_path / f"model@{NEW}").mkdir()
+    with pytest.raises(service.ServiceError, match="no card"):
+        service.models_check(str(folder))
+    with pytest.raises(service.ServiceError, match="no fidelity set"):
+        service.models_check(f"lab/Model@{NEW}")
+    assert asked == [str(folder)]
 
 
 def test_a_served_organization_is_asked_only_there(
