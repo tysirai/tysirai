@@ -9,7 +9,7 @@ TysirAI reads seven environment variables. Each one replaces a default or a sett
 | `TYSIRAI_CACHE` | The folder for fetched items: models, datasets, cached prefixes and features. | The user cache folder of the platform | [Using a published model](../start/using-models.md) |
 | `TYSIRAI_RUNS` | The run store. | `<TYSIRAI_HOME>/runs` | [Evaluation](../guides/evaluation.md) |
 | `TYSIRAI_CATALOG` | The catalog in use; it replaces `catalog` of `config.yaml`. A Hub repository (`tysirai/catalog@v4`) or a local folder (`file:///path/to/catalog`). | `tysirai/catalog` at the version the release was built for (`tysirai catalog status` shows it) | [Datasets](../guides/data.md) |
-| `TYSIRAI_PUBLISHERS` | The organizations that `hf://` addresses may load from, separated by commas (`tysirai,my-lab`); it replaces `publishers` of `config.yaml`. | any organization | [Datasets](../guides/data.md) |
+| `TYSIRAI_PUBLISHERS` | The organizations that `hf://` addresses and models of other libraries may come from, separated by commas (`tysirai,my-lab`); it replaces `publishers` of `config.yaml`. | any organization | [Datasets](../guides/data.md) |
 | `TYSIRAI_LITERATURE` | The version of the literature tables (`tysirai/literature` for the latest), or an address that is read at each call and has no version: the site (`https://tysirai.com/literature`) or a local build (`file:///path/to/build`). | the version of the release, `tysirai/literature@v3` | [MCP server](../guides/mcp.md) |
 | `TYSIRAI_MLFLOW_EXPERIMENT` | The MLflow experiment of training runs. | `tysirai` | [Training](../guides/training.md) |
 

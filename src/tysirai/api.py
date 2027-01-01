@@ -10,7 +10,11 @@ Names are resolved through the configured hosts, in order (`~/.tysirai/config.ya
   new version is published. The resolved version is always returned and recorded;
 - `hf://org/repo` or `hf://org/repo@v1`: a Hugging Face repository in the TysirAI layout
   (version tags and `manifest.json`), from any publisher, without the configured hosts;
-- `file:///path/to/folder`: a local folder, without any host.
+- `file:///path/to/folder`: a local folder, without any host;
+- `google/vit-base-patch16-224@<full commit>`, also with `hf://`: a model of `transformers` or
+  `timm` in its own repository (`hosts/outside.py`). Without a commit the newest one is taken,
+  with a warning. A name of `tysirai`, or of an organization that a configured host serves, is
+  never looked for there.
 
 A `rebuild` model (docs/guides/rebuild.md) publishes no weights: `rebuild_model` (`tysirai models
 rebuild`) makes them once from the original files, into the local cache, and `load` reads them
@@ -29,6 +33,7 @@ import json
 import re
 import warnings
 from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote
@@ -36,9 +41,11 @@ from urllib.parse import quote
 from tysirai.core.model import CONFIG_NAME, META_NAME, WEIGHTS_NAME, GraphModel, IntegrityError
 from tysirai.core.schema import GraphDocument, load_yaml
 from tysirai.hosts import resolver
-from tysirai.hosts.base import FileReader, Resolved, Store
+from tysirai.hosts.base import FileReader, NotFoundError, Outside, Resolved, Store
 from tysirai.hosts.config import cache_dir, check_publisher
-from tysirai.hosts.names import LATEST, Ref, RefError, check_version, parse_ref
+from tysirai.hosts.integrity import sha256_file
+from tysirai.hosts.names import COMMIT, LATEST, Ref, RefError, check_version, parse_ref
+from tysirai.hosts.outside import OutsideError, fetch_outside, settings_files, weight_files
 from tysirai.models.cards import (
     BACKENDS,
     CARD_NAME,
@@ -69,9 +76,11 @@ def fetch(
     """Local folder of a published item, and the version it was resolved to.
 
     `hosts` replaces the configured hosts (for tests and scripts). The resolved version is
-    `None` for a `file://` address, which has no version. Of a model with several builds, only
-    `backend` is downloaded, by default the one of its card.
+    `None` for a `file://` address and for a model of another library, which have no version. Of a
+    model with several builds, only `backend` is downloaded, by default the one of its card.
     """
+    if (found := find_outside(name, hosts, stacklevel=3)) is not None:
+        return found.folder, None
     folder, resolved, _ = _fetch(name, hosts, backend, stacklevel=3)
     return folder, resolved
 
@@ -84,6 +93,7 @@ def load(
     trust_code: bool = False,
     overrides: Mapping[str, Any] | None = None,
     backend: str | None = None,
+    task: str | None = None,
 ) -> GraphModel:
     """Load a model by logical name or address (see the module documentation).
 
@@ -98,7 +108,17 @@ def load(
     names one build of a model that has several (`onnx`); without it, the default of its card
     is loaded. The `file://` address of a checkpoint of `tysirai train`
     (`<out>/checkpoints/step-<N>`) gives the model at that step.
+
+    `task` is for a model of another library that can do more than one thing: `classification`
+    or `features` (the encoder of a classifier). Without it, the settings of the model decide.
+    No code of its repository is run.
     """
+    if (found := find_outside(name, hosts, task=task, stacklevel=3)) is not None:
+        if overrides or backend is not None:
+            raise ValueError(f"{name}: a model of another library has no overrides and no builds")
+        return _load_outside(found, task)
+    if task is not None:
+        raise ValueError(f"{name}: task is for a model of another library, and this is one of ours")
     folder, resolved, pinned = _fetch(name, hosts, backend, stacklevel=3)
     if resolved is None:
         from tysirai.train.progress import is_checkpoint, load_checkpoint_model
@@ -137,6 +157,114 @@ def load(
     return model
 
 
+@dataclass(frozen=True)
+class OutsideModel:
+    """The local files of a model of another library."""
+
+    folder: Path
+    about: Outside
+    name: str
+    """The name with its commit, or the address of a folder."""
+
+    @property
+    def files(self) -> dict[str, str]:
+        return {rel: self.about.sha256[rel] for rel in weight_files(self.about, self.folder)}
+
+
+def find_outside(
+    name: str,
+    hosts: Sequence[Store] | None = None,
+    *,
+    task: str | None = None,
+    stacklevel: int = 2,
+) -> OutsideModel | None:
+    """The files of a model of another library, or None for a name of a TysirAI model. A model that
+    is not supported, or not for `task`, is refused before its weights are downloaded."""
+    from tysirai.models.outside import OutsideModelError, is_outside, plan
+
+    ref = parse_ref(name)
+    if ref.kind == "file":
+        assert ref.path is not None
+        folder = Path(ref.path).expanduser()
+        if not folder.is_dir() or not is_outside(folder):
+            return None
+        sizes = {p.name: p.stat().st_size for p in folder.iterdir() if p.is_file()}
+        about = Outside("folder", folder.name, "", sizes)
+        settings_files(about)  # refuses a folder without safe weights
+        digests = {rel: sha256_file(folder / rel) for rel in weight_files(about, folder)}
+        return OutsideModel(folder, replace(about, sha256=digests), f"file://{folder}")
+    commit = ref.version if COMMIT.fullmatch(ref.version or "") else None
+    if ref.version is not None and commit is None:
+        return None
+    assert ref.org is not None
+    stores = list(hosts) if hosts is not None else resolver.open_hosts()
+    if resolver.served(ref.org, stores):
+        if commit is not None:
+            raise RefError(
+                f"{ref}: {ref.org} is an organization of a host of TysirAI, whose models have "
+                "versions ('v1', 'v2', ...) and no commits"
+            )
+        return None
+    if ref.kind == "hf" and commit is None:
+        try:
+            resolve_ref(ref)
+            return None  # it has our version tags and our manifest
+        except (NotFoundError, IntegrityError):
+            pass
+
+    def check(settings: Path, found: Outside) -> None:
+        if resolver.served(org := found.repo.partition("/")[0], stores):  # a renamed repository
+            raise RefError(
+                f"{name} is now {found.repo}, and {org} is an organization of a host of TysirAI, "
+                "whose models are only looked for there"
+            )
+        if not is_outside(settings):
+            raise OutsideError(
+                f"{name}: its config.json is not one of transformers or timm; for a model of "
+                f"TysirAI write hf://{ref.repo}@v1"
+            )
+        try:
+            plan(settings, task)
+        except OutsideModelError as exc:
+            raise OutsideModelError(f"{name}: {exc}") from exc
+
+    folder, about = fetch_outside(ref.repo, commit, check=check)
+    pinned = f"{about.repo}@{about.commit}"
+    if commit is None:
+        warnings.warn(
+            f"{name} has no commit; using the newest, {pinned}. Write {pinned} to get the same "
+            "files again after a change.",
+            UnpinnedVersionWarning,
+            stacklevel=stacklevel,
+        )
+    return OutsideModel(folder, about, pinned)
+
+
+def _load_outside(found: OutsideModel, task: str | None) -> GraphModel:
+    """The model of a repository, with its weights outside the graph; that of a local folder has
+    them inside, since a graph does not name a folder of this computer."""
+    from tysirai.models.outside import OutsideModelError, load_outside
+
+    about, local = found.about, found.about.host == "folder"
+    source: dict[str, Any] = {"host": about.host, "files": found.files}
+    if not local:
+        source |= {"repository": about.repo, "commit": about.commit}
+    try:
+        model = load_outside(found.folder, source, task, inside=local)
+    except OutsideModelError as exc:
+        raise OutsideModelError(f"{found.name}: {exc}") from exc
+    model.loaded_from = found.name
+    if not local:
+        model.provenance = {
+            "name": found.name,
+            "host": about.host,
+            "revision": about.commit,
+            "license": about.license,
+            "files": {rel: d for rel, d in about.sha256.items() if (found.folder / rel).is_file()},
+        }
+    return model
+
+
 def read_graph(
     name: str, *, hosts: Sequence[Store] | None = None, backend: str | None = None
 ) -> GraphDocument:
@@ -145,6 +273,8 @@ def read_graph(
     from tysirai.core.schema import load_document
     from tysirai.core.schema.graph import parse_raw
 
+    if (found := find_outside(name, hosts, stacklevel=3)) is not None:
+        return _load_outside(found, None).document
     ref = parse_ref(name)
     folder: Path | None = None
     if ref.kind == "file":

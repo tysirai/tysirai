@@ -25,7 +25,7 @@ import re
 import shutil
 import sys
 import uuid
-from collections.abc import Collection, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
@@ -42,9 +42,9 @@ from tysirai.hosts.integrity import (
     remove_damaged,
     sha256_file,
 )
+from tysirai.hosts.names import COMMIT
 
 __all__ = [
-    "COMMIT",
     "HuggingFaceRepositories",
     "OutsideError",
     "fetch_outside",
@@ -52,8 +52,6 @@ __all__ = [
     "weight_files",
 ]
 
-COMMIT = re.compile(r"[0-9a-f]{40}")
-"""A full commit SHA: the only revision that fixes the files of a repository."""
 _NAME = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
 _SETTINGS = (".json", ".txt", ".jinja")
 WEIGHTS = "model.safetensors"
@@ -65,16 +63,23 @@ class OutsideError(HostError):
 
 
 def fetch_outside(
-    repo: str, commit: str | None = None, *, host: OutsideReader | None = None
+    repo: str,
+    commit: str | None = None,
+    *,
+    host: OutsideReader | None = None,
+    check: Callable[[Path, Outside], object] | None = None,
 ) -> tuple[Path, Outside]:
     """The folder with the settings and the weights of `repo` at `commit`, by default its newest
-    commit, and what the host says about it. One line on stderr gives the size of the weights
-    before they are downloaded."""
+    commit, and what the host says about it. `check` gets the same two, with the settings alone in
+    the folder, and an error of it stops before the weights, which can be many GB. One line on
+    stderr gives their size before they are downloaded."""
     check_publisher(repo.partition("/")[0], repo)
     host = host if host is not None else HuggingFaceRepositories()
     found = host.find(repo, commit)
     check_publisher(found.repo.partition("/")[0], found.repo)  # a renamed repository
     folder = host.get(found, settings_files(found))
+    if check is not None:
+        check(folder, found)
     weights = weight_files(found, folder)
     if missing := [rel for rel in weights if not (folder / rel).is_file()]:
         size = sum(found.sizes[rel] for rel in missing)

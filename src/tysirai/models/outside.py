@@ -1,0 +1,245 @@
+"""A model of `transformers` or `timm` as a graph, from the folder of its repository (#1158).
+
+`load_outside` reads the settings files of a local folder, recognizes the library and the task, and
+builds a `graph/1` model with two nodes: the preparation of the images and the network
+(`tysirai.nodes.library`). It asks no host and runs no code of the repository. Before it returns, it
+runs the model once on a random image, so a model that does not fit fails here.
+
+Built on: transformers, timm, torch.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Mapping
+from pathlib import Path
+from typing import Any
+
+import torch
+
+from tysirai.core.model import CONFIG_NAME, META_NAME, GraphModel
+
+__all__ = ["TASKS", "OutsideModelError", "is_outside", "load_outside", "plan"]
+
+TASKS = ("classification", "features", "generation")
+IMAGES = "preprocessor_config.json"
+
+
+class OutsideModelError(ValueError):
+    """A model of another library that cannot be loaded, with the reason."""
+
+
+def is_outside(folder: Path) -> bool:
+    """Whether a folder holds a model of another library and not one of TysirAI."""
+    if (folder / META_NAME).exists() or not (folder / CONFIG_NAME).is_file():
+        return False
+    settings = _read(folder / CONFIG_NAME)
+    return "nodes" not in settings and ("model_type" in settings or "architecture" in settings)
+
+
+def plan(folder: Path, task: str | None = None) -> tuple[str, str, dict[str, Any], dict[str, Any]]:
+    """The library, the task, the settings and the node that prepares the images, from the settings
+    files alone. A model that is not supported is an error here, before its weights are needed."""
+    from tysirai.nodes.library import check_settings
+
+    settings = _read(folder / CONFIG_NAME)
+    if (folder / "adapter_config.json").exists():  # transformers would fetch its base model
+        raise OutsideModelError(
+            "the folder also has an adapter (LoRA): merge it with peft and save the result"
+        )
+    library = "timm" if "architecture" in settings else "transformers"
+    task = _task(library, settings, task)
+    if task == "generation":
+        raise OutsideModelError(
+            "a vision-language model is not loaded by its name yet; write a graph with "
+            "vlm.External@2 (https://tysirai.com/docs/guides/vlm/)"
+        )
+    try:
+        check_settings(library, settings)
+    except ValueError as exc:
+        raise OutsideModelError(str(exc)) from exc
+    images = _images(library, settings, folder)
+    settings.pop("auto_map", None)  # names code of the repository, which is never read
+    return library, task, settings, images
+
+
+def load_outside(
+    folder: Path, source: Mapping[str, Any], task: str | None = None, *, inside: bool = False
+) -> GraphModel:
+    """The model in `folder`. `source` is what its network node records about where it comes from;
+    with `inside` the weights become weights of the graph."""
+    library, task, settings, images = plan(folder, task)
+    args: dict[str, Any] = {"library": library, "settings": settings, "source": dict(source)}
+    if task == "classification":
+        return _built("cls.LibraryClassifier@1", args, images, folder, inside)
+    for pool in ("pooler",) if library == "timm" else ("pooler", "token"):
+        try:
+            given = {**args, "pool": pool}
+            return _built("cls.LibraryEncoder@1", given, images, folder, inside)
+        except _Pooler:  # the files have no pooled output: the class token is taken
+            continue
+    raise OutsideModelError(
+        "this model gives neither a pooled output nor a class token, so it has no features"
+    )
+
+
+class _Pooler(Exception):
+    """The network has no pooled output of its own."""
+
+
+def _built(
+    kind: str, args: dict[str, Any], images: dict[str, Any], folder: Path, inside: bool
+) -> GraphModel:
+    from tysirai.nodes.library import LibraryEncoder, MissingWeightsError
+
+    outputs = {"features": "model:features"}
+    if kind != "cls.LibraryEncoder@1":
+        outputs = {f"cls:{name}": f"model:{name}" for name in ("logits", "probs", "label")}
+    made = GraphModel(
+        {
+            "schema": "graph/1",
+            "inputs": {"images": "image"},
+            "nodes": {
+                "prepare": {"inputs": {"images": "images"}, **images},
+                "model": {
+                    "type": kind,
+                    "args": {**args, "weights": "inside" if inside else "source"},
+                    "inputs": {"pixels": "prepare:pixels"},
+                },
+            },
+            "outputs": outputs,
+        }
+    )
+    node: Any = made.executor.node("model")
+    try:
+        node.take(folder)
+    except MissingWeightsError as exc:
+        if isinstance(node, LibraryEncoder) and all("pooler" in name for name in exc.names):
+            raise _Pooler from exc
+        raise OutsideModelError(str(exc)) from exc
+    made.eval()
+    if isinstance(node, LibraryEncoder) and not node.has_pool():
+        raise _Pooler
+    with torch.inference_mode():  # one image that is not square, as most are
+        made(images=torch.randint(0, 256, (1, 3, 120, 160), dtype=torch.uint8))
+    return made
+
+
+def _read(path: Path) -> dict[str, Any]:
+    try:
+        found = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        raise OutsideModelError(f"{path.name} cannot be read: {exc}") from None
+    if not isinstance(found, dict):
+        raise OutsideModelError(f"{path.name} does not hold settings")
+    return found
+
+
+def _task(library: str, settings: Mapping[str, Any], wanted: str | None) -> str:
+    """The task of the model: the one that the user names, if the model has it, else the one that
+    its settings say."""
+    if wanted is not None and wanted not in TASKS:
+        raise ValueError(f"task must be one of {list(TASKS)}, not {wanted!r}")
+    fits = _tasks(library, settings)
+    if wanted is None:
+        return fits[0]
+    if wanted not in fits:
+        raise OutsideModelError(f"task {wanted!r} does not fit this model; it has {fits}")
+    return wanted
+
+
+def _tasks(library: str, settings: Mapping[str, Any]) -> list[str]:
+    """What the model can do, the task that its settings name first."""
+    if library == "timm":
+        import timm
+
+        name = settings.get("architecture")
+        if not isinstance(name, str) or not timm.is_model(name):
+            raise OutsideModelError(f"the installed timm {timm.__version__} does not know {name!r}")
+        return ["classification", "features"] if settings.get("num_classes") else ["features"]
+    import transformers
+    from transformers import (
+        CONFIG_MAPPING,
+        MODEL_FOR_IMAGE_CLASSIFICATION_MAPPING,
+        MODEL_FOR_IMAGE_TEXT_TO_TEXT_MAPPING,
+        MODEL_MAPPING,
+    )
+
+    kind = str(settings.get("model_type"))
+    if kind not in CONFIG_MAPPING:
+        own = " It needs the code of its repository, which is never run." * ("auto_map" in settings)
+        raise OutsideModelError(
+            f"the installed transformers {transformers.__version__} does not know the model type "
+            f"{kind!r}.{own}"
+        )
+    config = CONFIG_MAPPING[kind]
+    if config in MODEL_FOR_IMAGE_TEXT_TO_TEXT_MAPPING:
+        return ["generation"]
+    fits = ["features"] if config in MODEL_MAPPING else []
+    named = [str(a) for a in settings.get("architectures") or ()]
+    if config in MODEL_FOR_IMAGE_CLASSIFICATION_MAPPING and any(
+        "ForImageClassification" in name for name in named
+    ):
+        fits.insert(0, "classification")
+    if not fits:
+        raise OutsideModelError(f"models of the type {kind!r} are not supported")
+    return fits
+
+
+def _images(library: str, settings: Mapping[str, Any], folder: Path) -> dict[str, Any]:
+    """The node that prepares the images, as the repository says."""
+    if library == "timm":
+        return _timm_images(settings)
+    from tysirai.nodes.library import image_processor, plain_settings, processor_backend
+
+    if not (folder / IMAGES).is_file():
+        raise OutsideModelError(
+            f"the repository has no {IMAGES}, so the preparation of the images is not known, or "
+            "it is not a model for images"
+        )
+    given = _read(folder / IMAGES)
+    try:
+        processor = image_processor(given, "torchvision", str(settings["model_type"]))
+    except (ImportError, OSError, ValueError, KeyError) as exc:
+        raise OutsideModelError(f"{IMAGES} cannot be used: {str(exc).splitlines()[0]}") from exc
+    return {
+        "type": "cls.LibraryImages@1",
+        "args": {
+            "library": library,
+            "settings": plain_settings(processor.to_dict()),
+            "backend": processor_backend(processor),
+        },
+    }
+
+
+def _timm_images(settings: Mapping[str, Any]) -> dict[str, Any]:
+    """`cls.ImagePreprocess@1` where it does the same as the transforms of timm (a centered square
+    crop), else the transforms of timm."""
+    from timm.data import resolve_data_config
+
+    from tysirai.nodes.library import plain_settings
+
+    found = plain_settings(
+        resolve_data_config({}, pretrained_cfg=dict(settings.get("pretrained_cfg") or {}))
+    )
+    _, height, width = found["input_size"]
+    resize = math.floor(height / found["crop_pct"])  # as timm computes it
+    if (
+        height == width
+        and found["crop_mode"] == "center"
+        and found["interpolation"] in ("bilinear", "bicubic")
+        and resize >= height
+        and len(found["mean"]) == 3
+    ):
+        return {
+            "type": "cls.ImagePreprocess@1",
+            "args": {
+                "resize": resize, "crop": height, "mean": found["mean"], "std": found["std"],
+                "interpolation": found["interpolation"],
+            },
+        }  # fmt: skip
+    return {
+        "type": "cls.LibraryImages@1",
+        "args": {"library": "timm", "settings": found, "backend": "pil"},
+    }
