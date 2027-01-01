@@ -104,6 +104,7 @@ def load(
         from tysirai.train.progress import is_checkpoint, load_checkpoint_model
 
         if is_checkpoint(folder):
+            build_prefix(None, backend)  # it has a PyTorch build only
             if overrides:
                 raise ValueError("a training checkpoint has no overrides; change the final model")
             model = load_checkpoint_model(folder, trust_code=trust_code)
@@ -163,7 +164,8 @@ def read_graph(
 def read_config(store: FileReader, resolved: Resolved, backend: str | None = None) -> bytes:
     """`config.json` of a build of a published version. The card is read only when the files
     are not at the root."""
-    if CONFIG_NAME in resolved.files and backend in (None, "torch"):
+    nested = any(f.startswith(f"{BACKENDS}/") for f in resolved.files)
+    if CONFIG_NAME in resolved.files and not nested and backend in (None, "torch"):
         return store.read_file(resolved, CONFIG_NAME)
     card = None
     if CARD_NAME in resolved.files:
@@ -373,7 +375,10 @@ def fetch_build(store: Store, resolved: Resolved, backend: str | None = None) ->
     build (default: the one of its card)."""
     shared = [f for f in resolved.files if not f.startswith(f"{BACKENDS}/")]
     if len(shared) == len(resolved.files):
-        return store.fetch(resolved)
+        folder = store.fetch(resolved)
+        if backend is not None:  # refuses a build that the model does not have
+            build_prefix(folder_card(folder), backend)
+        return folder
     card = folder_card(store.fetch(resolved, shared))
     prefix = build_prefix(card, backend)
     return store.fetch(resolved, [*shared, *(f for f in resolved.files if f.startswith(prefix))])

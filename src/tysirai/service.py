@@ -1267,7 +1267,7 @@ def evaluate(
     from tysirai.data.loaders import DataNotFoundError, allowing_withdrawn
     from tysirai.eval.evaluator import EvaluationError
     from tysirai.eval.evaluator import evaluate as run_evaluation
-    from tysirai.eval.protocol import ProtocolError
+    from tysirai.eval.protocol import ProtocolError, load_protocol
     from tysirai.hosts import HostError, IntegrityError
     from tysirai.hosts.names import RefError
     from tysirai.runs.store import RunError
@@ -1283,6 +1283,7 @@ def evaluate(
     ):
         model: Any = name
         if backend is not None:
+            load_protocol(protocol)  # refused before the model is downloaded
             model = load(name, trust_code=trust_code, overrides=overrides, backend=backend)
             overrides = None  # they are in the model
         run = run_evaluation(

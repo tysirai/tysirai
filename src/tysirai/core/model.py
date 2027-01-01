@@ -171,11 +171,16 @@ class GraphModel(nn.Module):
         return names
 
     def node_files(self) -> dict[str, str]:
-        """The files of the nodes with their SHA-256, which the state dict does not cover."""
-        if not any(has_files(self.executor.node(n)) for n in self.executor.keys):
-            return {}
-        with tempfile.TemporaryDirectory() as folder:
-            return {n: _sha256(Path(folder) / n) for n in self._save_node_files(Path(folder))}
+        """The files of the nodes as `node:name` with their SHA-256, which the state dict does not
+        cover."""
+        found: dict[str, str] = {}
+        for key in self.executor.keys:
+            if has_files(node := self.executor.node(key)):
+                with tempfile.TemporaryDirectory() as tmp:  # two nodes may use one name
+                    for name in node.save_files(Path(tmp)):
+                        _check_node_file(Path(tmp), name)
+                        found[f"{key}:{name}"] = _sha256(Path(tmp) / name)
+        return found
 
     @classmethod
     def from_pretrained(
