@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -297,7 +298,18 @@ def test_weights_of_another_repository_keep_their_names_and_their_changes(
     assert document["check"]["max_abs_diff"] == {"enc:features": 0.0}
 
 
-@pytest.mark.parametrize("dtype", ["float32", "bfloat16"])
+@pytest.mark.parametrize(
+    "dtype",
+    [
+        "float32",
+        pytest.param(
+            "bfloat16",
+            marks=pytest.mark.skipif(
+                sys.platform == "win32", reason="CPU bfloat16 crashes some Windows runners (#403)"
+            ),
+        ),
+    ],
+)
 def test_weights_of_another_repository_in_float16_are_read_as_float32(
     dtype: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
