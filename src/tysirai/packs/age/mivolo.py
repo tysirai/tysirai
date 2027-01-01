@@ -21,6 +21,7 @@ Built on: timm (VOLO, PosEmbedRel, Mlp), torch, OpenCV, safetensors, huggingface
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
@@ -30,11 +31,15 @@ from torch import nn
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
+from tysirai.hosts.pinned import fetch_hub
 
 __all__ = ["MIVOLO_REPOSITORY", "MIVOLO_REVISION", "CrossBottleneckAttn", "MiVOLO", "MiVOLONet"]
 
 MIVOLO_REPOSITORY = "iitolstykh/mivolo_v2"
 MIVOLO_REVISION = "e8bdd8aec21ae468cbfe73b41f52550105ad8fbf"
+MIVOLO_SHA256 = "96efb47051c038ebeec74b73b4253c5fd000433e5afcab7deee0bd8f3fa7bf18"
+"""Of `model.safetensors` at that commit. Here and not an argument of the node, so the released
+graphs stay as they are; the file of another repository or commit is not checked."""
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
 MEAN = (0.485, 0.456, 0.406)
 STD = (0.229, 0.224, 0.225)
@@ -210,7 +215,11 @@ class MiVOLO(Node):
             from huggingface_hub import hf_hub_download
             from safetensors.torch import load_file
 
-            path = hf_hub_download(self.model_id, "model.safetensors", revision=self.revision)
+            path: str | Path
+            if (self.model_id, self.revision) == (MIVOLO_REPOSITORY, MIVOLO_REVISION):
+                path = fetch_hub(self.model_id, self.revision, "model.safetensors", MIVOLO_SHA256)
+            else:
+                path = hf_hub_download(self.model_id, "model.safetensors", revision=self.revision)
             weights = load_file(path)
             prefix = "mivolo.model."
             state = {
