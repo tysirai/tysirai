@@ -829,6 +829,9 @@ train.column_names  # ["sample_id", "image", "age"]
 6. For a label with names, such as a gender, an ethnicity or a diagnosis, `classes` lists them in
    the order of the outputs of the model, which gives one probability per class. `metrics` are then
    those of single labels, such as `accuracy` and `auroc` ([protocols](protocols.md), Section 15).
+   When an image can have several of them, such as findings, `prediction` is `multilabel:probs`, the
+   label is a list of 0 and 1 in the order of `classes`, and `metrics` are `auroc_mean` and
+   `auroc_<class>` (Section 12 there).
    A sample without one of these labels stops the evaluation; `where` leaves it out.
 7. `target` can have several labels: a sample then has all of them. As a list, `[age, gender]`, they
    are only loaded. With a mapping, each label also says how it is measured:
@@ -892,6 +895,22 @@ fields:
 | `when` | For `apply` on an image or an array: `each` (default) runs the function each time a sample is read, `once` runs it one time and keeps the images in the cache folder. |
 
 A missing value, or a value that `bins` and `map` do not name, gives no value.
+
+**Sensitive labels.** A field that is made from an image and a label shows the label to the model.
+When the label is sensitive, the protocol is refused, unless it names the label:
+
+```yaml
+face-age@v1:
+  inputs: {images: crop_by_gender}   # a field made from `image` and `gender`
+  allow_sensitive: [gender]
+```
+
+A label is sensitive when the card marks it with `sensitive: true`, or when it says who a person is:
+the types of `face`, `person` and `speaker` for the gender, sex, race, ethnicity, country, identity,
+name and birth. The run records such labels in `sensitive_inputs` of its protocol. A `protocol/2` file of a pack
+follows the same rule, and names them in `sensitive_inputs` itself. A target, the
+groups of `by` and the conditions of `where` need no permission, since the model does not read them.
+A recipe has the same key, in `data` ([training](../guides/training.md), Section 1.3).
 
 Your own function is in a Python file beside the protocol file:
 

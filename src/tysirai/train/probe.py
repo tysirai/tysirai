@@ -86,7 +86,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from tysirai.core.schema import load_yaml
 from tysirai.files import replace
-from tysirai.train.recipe import TrainSplit, training_data, val_on_test
+from tysirai.train.recipe import TrainSplit, sensitive_media, training_data, val_on_test
 
 __all__ = ["HEAD", "ProbeData", "ProbeRecipe", "fit_probe", "is_probe_recipe", "load_probe_recipe"]
 
@@ -106,6 +106,9 @@ class ProbeData(_Strict):
     recorded with the model, marks the run."""
     media: str = "image"
     target: str = "label"
+    allow_sensitive: list[str] = Field(default_factory=list)
+    """The sensitive labels, such as `gender`, that `media` may be made from; without it they are
+    refused (`tysirai.catalog.derived.sensitive_inputs`)."""
     prefix: str | None = None
     """A protocol whose prefix graph runs on the images before the encoder."""
 
@@ -227,6 +230,10 @@ def fit_probe(
 
     if (refused := val_on_test(recipe.data.val, recipe.data.val_on_test)) is not None:
         raise ValueError(refused)
+    read_labels = sensitive_media(
+        [*recipe.data.train, *recipe.data.val], recipe.data.media, recipe.data.allow_sensitive,
+        catalogs,
+    )  # fmt: skip
     target = Path(out)
     if target.exists() and any(target.iterdir()):
         raise FileExistsError(f"{target} is not empty")
@@ -351,7 +358,9 @@ def fit_probe(
     # the encoder is trained before, on data that this fit does not know
     splits = [[s.model_dump() for s in part] for part in (recipe.data.train, recipe.data.val)]
     arrays = {recipe.data.media: meanings[0][1]} if meanings else None
-    trained = training_data(_named(recipe.model), "pretrained", splits[0], splits[1], arrays)
+    trained = training_data(
+        _named(recipe.model), "pretrained", splits[0], splits[1], arrays, read_labels
+    )
     try:  # the model and its record appear together, or not at all
         _save(encoder, recipe, weights, bias, staging / "model")
         text = json.dumps(trained, indent=2) + "\n"

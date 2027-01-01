@@ -479,6 +479,10 @@ def _appa_real(folder: Path) -> Original:
     return Original({name: split(name) for name in APPA})
 
 
+NIH_FILES = tuple(
+    File(name)
+    for name in (*NIH, "Data_Entry_2017_v2020.csv", "train_val_list.txt", "test_list.txt")
+)
 NCT = (
     File(
         "NCT-CRC-HE-100K.zip",
@@ -563,15 +567,8 @@ READERS = {
     ),
     "tysirai/NCT-CRC-HE@v1": Reader(NCT, _nct_crc),
     "tysirai/NCT-CRC-HE@v2": Reader(NCT, lambda folder: _nct_crc(folder, str)),
-    "tysirai/NIH-ChestXray14@v1": Reader(
-        (
-            *(File(name) for name in NIH),
-            File("Data_Entry_2017_v2020.csv"),
-            File("train_val_list.txt"),
-            File("test_list.txt"),
-        ),
-        _nih,
-    ),
+    "tysirai/NIH-ChestXray14@v1": Reader(NIH_FILES, _nih),
+    "tysirai/NIH-ChestXray14@v2": Reader(NIH_FILES, _nih),
     "tysirai/WIDER-FACE@v2": Reader(
         (
             *(File(n, f"{WIDER_AT}{n}", f"sha256:{sha256}") for n, sha256 in WIDER.items()),

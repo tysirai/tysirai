@@ -22,7 +22,8 @@ from typing import Any
 
 import torch
 
-from tysirai.core.graph import input_types
+from tysirai.core.graph import GraphError, input_types
+from tysirai.core.model import untrusted_errors
 from tysirai.core.node import Node
 from tysirai.core.registry import REGISTRY
 from tysirai.core.schema import GraphDocument, NodeSpec
@@ -74,12 +75,17 @@ def preview(
     doc: GraphDocument,
     inputs: Mapping[str, Mapping[str, Any]],
     parts: Mapping[str, GraphDocument] | None = None,
+    *,
+    trust_code: bool = False,
 ) -> dict[str, dict[str, Any]]:
     """For each node that could be tried: `shapes`, its output shapes without the batch,
     `dtypes`, and `note`, what stopped it. `inputs` gives the `shape` (without the batch) and
     the `dtype` of the graph inputs; the nodes after an input without them are not tried.
-    `parts` gives the graph of each node that is a module. The documents name trusted types
-    only (`untrusted_types`)."""
+    `parts` gives the graph of each node that is a module. Unless `trust_code=True`, code that is
+    not a registered node type or a plain `torch.nn` class is refused (`GraphError`)."""
+    refused = [e for d in (doc, *(parts or {}).values()) for e in untrusted_errors(d)]
+    if refused and not trust_code:
+        raise GraphError(refused)
     return _walk(doc, _given(doc, inputs), parts or {})
 
 

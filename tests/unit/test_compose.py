@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -11,11 +12,13 @@ import pytest
 import torch
 
 import tysirai
-from tysirai.core.compose import compose
-from tysirai.core.graph import GraphError
+from tysirai.core.compose import check_stack, compose
+from tysirai.core.graph import GraphError, validate
 from tysirai.core.model import GraphModel, UntrustedCodeError
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
+from tysirai.core.schema import load_document
+from tysirai.core.shapes import preview
 from tysirai.core.types import ELLIPSIS, Port, Tensor, Text
 from tysirai.packs.face.nodes import DETECTIONS
 
@@ -668,3 +671,44 @@ def test_describe_and_render_take_a_stack_that_validate_accepts(
     slots = {(s["kind"], s["name"]) for s in service.describe(file)["slots"]}
     assert {("In", "images"), ("Out", "score"), ("Out", "features")} <= slots  # #683
     assert "det__n" in service.render(file, "mermaid")["text"]
+
+
+def test_the_checks_of_a_graph_import_no_unregistered_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (tmp_path / "somecode1083.py").write_text(
+        "import torch\n\n\nclass Net(torch.nn.Identity):\n    pass\n", encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(tmp_path)
+    doc = load_document({
+        "schema": "graph/1", "inputs": {"x": "features"},
+        "nodes": {
+            "n": {"type": "somecode1083.Net", "inputs": {"x": "x"}},
+            "head": {"type": "cls.LinearHead@1", "args": {"in_features": 4, "num_classes": 2},
+                     "inputs": {"features": "n:out"}},
+        },
+        "outputs": {"cls:logits": "head:logits"},
+    })  # fmt: skip
+    plain = doc.model_copy(deep=True)
+    plain.nodes["n"].type = "torch.nn.Identity"
+    sizes = {"x": {"shape": [4]}}
+    refused = r"nodes\.n\.type: 'somecode1083\.Net' .* trust_code=True"
+    (problem,) = validate(doc)
+    assert re.search(refused, problem)
+    for check in (
+        lambda: check_stack(doc, load_document),
+        lambda: preview(doc, sizes),
+        lambda: preview(plain, sizes, {"n": doc}),  # a module
+    ):
+        with pytest.raises(GraphError, match=refused):
+            check()
+    assert "somecode1083" not in sys.modules
+
+    assert validate(doc, trust_code=True) == []
+    assert check_stack(doc, load_document, trust_code=True).order == ["n", "head"]
+    assert preview(doc, sizes, trust_code=True)["n"]["shapes"] == {"out": [4]}
+    assert "somecode1083" in sys.modules
+    doc.nodes["n"].type = "cls.LinearHead@99"  # no code: the message of the registry stays
+    assert "known versions" in validate(doc)[0]
+    doc.nodes["n"].type = "Linear"
+    assert "invalid type name" in validate(doc)[0] and "trust_code" not in validate(doc)[0]

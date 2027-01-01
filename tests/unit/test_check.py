@@ -211,6 +211,31 @@ def test_the_check_counts_the_checkpoints_of_the_run(
         assert check._disk(recipe, 12, size, (number + 1) * size + 1, place / "new").status == "ok"
 
 
+def test_the_check_says_how_many_rows_the_ids_keep(place: Path) -> None:
+    split = {"dataset": "lab/Toy@v1"}
+    lists = {"some.txt": ("train", 8), "few.txt": ("val", 3)}
+    for name, (part, n) in lists.items():
+        (place / name).write_text("".join(f"{part}/{i}\n" for i in range(n)), encoding="utf-8")
+    train = [{**split, "split": "train", "ids": "./some.txt"}, {**split, "split": "train"}]
+    data = {"train": train, "val": [{**split, "split": "val", "ids": "./few.txt"}],
+            "media": "image", "target": "label", "id": "sample_id"}  # fmt: skip
+    code, checks = _train(place, _recipe(place, data=data, epochs=None, steps=10))
+    assert code == 0, checks
+    assert [c["detail"] for c in checks["ids"]] == [
+        "some.txt keeps 8 of the 12 rows of lab/Toy@v1 train",
+        "few.txt keeps 3 of the 6 rows of lab/Toy@v1 val",
+    ]
+    assert [c["detail"] for c in checks["training rows"]] == ["20, read in 2 epochs"]
+
+    (place / "some.txt").write_text("train/0\ntrain/0\n", encoding="utf-8")
+    code, checks = _train(place, _recipe(place, data=data))
+    assert code == 1 and "listed more than once" in checks["one batch"][0]["detail"]
+
+    code, checks = _train(place, _recipe(place))
+    assert code == 0 and "ids" not in checks
+    assert checks["data"][0]["detail"] == "lab/Toy@v1 train: 12 rows"
+
+
 def test_the_check_warns_of_one_draw_for_the_whole_run(place: Path) -> None:
     recipe = yaml.safe_load(Path(_recipe(place)).read_text(encoding="utf-8"))
     for redraw, warned in (("per_run", True), ("per_epoch", False)):

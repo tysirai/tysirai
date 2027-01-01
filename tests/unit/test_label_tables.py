@@ -6,16 +6,21 @@ import gzip
 import io
 import zipfile
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import numpy as np
 import pytest
+import torch
 import yaml
 from test_listed_cards import catalog, sha, write  # noqa: F401  (fixture)
 
 from tysirai import service
 from tysirai.catalog.cards import CardError, DatasetCard
 from tysirai.catalog.listed import TreeEntry, file_code
+from tysirai.core.model import GraphModel
+from tysirai.core.node import Node
+from tysirai.core.registry import register_node
+from tysirai.core.types import Port, Tensor
 from tysirai.data.functions import (
     age_of_matlab_date,
     crop_box,
@@ -24,6 +29,8 @@ from tysirai.data.functions import (
     read_wider_subset,
 )
 from tysirai.data.loaders import DataNotFoundError, load_dataset
+from tysirai.eval.evaluator import evaluate
+from tysirai.eval.protocol import load_protocol
 
 NAME = "lab/Tables@v1"
 MEAN = "file,real,mean,sex\n1.png,20,21.5,m\n2.png,30,29,\n"
@@ -321,6 +328,45 @@ def test_several_names_in_one_cell(where: Any, tmp_path: Path) -> None:
     ):
         with pytest.raises(ValueError, match=error):
             read_nih14((text + wrong).encode())
+
+
+@register_node("labeltabletest.Findings@1")
+class Findings(Node):
+    """Two scores of an image, both higher for the darker one."""
+
+    inputs: ClassVar[dict[str, Port]] = {"images": Tensor("B", 3, "H", "W", dtype="uint8")}
+    outputs: ClassVar[dict[str, Port]] = {"probs": Tensor("B", 2, semantic="multilabel.probs")}
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        grey = torch.stack([image[0].float().mean() for image in inputs["images"]])
+        return {"probs": torch.stack([1 - grey / 10] * 2, dim=1)}
+
+
+def test_a_protocol_with_several_labels_for_an_image(where: Any) -> None:
+    text = "Image Index,Finding Labels\n1.png,Hernia\n2.png,Mass\n"
+    columns = {"votes": ["Hernia", "Mass"]}
+    table = {"read": "findings.nih14@1", "of": "test/{name}", "columns": columns}
+    tree = [*TREE[:2], {"path": "findings.csv", "table": table}]
+    build(*where, tree=tree, more={"findings.csv": text.encode()})
+    entry = {
+        "data": {"split": "test"}, "inputs": {"images": "image"}, "target": "votes", "task": "t",
+        "prediction": "multilabel:probs", "classes": ["Hernia", "Mass"],
+        "metrics": ["auroc_mean", "auroc_hernia", "auroc_mass"],
+    }  # fmt: skip
+    beside = {"protocols": "protocols/1", "dataset": NAME, "findings@v1": entry}
+    write(where[0] / "protocols.yaml", beside)
+    service.data_scan([where[1]])
+    graph = {
+        "schema": "graph/1", "inputs": {"images": "image"},
+        "nodes": {"m": {"type": "labeltabletest.Findings@1", "inputs": {"images": "images"}}},
+        "outputs": {"multilabel:probs": "m:probs"},
+    }  # fmt: skip
+    protocol = load_protocol("lab/Tables/findings@v1")
+    assert protocol.is_multilabel and not protocol.is_multiclass
+    scores = evaluate(GraphModel(graph), protocol, device="cpu").metrics["datasets"]["test"]
+    want = {"auroc_hernia": 1.0, "auroc_mass": 0.0, "auroc_mean": 0.5}  # image 1 is the darker
+    assert {k: scores[k] for k in want} == pytest.approx(want)
 
 
 def test_the_faces_of_a_subset_of_wider_face() -> None:
