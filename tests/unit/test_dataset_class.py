@@ -20,7 +20,7 @@ from test_listed_cards import catalog, photos, write  # noqa: F401  (fixtures)
 from typer.testing import CliRunner
 
 import tysirai
-from tysirai.catalog.cards import Layer
+from tysirai.catalog.cards import CardError, Layer
 from tysirai.catalog.folds import FoldRule, divide, one_group
 from tysirai.catalog.protocols import ProtocolFileError
 from tysirai.catalog.tiers import CatalogError
@@ -549,6 +549,47 @@ def test_init_from_files(catalog: Path, tmp_path: Path) -> None:  # noqa: F811
 def test_a_split_goes_to_the_workers(mine: Dataset) -> None:
     copy = pickle.loads(pickle.dumps(mine.split("train").with_format("torch")))
     assert len(copy) == 40 and copy[1]["image"].shape == (3, 6, 8)
+
+
+def test_a_worker_gets_no_list_of_files(toy: Dataset) -> None:
+    s = toy.split("all")
+    _ = s.card.listed.files  # read, so it would be copied
+
+    def size(files: int) -> int:
+        names = {f"{i}.jpg": "0" * 64 for i in range(files)}
+        card = s.card.with_copy("files", names, {"all": [*names]})
+        return len(pickle.dumps(Split(s._data, card, "all", home=s._home)))
+
+    assert size(10_000) == size(1)
+    copy = pickle.loads(pickle.dumps(s)).select(range(3))
+    assert copy._card.listed is None and copy[0]["sample_id"] == s[0]["sample_id"]
+    assert copy._card.listed is None  # reading a sample does not ask for the card
+    again = pickle.loads(pickle.dumps(copy))
+    assert again.card.listed.files.names == s.card.listed.files.names
+    path = toy.found.folder / "card.yaml"
+    path.write_text(path.read_text("utf-8").replace("title: Toy", "title: Other"), "utf-8")
+    with pytest.raises(CardError, match="changed after the split was opened"):
+        _ = copy.card
+
+
+@pytest.mark.parametrize("mode", ["RGB", "L"])
+def test_an_augmented_tensor_has_the_values_of_the_image(mode: str) -> None:
+    from torchvision.transforms import v2
+
+    noise = np.random.default_rng(0).integers(0, 256, (40, 50, 3), np.uint8)
+    image = Image.fromarray(noise).convert(mode)
+    data = datasets.Dataset.from_dict({ID: ["a", "b"], "image": [image] * 2})
+    plain = Split(data, SimpleNamespace(layers={}), "train")  # type: ignore[arg-type]
+    crop = v2.Compose([v2.RandomResizedCrop(24), v2.RandomHorizontalFlip()])
+    for s in (plain.augment(crop), plain.augment(crop).augment(v2.CenterCrop(20), seed=1)):
+        for epoch in range(4):
+            one = s.set_epoch(epoch)
+            for row, tensors in zip(one, one.with_format("torch"), strict=True):
+                expected = np.array(row["image"]).reshape(*row["image"].size[::-1], -1)
+                assert type(tensors["image"]) is torch.Tensor
+                assert np.array_equal(tensors["image"].permute(1, 2, 0).numpy(), expected)
+    small = plain.augment(v2.CenterCrop(8)).with_format("torch")[0]["image"]
+    assert small.untyped_storage().nbytes() == small.numel()  # not a view of the whole image
 
 
 # --- publish and download -------------------------------------------------------------------
