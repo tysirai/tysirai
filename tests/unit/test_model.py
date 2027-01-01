@@ -67,7 +67,7 @@ def test_meta_file_names_stay_in_folder(tmp_path: Path, classifier_doc: dict) ->
     meta = json.loads((folder / META_NAME).read_text(encoding="utf-8"))
     meta["files"]["../outside.txt"] = "0" * 64
     (folder / META_NAME).write_text(json.dumps(meta), encoding="utf-8")
-    with pytest.raises(IntegrityError, match="plain file name"):
+    with pytest.raises(IntegrityError, match="invalid file path"):
         GraphModel.from_pretrained(folder)
 
 
