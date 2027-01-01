@@ -660,13 +660,16 @@ def data_init(
     ] = None,
     task: Annotated[str, typer.Option(help="Its task, e.g. facial-age-estimation.")] = "unknown",
     to: Annotated[Path | None, typer.Option(help="Folder for the parquet files.")] = None,
+    subset: Annotated[
+        str | None, typer.Option(help="One subset (configuration) of a dataset of Hugging Face.")
+    ] = None,
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Make a dataset from your images, audio or tables: parquet files and a draft card. Your files
     stay as they are, and nothing is sent anywhere."""
     try:
         made = service.data_init(
-            path, name, version=version, inputs=_listed(inputs), task=task, to=to
+            path, name, version=version, inputs=_listed(inputs), task=task, to=to, subset=subset
         )
     except ServiceError as exc:
         _fail(exc)

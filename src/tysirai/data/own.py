@@ -48,6 +48,8 @@ CLASSES = 200
 SHARD = 500 * 10**6
 """The size of a parquet file, about."""
 MEDIA = {"Image": "image", "Audio": "audio", "Video": "video"}
+ROW_NUMBERS = {"id", "idx", "index", "unnamed: 0", "__index_level_0__"}
+"""Columns that count the rows when no value repeats, so they are no label."""
 LIST = "manifests/release.tsv.gz"
 UNKNOWN = "unknown"
 
@@ -88,10 +90,11 @@ def from_files(
 def from_hf(
     data: Any, name: str, *, version: str = "v1", inputs: Sequence[str] = (),
     task: str = UNKNOWN, to: Path | None = None, source: str | None = None,
+    terms: str | None = None,
 ) -> Dataset:  # fmt: skip
     """A `datasets.Dataset` or `DatasetDict` as the dataset `name`, `org/name`, written to the
     folder `to`. `inputs` are the columns that a model gets, when the data has no image, audio or
-    video column and no column of free text."""
+    video column and no column of free text. `terms` is the name of the license."""
     import datasets
     from datasets.table import embed_table_storage
 
@@ -125,12 +128,26 @@ def from_hf(
     finally:
         shutil.rmtree(draft, ignore_errors=True)
     sizes = {split: len(table) for split, table in tables.items()}
-    return _register(root, files, sizes, about, name, version, task, source)
+    return _register(root, files, sizes, about, name, version, task, source, terms)
 
 
-def from_hub(address: str, *, download: bool = False, inputs: Sequence[str] = ()) -> Dataset:
+def subset_name(repo: str, subset: str) -> str:
+    """The name of a subset as a dataset of its own, `user/name--subset`. Hugging Face refuses `--`
+    in a name, so no other dataset has it."""
+    # shortcut: two subsets that differ only in upper case share a folder on Windows
+    plain = re.sub(r"[^A-Za-z0-9._-]+", "-", subset).strip("._-")
+    if plain != subset:  # two subsets never get one name
+        plain = f"{plain}-{hashlib.sha256(subset.encode()).hexdigest()[:6]}".lstrip("-")
+    return f"{repo}--{plain}"
+
+
+def from_hub(
+    address: str, *, download: bool = False, to: Path | None = None, inputs: Sequence[str] = (),
+    subset: str | None = None,
+) -> Dataset:  # fmt: skip
     """The dataset `hf://datasets/user/name`, or `...@commit`, at one commit. One that TysirAI
-    published has its card; another one gets a draft, for which its files are needed."""
+    published has its card; another one gets a draft, for which its files are needed. `subset` is
+    one of its configurations, when it has several."""
     import datasets
     from datasets.packaged_modules.parquet.parquet import Parquet
 
@@ -144,14 +161,16 @@ def from_hub(address: str, *, download: bool = False, inputs: Sequence[str] = ()
     commit = host.commit(repo, match[2])
     files = host.files(repo, commit)
     if f"tysirai/{CARD_FILE}" in files:
+        if subset is not None:
+            raise CatalogError(f"{repo} has a card of TysirAI, which has no subsets")
         dataset = Dataset(fetch_card(repo, revision=commit))
-        return dataset.download() if download else dataset
-    version = "v1"
-    source = f"https://huggingface.co/datasets/{repo}/tree/{commit}"
-    for each in _versions(repo):
-        if each.lineage.source == source:  # made here before
-            return Dataset(Found(each, own_root(repo) / "datasets", True))
-        version = f"v{max(int(each.version[1:]) + 1, int(version[1:]))}"
+        return dataset.download(to) if download else dataset
+    tree = f"https://huggingface.co/datasets/{repo}/tree/{commit}"
+    name, source = repo, tree
+    if subset is not None:
+        name, source = subset_name(repo, subset), f"{tree}#{subset}"
+    if (made := _made(name, source)) is not None:
+        return made
     if not download:
         size = sum(files.values())
         raise CatalogError(
@@ -159,13 +178,25 @@ def from_hub(address: str, *, download: bool = False, inputs: Sequence[str] = ()
             f"({size / 1e6:,.1f} MB in the repository): download=True"
         )
     try:
-        builder = datasets.load_dataset_builder(repo, revision=commit)
-    except (datasets.exceptions.DatasetsError, FileNotFoundError, ValueError) as exc:
-        raise CatalogError(f"{repo}: datasets cannot read it: {exc}") from exc
+        subsets = datasets.get_dataset_config_names(repo, revision=commit)
+        if subset not in subsets and (subset is not None or len(subsets) > 1):
+            what = "choose one" if subset is None else f"{subset!r} is not one of them"
+            raise CatalogError(f"{repo} has the subsets {subsets}: {what} (subset)")
+        builder = datasets.load_dataset_builder(repo, subset or subsets[0], revision=commit)
+    except (datasets.exceptions.DatasetsError, FileNotFoundError, ValueError, RuntimeError) as exc:
+        if isinstance(exc, CatalogError):
+            raise
+        raise CatalogError(f"{repo}: datasets cannot read it: {exc}") from exc  # or has a script
+    if len(subsets) == 1:  # the dataset itself
+        name, source = repo, tree
+        if (made := _made(name, source)) is not None:
+            return made
+    version = f"v{max((int(card.version[1:]) for card in _versions(name)), default=0) + 1}"
+    terms = host.terms(repo, commit)
     if not isinstance(builder, Parquet):  # images in folders, CSV: written as parquet here
         return from_hf(
-            datasets.load_dataset(repo, builder.config.name, revision=commit), repo,
-            version=version, inputs=inputs, source=source,
+            datasets.load_dataset(repo, builder.config.name, revision=commit), name,
+            version=version, inputs=inputs, to=to, source=source, terms=terms,
         )  # fmt: skip
     start = f"hf://datasets/{repo}@{commit}/"
     rels = {
@@ -175,7 +206,7 @@ def from_hub(address: str, *, download: bool = False, inputs: Sequence[str] = ()
     }
     if strange := [rel for rel in rels if rel not in files]:
         raise CatalogError(f"{repo}: {strange[:3]} are not files of the repository")
-    root = home() / "data" / repo / version
+    root = to if to is not None else home() / "data" / name / version
     fetch_files(host, repo, commit, {rel: files[rel] for rel in rels}, root)
     tables = {
         split: _named(
@@ -188,9 +219,19 @@ def from_hub(address: str, *, download: bool = False, inputs: Sequence[str] = ()
     }  # fmt: skip
     sizes = {split: len(table) for split, table in tables.items()}
     about = _describe(tables, inputs)
-    dataset = _register(root, rels, sizes, about, repo, version, UNKNOWN, source)
+    dataset = _register(root, rels, sizes, about, name, version, UNKNOWN, source, terms)
     write_origin(dataset.found.folder, "huggingface", repo, commit)
     return dataset
+
+
+def _made(name: str, source: str) -> Dataset | None:
+    """The dataset of the user that was made from `source` before."""
+    from tysirai.data.dataset import Dataset
+
+    for card in _versions(name):
+        if card.lineage.source == source:
+            return Dataset(Found(card, own_root(name) / "datasets", True))
+    return None
 
 
 def _versions(name: str) -> list[DatasetCard]:
@@ -258,13 +299,15 @@ def _describe(tables: Mapping[str, Any], inputs: Sequence[str]) -> dict[str, Any
     arrays: dict[str, Any] = {}
     layers: dict[str, Any] = {}
     labels: dict[str, tuple[Any, list[Any]]] = {}
+    rows: list[str] = []
     total = sum(map(len, tables.values()))
     for name, kind in features.items():
         if (found := MEDIA.get(type(kind).__name__)) is not None:
             if not inputs or name in inputs:
                 media[name] = found
             continue
-        cells = [v for t in tables.values() for v in t.with_format("arrow")[name].to_pylist()]
+        parts = [t.with_format("arrow")[name].to_pylist() for t in tables.values()]
+        cells = [v for part in parts for v in part]
         known = [v for v in cells if v is not None]
         if name in inputs:
             media[name], array = _input(name, known)
@@ -272,6 +315,10 @@ def _describe(tables: Mapping[str, Any], inputs: Sequence[str]) -> dict[str, Any
                 arrays[name] = array
         else:
             labels[name] = kind, known
+            if name.lower() in ROW_NUMBERS and all(len({*map(str, p)}) == len(p) for p in parts):
+                rows.append(name)
+    if len(labels) + len(media) > len(rows) + 1:  # an input and a label are left
+        labels = {name: about for name, about in labels.items() if name not in rows}
     texts = [
         name for name, (_, known) in labels.items()
         if known and isinstance(known[0], str) and not _classes(known)
@@ -337,7 +384,7 @@ def _layer(kind: Any, known: list[Any]) -> dict[str, Any]:
 
 def _register(
     root: Path, files: dict[str, str], sizes: dict[str, int], about: dict[str, Any], name: str,
-    version: str, task: str, source: str | None,
+    version: str, task: str, source: str | None, terms: str | None = None,
 ) -> Dataset:  # fmt: skip
     """Write the draft card of the parquet `files` (path to split) under `root`, and record the
     copy."""
@@ -369,7 +416,7 @@ def _register(
             "card": "dataset-card/3", "name": name, "version": version, "title": short,
             "tasks": [task], "lineage": {"source": where},
             "license": {
-                "name": UNKNOWN, "redistribution": "unstated", "commercial": "unstated",
+                "name": terms or UNKNOWN, "redistribution": "unstated", "commercial": "unstated",
                 "checked": dt.date.today().isoformat(),
             },
             "acquire": {"access": UNKNOWN, "source": where},

@@ -140,6 +140,16 @@ class HuggingFaceDatasets:
             )
             return {i.path: int(i.size) for i in items if hasattr(i, "size")}
 
+    def terms(self, repo: str, commit: str) -> str | None:
+        """The license that the page names, if it does."""
+        with _reached(repo):
+            about = self.api.dataset_info(repo, revision=commit).card_data or {}
+        named = about.get("license")
+        if named == "other":
+            named = about.get("license_name") or named
+        text = ", ".join(map(str, named)) if isinstance(named, list) else str(named or "")
+        return None if text in ("", "unknown") else text
+
     def get(self, repo: str, commit: str, rel: str, folder: Path) -> Path:
         with _reached(repo):
             return Path(
@@ -150,6 +160,11 @@ class HuggingFaceDatasets:
 
     def put(self, folder: Path, repo: str, version: str, private: bool) -> str:
         address = f"https://huggingface.co/datasets/{repo}"
+        if "--" in repo:
+            raise HostError(
+                f"{repo} is a subset of a dataset of Hugging Face, which takes no name with '--': "
+                "make a dataset with a name of your own (from_hf)"
+            )
         with _reached(repo):
             if self.api.repo_exists(repo, repo_type="dataset"):
                 if private and not self.api.dataset_info(repo).private:

@@ -953,17 +953,21 @@ def data_init(
     inputs: Sequence[str] = (),
     task: str = "unknown",
     to: Path | None = None,
+    subset: str | None = None,
 ) -> dict[str, Any]:
     """Make a dataset of the user `name` (`org/name`) from the folder or file `path`, which stays
-    as it is, or from `hf://datasets/user/name`, which has its own name: the data in parquet files
-    and a draft card. Gives `dataset`, `card` (the file), `splits`, `inputs` and `labels`."""
+    as it is, or from `hf://datasets/user/name`, which has its own name (`subset` is
+    one of its configurations): the data in parquet files and a draft card.
+    Gives `dataset`, `card` (the file), `splits`, `inputs` and `labels`."""
     from tysirai.data import own
 
     with _dataset_errors():
         if path.startswith("hf://"):
             if name is not None or to is not None:
                 raise UsageError("a dataset of Hugging Face keeps its name: no name and folder")
-            made = own.from_hub(path, download=True, inputs=inputs)
+            made = own.from_hub(path, download=True, inputs=inputs, subset=subset)
+        elif subset is not None:
+            raise UsageError("subset: only a dataset of Hugging Face has subsets")
         elif name is None:
             raise UsageError("give the dataset a name, org/name, for example me/photos")
         else:

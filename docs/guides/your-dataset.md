@@ -166,10 +166,20 @@ license: it is `unknown` until you do.
 ## 5. Hugging Face
 
 ```python
-d = tysirai.open_dataset("hf://datasets/user/name", download=True)
+d = tysirai.open_dataset("user/name", download=True)
+d = tysirai.open_dataset("openai/gsm8k", subset="main", inputs=["question"], download=True)
 ```
 
-The dataset is fixed to the commit of today and gets a draft card. Without `download=True` nothing
+The catalogs are searched first, and `hf://datasets/user/name` skips them. A name of TysirAI, or of
+an organization of one of your hosts, is never looked for elsewhere.
+
+A dataset with several subsets (configurations) needs `subset`; without it, the error lists them.
+Each one is a dataset of its own: `openai/gsm8k--main@v1`. No code of a repository is run, so a
+dataset that needs its own script is refused.
+
+The dataset is fixed to the commit of today, or to that of `user/name@<commit>`, and gets a draft
+card with the license that the page names: read its terms before you share the files. A column such
+as `id` that counts the rows is no label. Without `download=True` nothing
 is downloaded; the message says how large it is. For a dataset behind terms, accept them on its page
 and run `hf auth login`.
 
