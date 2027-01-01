@@ -837,6 +837,7 @@ def _save(
     if recipe.task is not None:
         doc.task = recipe.task
     model = GraphModel(doc)
+    model.keep_components(encoder)
     for name in model.executor.keys:
         if name in encoder.executor.keys:
             copy_node(encoder.executor.node(name), model.executor.node(name))

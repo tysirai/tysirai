@@ -293,7 +293,7 @@ with Server(model, device="cuda", edges=batch) as server:
 | `config.json` | the graph document, current schema version |
 | `model.safetensors` | the weights |
 | files of nodes | what a node writes with `save_files`, for example a network in the format of another framework |
-| `tysirai.json` | framework version, schema version, node types used, SHA-256 of the other files |
+| `tysirai.json` | framework version, schema version, node types used, SHA-256 of the other files, and for a stack its `components` (Section 9) |
 
 `GraphModel.from_pretrained(folder)` checks every checksum before reading, and never loads
 pickle files. Like `tysirai.load`, it allows only registered node types and plain `torch.nn`
@@ -330,7 +330,7 @@ A stack attaches published components into one model. A node of type `graph` nam
 1. `tysirai.build(document, slots={"detector": "..."})` loads each component with `tysirai.load` (same `trust_code` rule) and fills or replaces the slots of the document.
 2. The components are inlined: the nodes of `det` become `det__<node>`, so the executor and the checks see one flat graph. A component whose ports do not fit the stack (types or semantic tags) is refused when the flat graph is built.
 3. Each component keeps its weights, copied into its inlined nodes; `model.components` lists the model of each component. A node that fetches its own weights on first use (`age.MiVOLO@1`) does not hold them in the state dict, so a saved stack with it still needs that repository or the cache.
-4. `save_pretrained` writes the flat graph and all the weights, so a saved stack loads, runs and hashes like any model.
+4. `save_pretrained` writes the flat graph and all the weights, so a saved stack loads, runs and hashes like any model. `components` in `tysirai.json` keeps, for each component, its `model`, its `slot` and its `provenance` (host, revision, SHA-256 of the files), and a loaded stack has them again in `model.components` and `model.component_provenance`. A component from a local folder is written as `local` with the SHA-256 of its files, never with its path. `changed: true` says that its weights in the stack are not those of the component any more, for example after a training. A stack inside a stack has one entry, and its own components are in the files of its version.
 5. The public params of a component are exposed as `<node>.<param>`; a stack param with the same name is refused. The `args` of a component node set them (`"args": {"crop_size": 112}`): an unknown name is an error, and so is a value that the weights of the component do not fit.
 6. The `runtime` section of a stack is kept when it is flattened. A producer key in `edges` or `taps` that reads a component output (`det:face:boxes`) becomes the inlined node that produces it (`det__yunet:boxes`); a `placement` key that names a component places all its inlined nodes (Section 7.2); `runtime.nodes` cannot name a component. The `runtime` sections of the components are not read.
 7. `tysirai validate` checks a stack with the same rules, except the fit of the weights: it reads the graph of each component and no weight. A component that cannot be read (offline, or not found) is an error of the command, not an invalid graph.

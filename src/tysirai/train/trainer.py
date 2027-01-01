@@ -1685,6 +1685,7 @@ def _plain(model: GraphModel, recipe: Recipe, weights: dict[str, Any]) -> GraphM
     """An unsharded copy of the training model `model` (its executor also returns the loss
     scores), with the whole `weights`."""
     plain = GraphModel(model.document)
+    plain.keep_components(model)
     plain.executor = Executor(plain.graph, extra_outputs=recipe.read_outputs)
     plain.load_state_dict(weights)
     return plain
@@ -2852,6 +2853,7 @@ def _finish(
     from tysirai.runs.provenance import code, environment
 
     final = GraphModel(model.document)
+    final.keep_components(model)
     _copy_nodes(model.executor, final.executor)
     folder = final.save_pretrained(out / "model")
     record: dict[str, Any] = {

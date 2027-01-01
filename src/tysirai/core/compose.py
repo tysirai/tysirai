@@ -34,6 +34,8 @@ from typing import Any
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import (
     CONFIG_NAME,
+    SEP,
+    ComponentRecord,
     GraphModel,
     UntrustedCodeError,
     override_args,
@@ -47,9 +49,6 @@ from tysirai.core.types import PortTypeError, Tensor, check_compatible
 
 ORACLE = "oracle:"
 """Slot values that replace a component by the ground truth (`eval.Oracle@1`)."""
-
-SEP = "__"
-"""Between the name of a component node and the names of its inlined nodes (`det__yunet`)."""
 
 
 def open_local(source: str, *, trust_code: bool = False) -> GraphModel:
@@ -122,6 +121,12 @@ def compose(
     other = {n: c.backend for n, c in components.items() if c.backend != "torch"}
     if other:  # part of the identity of a run
         model.backend = ", ".join(f"{name}={other[name]}" for name in sorted(other))
+    weights = model.component_weights()
+    for name in stack.sources:
+        record = ComponentRecord(stack.slots.get(name), weights=weights[name])
+        if name in components and components[name].provenance is None:
+            record.files = components[name].saved_files
+        model.component_records[name] = record
     return model.eval() if components else model  # trained weights: ready to predict
 
 
@@ -201,6 +206,8 @@ class _Stack:
     """The graph of each component, with the arguments that the stack gives it."""
     sources: dict[str, str]
     oracles: dict[str, NodeSpec]
+    slots: dict[str, str]
+    """The slot of each component whose source was one."""
 
 
 def _inline(
@@ -220,6 +227,7 @@ def _inline(
     parts: dict[str, Graph] = {}
     sources: dict[str, str] = {}
     oracles: dict[str, NodeSpec] = {}
+    from_slot: dict[str, str] = {}
     errors: list[str] = []
     for name, spec in doc.nodes.items():
         if spec.type != "graph":
@@ -231,7 +239,7 @@ def _inline(
             if not filled.get(slot):
                 errors.append(f"nodes.{name}.source: the slot {slot!r} is not filled")
                 continue
-            given = filled[slot]
+            given, from_slot[name] = filled[slot], slot
         sources[name] = given
         oracle = slot is not None and given.startswith(ORACLE)  # only a slot value asks for one
         opened = given
@@ -262,7 +270,7 @@ def _inline(
     if oracles:  # the component nodes become oracle nodes, which read no input
         doc = doc.model_copy(update={"nodes": {**doc.nodes, **oracles}})
     flat = flatten(doc, {n: g.document for n, g in parts.items()})
-    return _Stack(doc, flat, parts, sources, oracles)
+    return _Stack(doc, flat, parts, sources, oracles, from_slot)
 
 
 def _with_args(name: str, spec: NodeSpec, part: Graph) -> Graph:

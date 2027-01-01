@@ -12,9 +12,9 @@ import pytest
 import torch
 
 import tysirai
-from tysirai.core.compose import check_stack, compose
+from tysirai.core.compose import check_stack, compose, open_local
 from tysirai.core.graph import GraphError, validate
-from tysirai.core.model import GraphModel, UntrustedCodeError
+from tysirai.core.model import META_NAME, GraphModel, IntegrityError, UntrustedCodeError
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.schema import load_document
@@ -153,6 +153,58 @@ def test_a_stack_keeps_the_provenance_of_its_published_components(
     assert stack.component_provenance == {
         "head": {"name": "org/head@v1", "files": {"model.safetensors": "ab"}}
     }
+
+
+def _meta(folder: Path) -> dict[str, Any]:
+    return json.loads((folder / META_NAME).read_text(encoding="utf-8"))
+
+
+def test_a_saved_stack_keeps_the_record_of_its_components(
+    parts: dict[str, str], tmp_path: Path
+) -> None:
+    def open_model(name: str) -> GraphModel:  # the head as a host serves it
+        hosted = name == "org/head@v1"
+        model = open_local(parts["head"] if hosted else name)
+        if hosted:
+            model.provenance = {"name": name, "files": {"model.safetensors": "ab"}}
+        return model
+
+    slots = {"detector": parts["det2"], "head": "org/head@v1"}
+    folder = compose(STACK, open_model, slots=slots).save_pretrained(tmp_path / "stack")
+    text = (folder / META_NAME).read_text(encoding="utf-8")
+    assert "det2" not in text and "file://" not in text  # no path of this computer
+    det, head = _meta(folder)["components"]["det"], _meta(folder)["components"]["head"]
+    assert det == {"model": "local", "slot": "detector", "files": _meta(tmp_path / "det2")["files"]}
+    assert head["slot"] == "head" and head["provenance"]["name"] == "org/head@v1"
+
+    loaded = GraphModel.from_pretrained(folder)
+    assert loaded.components == {"det": "local", "head": "org/head@v1"}
+    assert loaded.component_provenance == {"head": head["provenance"]}
+    again = loaded.save_pretrained(tmp_path / "again")
+    assert (again / META_NAME).read_bytes() == (folder / META_NAME).read_bytes()
+
+    with torch.no_grad():
+        loaded.executor.node("det__n").weight.add_(1)  # type: ignore[operator, union-attr]
+    changed = _meta(loaded.save_pretrained(tmp_path / "changed"))["components"]
+    assert changed["det"]["changed"] is True and "changed" not in changed["head"]
+    kept = GraphModel.from_pretrained(tmp_path / "changed").save_pretrained(tmp_path / "kept")
+    assert _meta(kept)["components"] == changed
+
+
+def test_a_saved_model_without_components_has_no_record(parts: dict[str, str]) -> None:
+    assert "components" not in _meta(Path(parts["det2"].removeprefix("file://")))
+
+
+@pytest.mark.parametrize("record", [[], {"other": {"model": "a/b@v1"}}, {"det": {"slot": "x"}}])
+def test_a_wrong_record_of_components_is_refused(
+    parts: dict[str, str], tmp_path: Path, record: Any
+) -> None:
+    slots = {"detector": parts["det2"], "head": parts["head"]}
+    folder = compose(STACK, slots=slots).save_pretrained(tmp_path / "stack")
+    meta = {**_meta(folder), "components": record}
+    (folder / META_NAME).write_text(json.dumps(meta), encoding="utf-8")
+    with pytest.raises(IntegrityError, match="component"):
+        GraphModel.from_pretrained(folder)
 
 
 def test_a_component_is_swapped_by_its_slot(parts: dict[str, str]) -> None:

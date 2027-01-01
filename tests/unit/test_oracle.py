@@ -185,7 +185,7 @@ def run(env: dict[str, Any], model: GraphModel) -> Any:
 
 
 def test_the_oracle_gives_the_true_boxes_and_the_error_of_the_detector(
-    env: dict[str, Any],
+    env: dict[str, Any], tmp_path: Path
 ) -> None:
     detected = run(env, compose(stack(env["detector"])))
     assert detected.metrics["datasets"]["test"]["mae"] > 5  # the whole image dilutes the face
@@ -197,6 +197,10 @@ def test_the_oracle_gives_the_true_boxes_and_the_error_of_the_detector(
     assert perfect.record["oracles"] == ["box"]  # kept off the leaderboards
     with pytest.raises(EvaluationError, match="not chosen by a slot"):  # not even the stored run
         run(env, GraphModel(model.document))
+    saved = GraphModel.from_pretrained(model.save_pretrained(tmp_path / "stack"))
+    assert saved.components == model.components
+    with pytest.raises(EvaluationError, match="not chosen by a slot"):
+        run(env, saved)
     with pytest.raises(Exception, match="ground truth of an evaluation"):
         model(images=torch.zeros(1, 3, 8, 8, dtype=torch.uint8))  # no values out of a run
 
