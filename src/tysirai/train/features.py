@@ -64,6 +64,7 @@ def feature_key(identity: dict[str, str], output: str, data: dict[str, Any]) -> 
 def _runner(model: Any, output: str) -> tuple[Any, dict[str, str]]:
     """An executor that gives `output` with the weights of `model`, and what identifies both."""
     from tysirai.core.executor import Executor
+    from tysirai.core.node import copy_node
     from tysirai.eval.evaluator import model_identity
     from tysirai.runs.store import canonical_hash
 
@@ -78,7 +79,7 @@ def _runner(model: Any, output: str) -> tuple[Any, dict[str, str]]:
             "read an output of the public graph"
         )
     for name in runner.keys:  # by graph node name, as the module keys can differ
-        runner.node(name).load_state_dict(model.executor.node(name).state_dict())
+        copy_node(model.executor.node(name), runner.node(name))
     return runner, {  # the node types as resolved now: an unversioned type can change
         **model_identity(model),
         "types": canonical_hash({n: b.node_type.name for n, b in model.graph.nodes.items()}),

@@ -285,7 +285,8 @@ with Server(model, device="cuda", edges=batch) as server:
 |---|---|
 | `config.json` | the graph document, current schema version |
 | `model.safetensors` | the weights |
-| `tysirai.json` | framework version, schema version, node types used, SHA-256 of `config.json` and `model.safetensors` |
+| files of nodes | what a node writes with `save_files`, for example a network in the format of another framework |
+| `tysirai.json` | framework version, schema version, node types used, SHA-256 of the other files |
 
 `GraphModel.from_pretrained(folder)` checks every checksum before reading, and never loads
 pickle files. Like `tysirai.load`, it allows only registered node types and plain `torch.nn`
@@ -293,6 +294,14 @@ classes unless `trust_code=True`. So do `tysirai.core.graph.validate`,
 `tysirai.core.compose.check_stack` and `tysirai.core.shapes.preview`. `Graph.build(document)` and
 `GraphModel(document)` do not check it: they import what the graph names, so use them only for a
 graph that you trust.
+
+A node class can keep files of its own in the folder with two methods: `save_files(folder)`
+writes them and returns their names, and `load_files(folder)` reads them after the weights. A
+name is a path inside the folder (`params/weights.npz`): an absolute path, `..`, a backslash, a
+link that leads outside and the names of our own files (the table above, `tysirai_card.yaml`,
+`training.json`, `generation.json`, `layers.json`, `manifest.json`, `README.md`, `LICENSE`) are
+refused, and so is a file that two nodes write. A stack and a probe copy these files with the weights. A recipe cannot train a model
+with such a node yet, because a checkpoint holds tensors only.
 
 ## 9. Stacks
 

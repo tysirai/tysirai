@@ -25,6 +25,7 @@ class TinyClassifier(Node):
 2. Reuse the existing nodes first: `docs/packs/str/index.md`, `docs/packs/face/index.md` and `cls.LinearHead@1` cover most STR, face and classification models.
 3. Keep the layer names of the original code where you can: the weight map is then a few prefixes.
 4. Nodes of a pack live in `src/tysirai/packs/<pack>/`, and the module that the pack declares in the `tysirai.nodes` entry points of `pyproject.toml` (for STR, `tysirai.packs.str.nodes`) must import the new module: a file that nothing imports registers nothing. A new pack adds its own entry point. A node outside the package is installed as a plugin, a package with a `tysirai.nodes` entry point of its own. A graph that names a type that is not registered (an import path) can only be loaded with `trust_code=True`.
+5. A node whose network is no PyTorch module keeps it in a file of its own, with `save_files` and `load_files` (see [Graph format](../reference/graph-format.md), Section 8).
 
 ## 2. Graph
 
