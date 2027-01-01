@@ -260,7 +260,7 @@ class Build(_Strict):
     rebuild: Rebuild | None = None
     """Required for a `rebuild` build, absent for a `hosted` one. Its files are those of `files`."""
     max_abs_diff: dict[NonEmpty, Annotated[float, Field(ge=0, allow_inf_nan=False)]] | None = None
-    """Output name to its largest difference on the fidelity set, for a converted build."""
+    """Output of the converted network to its largest difference on the fidelity set."""
     layers: NoLayers | None = None
     """Only for a build whose list of layers could not be made."""
 

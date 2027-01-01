@@ -96,7 +96,7 @@ def add_builds(source: Path, out: Path, kinds: Sequence[str], version: str) -> M
 def _write(source: Path, out: Path, kinds: Sequence[str], version: str, card: ModelCard) -> None:
     assert card.fidelity is not None
     for rel in card.all_files():
-        shared = rel.startswith((f"{BACKENDS}/", f"{card.fidelity.set}/"))
+        shared = rel.startswith((f"{BACKENDS}/", f"{card.fidelity.set}/", "LICENSE", "NOTICE"))
         target = out / rel if shared else out / BACKENDS / "torch" / rel
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / rel, target)
@@ -109,26 +109,19 @@ def _write(source: Path, out: Path, kinds: Sequence[str], version: str, card: Mo
         with tempfile.TemporaryDirectory() as tmp:
             made = export(f"file://{source}", Path(tmp) / kind, to=kind, say=print)
             converted(model, made, kind).save_pretrained(out / BACKENDS / kind)
-        builds[kind] = {"made_from": "torch"}
-    for final in (False, True):  # the differences are measured with the card in its place
-        new = make_card(
-            out, name=card.name, version=version, licenses=card.licenses, builds=builds,
-            default_backend=card.backend(),
-        )  # fmt: skip
-        kept = ("lineage", "fidelity", "notes", "model_type", "external", "blueprint_note")
-        new = new.model_copy(update={field: getattr(card, field) for field in kept})
-        new.save(out)
-        check_card(out)
-        if final:
-            return
-        for name in new.backends or {}:
-            _, report = check_model(str(out), backend=name)
-            if not report.ok:
-                wrong = "; ".join(f"{r.name}: {r.detail}" for r in report.failures)
-                raise ValueError(f"the build {name} does not pass the fidelity set: {wrong}")
-            if name in kinds:
-                found = {r.name: r.max_abs_diff for r in report.results}
-                builds[name]["max_abs_diff"] = {k: v for k, v in found.items() if v is not None}
+        differences = made.manifest["check"]["max_abs_diff"]
+        builds[kind] = {"made_from": "torch", "max_abs_diff": differences}
+    new = make_card(
+        out, name=card.name, version=version, licenses=card.licenses, builds=builds,
+        default_backend=card.backend(),
+    )  # fmt: skip
+    kept = ("lineage", "fidelity", "notes", "model_type", "external", "blueprint_note")
+    new.model_copy(update={field: getattr(card, field) for field in kept}).save(out)
+    for name in check_card(out).backends or {}:
+        _, report = check_model(str(out), backend=name)
+        if not report.ok:
+            wrong = "; ".join(f"{r.name}: {r.detail}" for r in report.failures)
+            raise ValueError(f"the build {name} does not pass the fidelity set: {wrong}")
 
 
 def main(argv: Sequence[str] | None = None) -> int:

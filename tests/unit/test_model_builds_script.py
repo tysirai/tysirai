@@ -12,6 +12,7 @@ import torch
 
 import tysirai
 from tysirai.core.model import GraphModel
+from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import check_card, make_card
 from tysirai.models.fidelity import (
     FidelityReport,
@@ -53,8 +54,13 @@ def test_an_onnx_build_is_made_checked_and_loaded(
     script: ModuleType, classifier_doc: dict[str, Any], tmp_path: Path
 ) -> None:
     source, out = _source(tmp_path / "toy", classifier_doc), tmp_path / "new"
+    card = check_card(source)
+    (source / "LICENSE").write_text("Apache-2.0")
+    files = {**card.files, "LICENSE": sha256_file(source / "LICENSE")}
+    card.model_copy(update={"files": files}).save(source)
     script.add_builds(source, out, ["onnx"], "v2")
     card = check_card(out)
+    assert "LICENSE" in card.files  # shared by the builds
     assert (card.version, card.default_backend, card.notes) == ("v2", "torch", ["A note."])
     assert card.build("onnx").made_from == "torch" and card.build("onnx").max_abs_diff
     assert set(card.build("onnx").files) >= {"config.json", "model.onnx", "model.safetensors"}
