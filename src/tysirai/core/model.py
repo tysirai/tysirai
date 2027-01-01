@@ -23,6 +23,7 @@ from __future__ import annotations
 import hashlib
 import inspect
 import json
+import os
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -349,7 +350,8 @@ def _check_node_file(folder: Path, name: str) -> None:
     check_relative(name)
     if name.casefold() in (CONFIG_NAME, WEIGHTS_NAME, META_NAME):
         raise IntegrityError(f"{name!r} is a file of the model, not of a node")
-    if folder.resolve() not in (folder / name).resolve().parents:
+    root = os.path.realpath(folder)
+    if not os.path.realpath(os.path.join(root, name)).startswith(root.rstrip(os.sep) + os.sep):
         raise IntegrityError(f"{name!r} is outside the folder")
 
 
