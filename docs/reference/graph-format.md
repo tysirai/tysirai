@@ -33,7 +33,7 @@ Unknown fields are errors. Names of inputs and nodes use letters, digits and `_`
 | `text` | `Text(B)`, tag `text` |
 | `time` | `Tensor(B)`: one time per row, of a generative model |
 
-Packages can add types with `tysirai.core.graph.register_input_type`.
+Packages can add types with `tysirai.core.graph.register_input_type(name, port, unit=None)`. A name that is taken by another type is refused.
 
 ## 3. Node entries
 
@@ -66,8 +66,9 @@ Node classes declare their ports; the document only binds them.
 - Two ports can be bound when the kinds match, the ranks match (`...` matches any rank),
   dimensions known on both sides are equal, dtypes agree, and the tag required by the consumer
   is the tag of the producer.
-- `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`. Units
-  must match on every binding; only `split` and `merge` nodes change them. A node that declares
+- `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`, and the
+  units that a package adds with `tysirai.core.types.register_unit(name)`, before the node
+  classes and input types that use them. Units must match on every binding; only `split` and `merge` nodes change them. A node that declares
   no unit takes the unit of its inputs, and the inputs of every node must have the same unit:
   a per-face value cannot feed a per-image input. A node that reads child rows beside inputs
   of their parent items names those in `item_inputs` (`face.ByteTrack@1` reads the faces and

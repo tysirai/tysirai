@@ -45,8 +45,15 @@ _INPUT_TYPES: dict[str, tuple[Port, str | None]] = {
 
 
 def register_input_type(name: str, port: Port, unit: str | None = None) -> None:
-    """Add a graph input type, usable in the `inputs` section of a document."""
+    """Add a graph input type, usable in the `inputs` section of a document. A name that is
+    taken by another type is refused; the same type can be registered again."""
     check_unit(unit)
+    known = _INPUT_TYPES.get(name)
+    if known is not None and known != (port, unit):
+        raise ValueError(
+            f"the input type {name!r} is registered as {known[0].describe()} with the unit "
+            f"{known[1]!r}, and not as {port.describe()} with the unit {unit!r}"
+        )
     _INPUT_TYPES[name] = (port, unit)
 
 
@@ -320,7 +327,8 @@ class _Builder:
                 hint = f"; did you mean {close[0]!r}?" if close else ""
                 self.err(
                     f"inputs.{name}: unknown input type {kind!r}{hint}; "
-                    f"known: {sorted(_INPUT_TYPES)}"
+                    f"known: {sorted(_INPUT_TYPES)}; a type of another package is known when "
+                    "that package is installed"
                 )
         self._resolve_nodes()
         order = self._order()

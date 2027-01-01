@@ -195,7 +195,10 @@ class Registry:
         if tname.version is not None:
             known = sorted(self._all().get(tname.name, {}))
             hint = f"; known versions: {known}" if known else self.close_names(tname.name)
-            raise RegistryError(f"unknown node type {text!r}{hint}")
+            raise RegistryError(
+                f"unknown node type {text!r}{hint}; a type of another package is known when "
+                "that package is installed"
+            )
         try:
             return self._resolve_path(tname.name)
         except (ImportError, ValueError, RegistryError) as exc:  # the cause is kept in the text
