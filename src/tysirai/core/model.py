@@ -162,7 +162,7 @@ class GraphModel(nn.Module):
         written: set[str] = set()
         for node in self.executor.keys:
             for name in self.executor.node(node).save_files(folder):
-                _check_node_file(folder, name)
+                check_node_file(folder, name)
                 place = os.path.realpath(folder / name).casefold()  # also through a link
                 if place in written:
                     raise ValueError(f"node {node!r}: {name!r} is written twice")
@@ -178,7 +178,7 @@ class GraphModel(nn.Module):
             if has_files(node := self.executor.node(key)):
                 with tempfile.TemporaryDirectory() as tmp:  # two nodes may use one name
                     for name in node.save_files(Path(tmp)):
-                        _check_node_file(Path(tmp), name)
+                        check_node_file(Path(tmp), name)
                         found[f"{key}:{name}"] = _sha256(Path(tmp) / name)
         return found
 
@@ -359,7 +359,7 @@ def verify_folder(folder: Path) -> dict[str, Any]:
         raise IntegrityError(f"{META_NAME} has no checksum for {sorted(missing)}")
     for name, digest in files.items():
         if name not in (CONFIG_NAME, WEIGHTS_NAME):
-            _check_node_file(folder, name)
+            check_node_file(folder, name)
         file = folder / name
         if not file.is_file():
             raise IntegrityError(f"{name} is missing")
@@ -368,7 +368,7 @@ def verify_folder(folder: Path) -> dict[str, Any]:
     return meta
 
 
-def _check_node_file(folder: Path, name: str) -> None:
+def check_node_file(folder: Path, name: str) -> None:
     """Raise `IntegrityError` unless `name` can be a file of a node in `folder`: a relative path
     that stays inside, also through links, and is none of our own files."""
     check_relative(name)

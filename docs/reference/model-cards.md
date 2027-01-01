@@ -123,14 +123,14 @@ backends:
       model.onnx: <sha256>
       tysirai.json: <sha256>
     max_abs_diff:
-      cls:probs: 3.1e-07
+      head:logits: 3.1e-07
 files:                 # shared by all builds
   fidelity/inputs.safetensors: <sha256>
 ```
 
 1. The names are `torch`, `jax`, `tensorflow`, `keras`, `onnx` and `tflite`. `kind`, `files` and `rebuild` are given per build, and the paths in them start at the folder of the build.
-2. `made_from` is the build that a converted one comes from, and `max_abs_diff` its largest difference for each output on the fidelity set.
-3. Every build has the task and the interface of the card, and passes the same fidelity set.
+2. `made_from` is the build that a converted one comes from, and `max_abs_diff` the largest difference of each output of its network on the fidelity set.
+3. Every build has the task, the inputs and the outputs of the card, and passes the same fidelity set.
 4. `layers: {made: false, reason: ...}` says why a build has no list of its layers.
 5. `tysirai.load(name)` takes the build of `default_backend`, and `tysirai.load(name, backend="onnx")` another one. On the command line, `tysirai models get`, `models check`, `evaluate` and `run` have `--backend`. Only the build that is used is downloaded; a run of another build than `torch` is a run of its own.
 6. A card of the format 3 is read as one PyTorch build with its files at the root. Published models do not change, and a model with one build at the root is still written in this format.

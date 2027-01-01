@@ -92,6 +92,32 @@ def files_of(folder: Path) -> dict[str, bytes]:
     }
 
 
+def test_a_board_ranks_the_default_build_of_a_model(env: dict[str, Any]) -> None:  # noqa: F811
+    nested = {f"backends/{b}/{f}": d for b in ("torch", "onnx") for f, d in FILES.items()}
+    of_build = {"kind": "hosted", "files": FILES}
+    data = {k: v for k, v in CARD.items() if k != "kind"}
+    data |= {"card": "model-card/4", "default_backend": "torch", "files": {}}
+    data["backends"] = {"torch": of_build, "onnx": of_build}
+    models = {"models": lambda name: PublishedModel(ModelCard.parse(data), dict(nested), "r1")}
+    as_published(env, nested)
+    made = run(env)
+    (row,) = build(env, env["tmp"] / "board", **models).rows
+    assert row["run"] == made.id and row["rank"] == 1
+
+    env["model"].backend = "onnx"
+    other = run(env)
+    assert other.id != made.id  # the same graph and weights
+    (row,) = build(env, env["tmp"] / "again", **models).rows
+    assert row["run"] == made.id
+    data["default_backend"] = "onnx"
+    (row,) = build(env, env["tmp"] / "onnx", **models).rows
+    assert row["run"] == other.id
+    del data["backends"]["torch"]
+    data["backends"]["tflite"], data["default_backend"] = of_build, "tflite"
+    with pytest.raises(BoardError, match="ran the build 'onnx' of lab/toy@v1; the board ranks"):
+        build(env, env["tmp"] / "none", **models)
+
+
 def test_build_writes_rows_and_predictions_without_labels(env: dict[str, Any]) -> None:  # noqa: F811
     as_published(env)
     made = run(env)
