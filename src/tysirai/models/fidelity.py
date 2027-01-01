@@ -68,6 +68,8 @@ class OutputResult:
     ok: bool
     detail: str = ""
     max_abs_diff: float | None = None
+    """The largest difference of a floating-point output; None when the two do not have the same
+    NaN and infinite values, or when it is too large for a float."""
 
 
 @dataclass
@@ -273,12 +275,23 @@ def _compare(name: str, got: Any, want: Any, tol: Tolerance | None) -> OutputRes
             ok = diff == 0
             return OutputResult(name, ok, "" if ok else f"{diff} values differ")
         atol, rtol = (tol.atol, tol.rtol) if tol is not None else (0.0, 0.0)
-        delta = (got.double() - want.double()).abs()
-        finite = torch.isfinite(delta)
-        max_abs = float(delta[finite].max()) if bool(finite.any()) else 0.0
+        # a difference says nothing where a value is NaN or infinite: those must be the same
+        same = (got == want) | (got.isnan() & want.isnan())
+        odd = int((~got.isfinite() & ~same).sum())
+        lost = int((got.isfinite() & ~want.isfinite()).sum())
+        said, of = [], f"of {got.numel()} values are"
+        if odd:
+            said.append(f"{odd} {of} NaN or infinite where the fidelity set has others")
+        if lost:
+            said.append(f"{lost} {of} finite where the fidelity set has NaN or infinity")
+        if said:
+            return OutputResult(name, False, "; ".join(said))
+        finite = want.isfinite()
+        delta = (got.double() - want.double()).abs()[finite]
+        max_abs = float(delta.max()) if delta.numel() else 0.0
         ok = torch.allclose(got, want, atol=atol, rtol=rtol, equal_nan=True)
         detail = "" if ok else f"max |diff| {max_abs:.3g} beyond atol {atol:g}, rtol {rtol:g}"
-        return OutputResult(name, ok, detail, None if math.isnan(max_abs) else max_abs)
+        return OutputResult(name, ok, detail, max_abs if math.isfinite(max_abs) else None)
     try:
         value = json.loads(json.dumps(got, allow_nan=False))
     except (TypeError, ValueError):

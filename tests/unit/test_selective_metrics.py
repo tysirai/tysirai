@@ -182,5 +182,6 @@ def test_a_resample_of_a_board_is_the_metric_on_the_drawn_samples() -> None:
         filled = fill_missing(probs, labels, answered, metric)
         drawn = [np.repeat(np.arange(60), w) for w in weights]
         want = [_metric(metric, filled[i], labels[i]) for i in drawn]
-        got = _resampled_multiclass((filled, labels, answered, metric), weights)
+        part = (filled, labels, answered, metric, np.ones(60))
+        got = _resampled_multiclass(part, weights)
         assert got == pytest.approx(want)

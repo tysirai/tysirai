@@ -301,3 +301,65 @@ def test_other_graph_is_refused_before_it_is_built(
     monkeypatch.setattr(GraphModel, "from_pretrained", fail)
     with pytest.raises(FidelityError, match="its graph differs"):
         check_model(str(folder), weights=other)
+
+
+NAN, INF = float("nan"), float("inf")
+
+
+@pytest.mark.parametrize(
+    ("got", "want", "detail"),
+    [
+        (
+            [1.0, NAN, 3.0],
+            [1.0, 2.0, 3.0],
+            "1 of 3 values are NaN or infinite where the fidelity set has others",
+        ),
+        (
+            [NAN, NAN, NAN],
+            [1.0, 2.0, 3.0],
+            "3 of 3 values are NaN or infinite where the fidelity set has others",
+        ),
+        (
+            [INF, INF, -INF],
+            [1.0, 2.0, 3.0],
+            "3 of 3 values are NaN or infinite where the fidelity set has others",
+        ),
+        (
+            [NAN, -INF, 3.0],
+            [INF, INF, 3.0],
+            "2 of 3 values are NaN or infinite where the fidelity set has others",
+        ),
+        (
+            [1.0, 2.0, 3.0],
+            [NAN, INF, 3.0],
+            "2 of 3 values are finite where the fidelity set has NaN or infinity",
+        ),
+        (
+            [NAN, 2.0, 3.0],
+            [1.0, NAN, 3.0],
+            "1 of 3 values are finite where the fidelity set has NaN or infinity",
+        ),
+    ],
+)
+def test_nan_and_infinite_values_are_counted(
+    got: list[float], want: list[float], detail: str
+) -> None:
+    found = _compare("y", torch.tensor(got), torch.tensor(want), Tolerance(atol=1e-3, rtol=0.1))
+    assert not found.ok and found.max_abs_diff is None  # not a difference of 0
+    assert detail in found.detail and "max |diff|" not in found.detail
+
+
+def test_the_same_nan_and_infinite_values_pass() -> None:
+    values = torch.tensor([NAN, INF, -INF, 1.0])
+    found = _compare("y", values, values.clone(), None)
+    assert found.ok and found.max_abs_diff == 0 and found.detail == ""
+    near = _compare("y", values + torch.tensor([0, 0, 0, 0.5]), values, Tolerance(atol=0.1))
+    assert near.max_abs_diff == 0.5 and near.detail == "max |diff| 0.5 beyond atol 0.1, rtol 0"
+    assert _compare("y", torch.full((3,), NAN), torch.full((3,), NAN), None).ok
+
+
+def test_a_difference_too_large_for_a_float_is_not_a_number() -> None:
+    big = torch.tensor([1e308, 1.0], dtype=torch.float64)
+    found = _compare("y", big, -big, Tolerance(atol=1.0))
+    assert not found.ok and found.max_abs_diff is None  # JSON has no infinity
+    assert found.detail == "max |diff| inf beyond atol 1, rtol 0"

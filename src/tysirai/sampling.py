@@ -249,12 +249,13 @@ def sample(
     trust_code: bool = False,
     progress: Callable[[str], None] | None = None,
     precision: str = "no",
+    backend: str | None = None,
 ) -> dict[str, Any]:
     """Draw `n` samples of a generative model into the folder `out`, with the seeds `first_seed`
     to `first_seed + n - 1`. `shard=(i, m)` draws the part of one of `m` processes, all with the
     same folder; `resume` keeps the finished parts. `precision` (`no`, `fp16` or `bf16`) is that
-    of the network. Gives `path`, `n`, `parts`, `done` (the
-    finished parts) and `complete`; `load_samples` reads the folder."""
+    of the network, and `backend` the build of a model with several. Gives `path`, `n`, `parts`,
+    `done` (the finished parts) and `complete`; `load_samples` reads the folder."""
     from filelock import FileLock
 
     from tysirai.api import load
@@ -277,7 +278,9 @@ def sample(
 
     device = device or default_device()
     if isinstance(model, str):
-        model = load(model, trust_code=trust_code)
+        model = load(model, trust_code=trust_code, backend=backend)
+    elif backend is not None:
+        raise ValueError("backend: choose the build when the model is loaded")
     if model.loaded_from is None:
         raise SamplingError(
             f"the model has no address for {NAME}; save it and load it with tysirai.load"
