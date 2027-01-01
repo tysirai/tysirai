@@ -111,6 +111,24 @@ def test_a_local_model_saved_again_is_loaded_again(root: Path) -> None:
         tools.run(name, ["a.png"])
 
 
+def test_a_build_of_a_model_is_chosen(root: Path, fake_evaluate: list[dict[str, Any]]) -> None:
+    from tysirai.models.cards import make_card
+
+    folder = root / "builds"
+    _save(folder / "backends/torch", 0.5)
+    _save(folder / "backends/onnx", 1.0)
+    licenses = {"code": "Apache-2.0", "weights": "MIT", "training_data": "unknown"}
+    builds = {"onnx": {"made_from": "torch"}}
+    make_card(folder, name="lab/toy", version="v1", licenses=licenses, builds=builds).save(folder)
+    tools, name = Tools([root], allow_evaluate=True), "file://" + folder.as_posix()
+    scores = [_score(tools.run(name, ["a.png"], b)) for b in (None, "onnx", "torch", "onnx")]
+    assert scores == pytest.approx([10.0, 20.0, 10.0, 20.0])
+    with pytest.raises(ValueError, match=r"onnx.*torch|torch.*onnx"):
+        tools.run(name, ["a.png"], "jax")
+    job = tools.evaluate(name, "str/benchmark@v1", backend="onnx")["job"]
+    assert _finished(tools, job)["state"] == "done" and fake_evaluate[0]["model"].backend == "onnx"
+
+
 def test_only_the_last_models_used_stay_loaded(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     import tysirai.mcp_server as server
 
