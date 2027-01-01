@@ -25,6 +25,11 @@ A set whose scores are all equal keeps its scores (the original divides by zero)
 AP is a sum over images, so `image_curves` keeps the counts of each image and `resampled_ap`
 gives AP for resamples of the images (weights per image): the bootstrap of a board.
 
+Two limits come from the original code: an image without a face is skipped, so the predictions
+on it are not false positives (`DetectionScores.predictions_without_face` counts them), and the
+1,000 thresholds are steps of the score, so AP depends on how the scores are spread. The COCO
+metrics (`tysirai.eval.metrics.coco`) have neither.
+
 Built on: numpy.
 """
 
@@ -34,6 +39,8 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 
 import numpy as np
+
+from tysirai.eval.metrics import coco
 
 __all__ = [
     "DetectionScores",
@@ -211,12 +218,22 @@ class DetectionScores:
     faces: int
     """Faces of the ground truth (all, before any subset)."""
     values: dict[str, float | None] = field(default_factory=dict)
+    images_without_face: int = 0
+    predictions_without_face: int = 0
+    """Predictions on the images without a face: false alarms that `ap` does not count."""
 
     def get(self, metric: str) -> float | None:
         return self.values[metric]
 
     def as_dict(self) -> dict[str, object]:
-        return {"n": self.n, "total": self.total, "faces": self.faces, **self.values}
+        return {
+            "n": self.n,
+            "total": self.total,
+            "faces": self.faces,
+            "images_without_face": self.images_without_face,
+            "predictions_without_face": self.predictions_without_face,
+            **self.values,
+        }
 
 
 def score_detections(
@@ -226,14 +243,29 @@ def score_detections(
     *,
     metrics: Sequence[str],
 ) -> DetectionScores:
-    """`ap` (every face) and `ap@<subset>` (the faces listed in `subsets[<subset>]`)."""
-    preds = normalized([np.asarray(p, dtype=float).reshape(-1, 5) for p in predictions])
+    """`ap` (every face), `ap@<subset>` (the faces listed in `subsets[<subset>]`) and the COCO
+    metrics (`tysirai.eval.metrics.coco`, every face)."""
+    given = [np.asarray(p, dtype=float).reshape(-1, 5) for p in predictions]
     boxes = [np.asarray(f, dtype=float).reshape(-1, 4) for f in faces]
     values: dict[str, float | None] = {}
+    if any(m in coco.METRICS for m in metrics):
+        matches, once = coco.match(given, boxes), np.ones((1, len(boxes)))
+    if any(m not in coco.METRICS for m in metrics):
+        preds = normalized(given)
     for metric in metrics:
+        if metric in coco.METRICS:
+            value = float(coco.resampled(matches, metric, once)[0])
+            values[metric] = None if np.isnan(value) else value
+            continue
         _, _, subset = metric.partition("@")
         keep = subsets[subset] if subset else None
         values[metric] = average_precision(preds, boxes, keep)
+    empty = [len(p) for p, b in zip(given, boxes, strict=True) if not len(b)]
     return DetectionScores(
-        n=len(preds), total=len(preds), faces=sum(len(b) for b in boxes), values=values
+        n=len(given),
+        total=len(given),
+        faces=sum(len(b) for b in boxes),
+        images_without_face=len(empty),
+        predictions_without_face=sum(empty),
+        values=values,
     )

@@ -143,6 +143,7 @@ Notes:
    The mean of the six is 0.470, and 65.5% of the slices get the same class in all six. The 95% bootstrap interval of the mean over the orders and the patients is [0.397, 0.539]. The scores depend on the position of an option, not only on its name. The row above (0.460) is an earlier run of the protocol order on an NVIDIA L4; two of the other orders gave 0.522 and 0.512 there. The board keeps the protocol order, fixed before the scores were seen.
 2. Fold 1 holds 112 meningioma, 245 glioma and 185 pituitary tumor slices. The model answers glioma for 269 to 365 slices, more than there are in every order, so the excess of glioma is a preference for that class, not for one letter.
 3. The README of MedGemma lists no brain MRI dataset among its training data, and part of the data is not published, so whether Figshare slices are among it is not known.
+4. The runs of MedGemma did not record how much probability the three letters hold together at the first answer token (`answer_mass`, [VLMs](../../guides/vlm.md), item 9), so it is not known here.
 
 ## 6. Board
 

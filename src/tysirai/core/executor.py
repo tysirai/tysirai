@@ -76,7 +76,7 @@ class Executor(nn.Module):
         self.stand_ins: dict[str, Callable[[dict[str, Any]], None]] = {}
         """Node to what `step` calls on the values in its place: an exported network
         (`tysirai.models.export.load_export`)."""
-        self.keys = _module_keys(self.order)
+        self.keys = module_keys(self.order)
         """Graph node name to its key in `nodes` (the same name unless it clashes)."""
         with torch.device(device) if device is not None else nullcontext():
             for name in self.order:
@@ -91,7 +91,9 @@ class Executor(nn.Module):
                     exc.add_note(f"while building node {name!r} ({bound.node_type.name})")
                     raise
                 module.wanted = wanted[name]
-                self.nodes[self.keys[name]] = module
+                # not `self.nodes[key] = module`, which refuses a name that a newer torch gives to
+                # an attribute of its own: the names of the weights would then change with torch
+                self.nodes._modules[self.keys[name]] = module
         self.release = self._release()
         """Node to the values `run` drops after it: those it reads last, and its outputs
         that nothing reads."""
@@ -114,6 +116,18 @@ class Executor(nn.Module):
             if ref not in kept:
                 release[name].append(ref)
         return release
+
+    def _load_from_state_dict(self, state_dict: dict[str, Any], prefix: str, *args: Any) -> None:
+        """Read also the weights of a node under the other form of its key: until v0.1.9 the
+        reserved names were those of the installed torch."""
+        for name, key in self.keys.items():
+            other = f"{name}_node" if key == name else name
+            old, new = f"{prefix}nodes.{other}.", f"{prefix}nodes.{key}."
+            if other in self.keys.values() or any(k.startswith(new) for k in state_dict):
+                continue
+            for k in [k for k in state_dict if k.startswith(old)]:
+                state_dict[new + k.removeprefix(old)] = state_dict.pop(k)
+        super()._load_from_state_dict(state_dict, prefix, *args)
 
     def node(self, name: str) -> Node:
         """The built module of a graph node, by its name in the graph."""
@@ -259,15 +273,41 @@ def _moved(value: Any, device: torch.device) -> Any:
     return value
 
 
-def _module_keys(names: list[str]) -> dict[str, str]:
-    """Keys for `nn.ModuleDict`: the node name, unless it clashes with a module attribute
-    (`training`, `forward`, ...); clashing names get a `_node` suffix that is kept unique."""
-    reserved = set(dir(nn.ModuleDict()))
+RESERVED = frozenset(
+    """
+    T_destination _apply _backward_hooks _backward_pre_hooks _buffers _call_impl
+    _compiled_call_impl _forward_hooks _forward_hooks_always_called _forward_hooks_with_kwargs
+    _forward_pre_hooks _forward_pre_hooks_with_kwargs _get_backward_hooks
+    _get_backward_pre_hooks _get_name _is_full_backward_hook _load_from_state_dict
+    _load_state_dict_post_hooks _load_state_dict_pre_hooks _maybe_warn_non_full_backward_hook
+    _modules _named_members _non_persistent_buffers_set _parameters
+    _register_load_state_dict_pre_hook _register_state_dict_hook _replicate_for_data_parallel
+    _save_to_state_dict _slow_forward _state_dict_hooks _state_dict_pre_hooks _version
+    _wrapped_call_impl add_module apply bfloat16 buffers call_super_init children clear
+    compile cpu cuda double dump_patches eval extra_repr float forward get_buffer
+    get_extra_state get_parameter get_submodule half ipu items keys load_state_dict modules
+    mtia named_buffers named_children named_modules named_parameters parameters pop
+    register_backward_hook register_buffer register_forward_hook register_forward_pre_hook
+    register_full_backward_hook register_full_backward_pre_hook
+    register_load_state_dict_post_hook register_load_state_dict_pre_hook register_module
+    register_parameter register_state_dict_post_hook register_state_dict_pre_hook
+    requires_grad_ set_extra_state set_submodule share_memory state_dict to to_empty train
+    training type update values xpu zero_grad
+    """.split()  # noqa: SIM905  (one name per line would take 90 lines)
+)
+"""The attributes of `nn.ModuleDict` in torch 2.9. The list is fixed, since the names of the weights
+in `model.safetensors` depend on it: a new version of torch must not change them."""
+
+
+def module_keys(names: list[str]) -> dict[str, str]:
+    """The key of each node in the names of the weights (`nodes.<key>.*`): the node name, unless
+    it is `RESERVED` (`training`, `forward`, ...); these get a `_node` suffix that is kept
+    unique."""
     keys: dict[str, str] = {}
     used = set(names)
     for name in names:
         key = name
-        while key in reserved or (key != name and key in used):
+        while key in RESERVED or (key != name and key in used):
             key += "_node"
         keys[name] = key
         used.add(key)

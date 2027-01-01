@@ -5,6 +5,7 @@
 const COMMON = {
   groupTitles: { test: "Test set" },
   showGroups: false,
+  showInput: true,  // the encoders do not see the same image (#789)
   samplesTitle: "Images",
   // The cards are in the catalog; IDRiD and RFMiD are not mirrored on the Hub.
   cardUrl: "https://github.com/tysirai/catalog/blob/main/datasets/{name}/card.yaml",

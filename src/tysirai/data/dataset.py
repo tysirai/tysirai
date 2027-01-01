@@ -40,6 +40,7 @@ from tysirai.catalog.protocols import (
     file_or_row_codes,
     fold_parts,
     joined_entry,
+    kept_codes,
     label_sources,
     parts_of,
     test_sets,
@@ -691,7 +692,11 @@ class Dataset:
 
     @property
     def splits(self) -> dict[str, int]:
-        return {name: split.size for name, split in self.card.splits.items()}
+        """The samples of each split, without those that the card leaves out (`removed.tsv`)."""
+        sizes = {name: split.size for name, split in self.card.splits.items()}
+        if self.card.removed is None:
+            return sizes
+        return {name: len(kept_codes(self.found, name)) for name in sizes}
 
     @property
     def fields(self) -> list[str]:

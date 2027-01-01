@@ -481,6 +481,67 @@ def test_the_strength_is_given_as_alpha_when_scikit_learn_has_it(
     assert seen == ({"alpha": 100.0} if new_api else {"C": 0.01})
 
 
+@pytest.mark.parametrize("multilabel", [False, True])
+def test_the_classes_of_a_probe_are_weighted(tmp_path: Path, multilabel: bool) -> None:
+    from sklearn.linear_model import LogisticRegression
+
+    from tysirai.train.probe import _balance, _fit, _fit_multilabel
+
+    rng = np.random.default_rng(0)
+    x, y = rng.normal(size=(60, 2)), np.repeat([0, 1, 2], [40, 15, 5])
+    x[:, 0] += y
+    z = (x - x.mean(0)) / x.std(0)
+    if multilabel:
+        spec = recipe(tmp_path, labels="multilabel", select="auroc_mean", class_weight="balanced")
+        many = np.eye(3, dtype=int)[y]
+        found = _balance(spec, many)
+        assert found["positive"] == [40, 15, 5] and found["weights"] == [0.5, 3.0, 11.0]
+        w, b = _fit_multilabel(x, many, spec, 1.0)
+        want = LogisticRegression(class_weight={0: 1, 1: 11}, max_iter=1000).fit(z, many[:, 2])
+        assert np.allclose(x @ w[2] + b[2], want.decision_function(z), atol=1e-3)
+        # a fit on some of the rows, as in a fold, takes the weights of these rows
+        x, many = x[20:], many[20:]
+        z = (x - x.mean(0)) / x.std(0)
+        w, b = _fit_multilabel(x, many, spec, 1.0)
+        want = LogisticRegression(class_weight={0: 1, 1: 7}, max_iter=1000).fit(z, many[:, 2])
+        assert np.allclose(x @ w[2] + b[2], want.decision_function(z), atol=1e-3)
+    else:
+        spec = recipe(tmp_path, class_weight="balanced")
+        found = _balance(spec, y)
+        assert found["rows"] == [40, 15, 5]
+        w, b = _fit(x, y, spec, 1.0)
+        want = LogisticRegression(class_weight="balanced", max_iter=1000).fit(z, y)
+        assert np.allclose(x @ w.T + b, want.decision_function(z), atol=1e-3)
+        # a fit on some of the rows, as in a fold, takes the weights of these rows
+        z = (x[20:] - x[20:].mean(0)) / x[20:].std(0)
+        w, b = _fit(x[20:], y[20:], spec, 1.0)
+        want = LogisticRegression(class_weight="balanced", max_iter=1000).fit(z, y[20:])
+        assert np.allclose(x[20:] @ w.T + b, want.decision_function(z), atol=1e-3)
+        _fit(x[:55], y[:55], spec, 1.0)  # the holdout has all of class 2
+        with pytest.raises(ValueError, match="class 2 has no training row"):
+            _balance(spec, y[:55])
+    assert _balance(recipe(tmp_path), y) == {}
+
+
+def test_the_weights_of_a_probe_are_recorded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = dataset(tmp_path, monkeypatch)
+    heads = []
+    for name, more in {"out": {"class_weight": [1, 2, 1]}, "plain": {}}.items():
+        spec = folded(tmp_path, C=[1.0], **more)
+        folder = fit_probe(spec, tmp_path / name, catalogs=[catalog])
+        heads.append(GraphModel.from_pretrained(folder).state_dict())
+    assert any(not torch.equal(heads[0][k], heads[1][k]) for k in heads[0])
+    record = json.loads((tmp_path / "out" / "probe.json").read_text(encoding="utf-8"))
+    assert record["classes"] == {"rows": [20, 20, 20], "weights": [1.0, 2.0, 1.0]}
+    with pytest.raises(ValueError, match="2 weights for 3 classes"):
+        recipe(tmp_path, class_weight=[1, 2])
+    age = {"labels": "number", "classes": None, "select": "mae", "output": "a:b", "semantic": "a.b"}
+    with pytest.raises(ValueError, match="not for number labels"):
+        recipe(tmp_path, **{**age, "class_weight": "balanced"})
+
+
 def test_a_constant_feature_gets_no_weight() -> None:
     from tysirai.train.probe import _fit, _fit_multilabel
 

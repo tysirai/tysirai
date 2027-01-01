@@ -36,12 +36,14 @@ seed: 0
 precision: "no"                     # no, fp16 or bf16
 grad_clip: 5.0
 checkpoint_every: 10000
+checkpoint_keep: 2                   # the newest ones and the best epoch; default null: all
 ```
 
 1. `loss.logits` names the graph output that the loss reads, as `node:port`: an inner output, not a public one. For a CTC model it is the input of its `str.CTCTokenizer` node; list the nodes with `tysirai.load(name).graph.nodes` and their bindings.
 2. `ctc` encodes the labels with the alphabet of the CTC decoder that reads `loss.logits` (class 0 is the blank). As in DTR, a model without upper-case characters reads lower-case labels, and characters outside the alphabet are dropped.
 3. `cross_entropy` reads class scores `(B, K)` and integer targets; `l1` and `mse` read one number per sample, scores `(B,)` or `(B, 1)`, and numeric targets (an age, for example); `bce` reads one logit per class `(B, K)` and, per sample, a list of K labels (multi-label, as the findings of a chest X-ray): 1 positive, 0 negative, -1 uncertain, `null` missing. A missing label is skipped; an uncertain one is skipped, or counted as 0 or 1, as `loss.uncertain` says (`ignore`, the default, `zeros` or `ones`). The loss is the binary cross-entropy averaged over the labels that count in the whole step, however the step is split over processes or `device_batch_size`. Every target of the training and validation rows is checked at the first step, before a weight changes: the error names the first row that does not fit, its value and the count of such rows. For `ctc`, a target that needs more frames than the model gives for its image is refused, and a warning counts the targets with characters that are not in the alphabet, which the loss leaves out. The targets of a dataset with a transform in code (`with_transform`) are checked at their batch.
    `cross_entropy` takes `label_smoothing`, from 0 (the default) to below 1, for example `{type: cross_entropy, logits: <node>:<port>, label_smoothing: 0.1}`: this part of each target is spread evenly over the K classes, the right one included, as in torch. The `loss` of `log.jsonl` is the smoothed one, so it is higher than without it and does not go to 0; the validation scores the true labels.
+   `class_weight` gives rare classes more weight in `cross_entropy` and `bce` (Section 1.12).
    These five are the losses of a recipe; a generative model has an `objective` instead (Section 1.8). A model is a `torch.nn.Module`, so another loss (a focal loss, or one from your own package) is trained in a plain PyTorch loop and the model saved with `save_pretrained`; the [plugin template](https://github.com/tysirai/examples/tree/main/plugin) of the examples does this, with a node, a metric and a protocol of its own.
 4. `schedule`: `constant`, `cosine` or `linear` decay to zero at the last step, after `warmup_steps` of linear warmup.
 5. `resize` is applied when the batch is made. Without it, the images of a batch must have the same size, unless the graph input accepts images of different sizes.
@@ -131,10 +133,11 @@ seeds: [42, 43, 44, 45, 46]
 3. **Augmentation**, training rows only, in this order: a horizontal flip with probability `hflip`, then a brightness factor and a contrast factor drawn uniformly in their ranges (`torchvision.transforms.v2.functional`). A row gets one draw, applied to all frames of a clip. The draw depends only on the seed, the row number in the training rows and, with `redraw: per_epoch` (the default), the epoch. With `redraw: per_run` a row keeps its draw for the whole run: the model then sees one changed version of each image and never the original, which can be worse than no augmentation. Use it to reproduce a paper that prepared its augmented data once. Before v0.1.9 the default was `per_run`; a run started then resumes with it. The run prints the value. A resumed run therefore gets the same rows as a run that was never stopped. `transforms` adds a list of transforms of `torchvision.transforms.v2` (or `HorizontalFlipSwap` of `tysirai.data.transforms`), each `{name, args}`, applied after the contrast in that order; their random draws come from the same seed, row and epoch, so they are reproduced too. For example `transforms: [{name: RandomRotation, args: {degrees: 10}}]`. A name that is not a v2 transform (or `Lambda`), a transform that gives several images (`FiveCrop`, `TenCrop`), or arguments it refuses, stop the run before the data is read. A transform must give a tensor of the dtype, frames and channels of the image, only its height and width may change (not `ToPILImage` or `Grayscale`); one that does not stops the run at its first batch. With `filter_targets`, an image that a transform resized or cropped is resized back to its size before the transforms, the size the targets were filtered for.
    `mixup: 0.2` and `cutmix: 1.0` mix the rows of a batch, for the `cross_entropy` loss only, with `MixUp` and `CutMix` of `torchvision.transforms.v2`; the number is the alpha of the Beta distribution that gives the weight. Mixup averages each image with another one; CutMix takes a box from it. The target is weighted in the same way, so the `loss` of `log.jsonl` is that of the mixed targets and does not go to 0; the validation is not mixed. They come last, on the uint8 images, and all the frames of a clip are mixed alike. With both, each forward pass takes one of them, evenly. The draw is new at every step, whatever `redraw` says, and depends on the seed and the step, so a resume is exact. A row is mixed with another one of the same forward pass, so `device_batch_size` must be 2 or more, and another `device_batch_size` gives other pairs.
 4. **Epochs.** `epochs` replaces `steps` (one of the two): `epochs` times the number of full batches of the training rows. The schedule decays to zero at the last step.
-5. **Validation.** After every epoch, the validation rows are run without augmentation, and the argmax of `loss.logits` is scored against `target` with the binary metrics of the protocols ([protocols](../reference/protocols.md), Section 11): `accuracy`, `precision`, `recall`, `f1`, `specificity`. With more than two classes, `accuracy` and `f1_macro` (the mean F1 over the classes that are a label or a prediction). With an `l1` or `mse` loss, the values are scored with `mae`. With a `bce` loss (install the `cxr` extra, which brings scikit-learn: `pip install "tysirai[train,vision,cxr]"`), each class is scored with its AUROC (`auroc_0`, `auroc_1`, ... by class index, on the labels 0 and 1), and `auroc_mean` is their mean. A `ctc` loss has no validation. `select.metric` must fit the loss: `mae` for `l1` and `mse` (minimized unless `mode` is given), `auroc_mean` for `bce`, a class metric for `cross_entropy`; a metric that the validation of the model does not give (`f1_macro` with two classes, `f1` with more) stops the run at the first epoch.
+5. **Validation.** After every epoch, the validation rows are run without augmentation, and the argmax of `loss.logits` is scored against `target` with the binary metrics of the protocols ([protocols](../reference/protocols.md), Section 11): `accuracy`, `precision`, `recall`, `f1`, `specificity`. With more than two classes, `accuracy` and `f1_macro` (the mean F1 over the classes that are a label or a prediction). Both also give `balanced_accuracy`, the mean recall over the classes that are a label: with rare classes it says more than `accuracy` (Section 1.12). With an `l1` or `mse` loss, the values are scored with `mae`. With a `bce` loss (install the `cxr` extra, which brings scikit-learn: `pip install "tysirai[train,vision,cxr]"`), each class is scored with its AUROC (`auroc_0`, `auroc_1`, ... by class index, on the labels 0 and 1), and `auroc_mean` is their mean. A `ctc` loss has no validation. `select.metric` must fit the loss: `mae` for `l1` and `mse` (minimized unless `mode` is given), `auroc_mean` for `bce`, a class metric for `cross_entropy`; a metric that the validation of the model does not give (`f1_macro` with two classes, `f1` with more) stops the run at the first epoch.
 6. **Selection.** With `select`, the model saved in `model/` is the one of the epoch with the best value of `metric` (`mode: max` or `min`); a tie keeps the earlier epoch, and an epoch whose metric is undefined is never chosen. `train.json` names the selected epoch and step.
 7. **Test parts.** A `val` split that is the test part of a benchmark of the catalog, for example the `test` split of a card whose official benchmark tests on it, is refused, because `select` would choose the epoch on the test samples. So is a split that a protocol of the catalog scores, whatever its name: `valid` of COCO-Text is a test set of `str/benchmark@v1`. A split whose name starts with `test` is refused too, as some datasets have neither file. The rule cannot know which fold a model is for, so a fold of AgeDB or UTKFace that a cross-validation protocol tests on is refused as well, although it is a correct choice for the model of another fold. `data.val_on_test: true` allows all of these, and can be added to the recipe of a run that is resumed; the recipe, recorded in `recipe.json`, marks the run, and an evaluation on a split that chose the model has the `leak_check` `selected` ([evaluation](evaluation.md)). A probe recipe (section 7) has the same check and flag.
 8. **Seeds.** With `seeds`, each seed runs as a recipe with that `seed` into its own folder `<out>/seed-<seed>/`. The seed fixes the order of the samples, the augmentation draws and the new weights. The order of an epoch is drawn with the seed `seed + epoch` by default, so consecutive seeds share most of their orders (seed 42 at epoch 1 reads the order of seed 43 at epoch 0); `order: pair` draws it from the pair (seed, epoch) instead, so each seed and epoch get their own order. The default stays `seed + epoch` so that the runs of older recipes are trained again in the same order.
+9. **Sensitive labels.** `media` can be a field that is made from a label, such as an image marked by the gender. When the label is sensitive, the recipe is refused, unless `allow_sensitive: [gender]` in `data` names it. `training.json` of the model then has it in `sensitive_inputs`. A target needs no permission. What is sensitive: [dataset cards](../reference/dataset-cards.md), Section 16.1. A probe has the same key.
 
 ### 1.4 Frozen nodes and the feature cache
 
@@ -158,9 +161,13 @@ later, all in one call, and trains nothing. It checks the device, the recipe, th
 the batch size, the model and the local copies of the data. When these are there, it trains one
 step on the first rows and validates, in a temporary folder that is removed: a wrong
 `select.metric` or a loss that does not fit the targets is found there, and the disk space is
-compared with the size of a checkpoint. Then every target of the training and validation rows is
+compared with the size of all the checkpoints that the run will leave (Section 3). Then every target of the training and validation rows is
 compared with the loss and the model (`targets`), as a run does at its first step (Section 1, item 3).
 With `data.filter_targets` this check is left out, since the rows that do not fit are dropped.
+For a split with `ids`, the check says how many of its rows are kept (`ids`), and `training rows` gives
+their total and the number of epochs.
+For classes, `classes` gives the share of each one in the training rows, and warns when the largest
+has more than 10 times the rows of the smallest and `select.metric` is `accuracy` (Section 1.12).
 
 1. Each check is `ok`, `warn`, `fail` or `not checked`. Exit code 1 when one failed. A check that
    could not be made is counted at the end and does not change the exit code. `--json` gives the
@@ -332,6 +339,44 @@ ema: {decay: 0.9999}
 
 A recipe without `ema` trains as before. Tests: `tests/unit/test_trainer_ema.py`.
 
+### 1.12 Rare classes
+
+When 98% of the images are healthy, a model that always answers "healthy" has an accuracy of 0.98.
+There are two ways to make the training count the rare classes; give one of them, not both:
+
+```yaml
+loss: {type: cross_entropy, logits: head:logits, class_weight: balanced}
+# or
+data: {sample: balanced, ...}
+select: {metric: balanced_accuracy}   # with either one
+```
+
+1. **`loss.class_weight`** gives the errors on a class more weight. `balanced` is the rule of
+   scikit-learn, `n / (K * n_c)`: `n` rows, `K` classes, `n_c` rows of the class. `sqrt_balanced` is
+   its square root, a weaker correction for when a class has only a few rows. A list gives one
+   number per class. The loss is the weighted mean over the whole step, as in torch, however the
+   step is split over processes or `device_batch_size`. With `mixup` or `cutmix` torch divides by
+   the number of images instead.
+2. **With `bce`** the weight of a class is that of its positives (`pos_weight` of torch):
+   `balanced` is the number of negatives over that of positives, without the missing labels, and
+   an uncertain label counts as `loss.uncertain` says.
+3. **`data.sample: balanced`**, for `cross_entropy`, draws the rows of an epoch with replacement, so
+   that each class has the same share. An epoch keeps its number of steps: the rows of a rare class
+   come back several times, and some rows of a common one are left out. A row that comes back in an
+   epoch gets a new augmentation, unless `redraw` is `per_run`. The draw depends on the seed and the
+   epoch only, so it is the same after a resume and on several processes.
+4. **The count** is made once, at the first step, on the training rows after the `ids` files.
+   `train.json` gives it as `classes`, with the weights of `class_weight`. A resume counts again and
+   stops when the numbers changed. A class without a training row stops the run with its number, since nothing can
+   balance it; a list of weights needs no such row. The labels are read more than once, so a
+   transform of the dataset (`with_transform`) must give a row the same label every time.
+5. **The cost.** Both change what the scores mean: the model sees a rare class more often than it
+   occurs, so its probability is too high and the model is less calibrated. When the
+   probabilities matter, train without either and move the decision afterwards: choose the
+   threshold of the rare class on the validation rows. This often does as well, so compare the two.
+
+A recipe without these fields trains as before. Tests: `tests/unit/test_class_balance.py`.
+
 ## 2. Output folder
 
 | File | Content |
@@ -340,21 +385,31 @@ A recipe without `ema` trains as before. Tests: `tests/unit/test_trainer_ema.py`
 | `graph.json` | the graph of the model, with the version of each node, written when the run starts; the checkpoints are read with it (Section 3.4) |
 | `generation.json` | with an `objective`, what a sampler needs (Section 1.8), written when the run starts; the checkpoints are sampled with it (Section 1.9) |
 | `log.jsonl` | one line per step: `step`, `loss`, `lr` |
-| `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several; with `ema`, the averaged weights), read with `weights_only=True` |
+| `checkpoints/step-<N>/` | the weights (`model.safetensors`) and the state (`state.pt`: step, optimizer, schedule, random states, those of each process in a run on several; with `ema`, the averaged weights), read with `weights_only=True`. All of them stay, unless the recipe has `checkpoint_keep` (Section 3) |
 | `model/` | the trained model, a normal saved model: evaluate it as `file://<out>/model`. With an `objective`, also `generation.json` (Section 1.8) |
 | `train.json` | model source, steps, framework version, environment (with the full list of `packages`), the thread settings (`threads`, Section 3), the code (`code`: git commit and `dirty`, `null` for a wheel), the packages outside TysirAI that gave a node (`plugins`, as in [`run.json`](evaluation.md), read when the last attempt started) and `attempts`: the start time, the code and the end of each attempt, with the type of an error and not its text; for a graph file, its git blob id (`graph_blob`) |
 | `attempts.jsonl` | two lines per attempt: its start (`started`, `code`) and its end (`finished`, `state`, `from_step`, `step`). `state` is `done`, `stopped` (`--stop-after`), `cancelled` (Ctrl+C, SIGTERM, SIGHUP) or `failed`, with `error`: the type, the first line and the category of the exception (Section 3.3). An attempt without an end was killed (out of memory, power loss). `--resume` prints how the last attempt ended |
 | `error.txt` | the traceback of each failed attempt; it can hold local paths, so do not publish it |
 | `graph.blob` | the git blob id of the graph file when the run started; a resume after the file changed is refused |
 | `ids.json` | the sha256 of each `ids` file the run reads, when the run started; a resume after a list changed is refused. `train.json` gives them as `ids` |
+| `classes.json` | with `loss.class_weight` or `data.sample`, the training rows of each class and the weights of `class_weight` (Section 1.12), written at the first step; a resume after these numbers changed is refused. `train.json` gives them as `classes` |
 | `val.jsonl` | with validation splits, one line per epoch: `epoch`, `step`, `n` and the metrics of Section 1.3, item 5; a checkpoint is written after each of these epochs |
 | `mlflow.json` | with `--track mlflow`, the id of the MLflow run of the curves (Section 3.2) |
 
 ## 3. Exact resume
 
+A checkpoint is written every `checkpoint_every` steps, after each epoch with a validation, and at
+the last step. With AdamW it is about three times as large as the model, so a long run can fill a
+disk. `checkpoint_keep: 2` keeps the two newest ones, and with `select` also the checkpoint of the
+best epoch; the others are deleted when a new one is in place. The smallest value is 2, because a
+resume goes back to the one before when the newest is damaged. The saved model is the same with and
+without it. A run can be resumed with another value, also to free a disk that is full: the resume
+deletes before it writes. `tysirai evaluate-checkpoints` can only evaluate the checkpoints that are
+left, so leave the field out when you want the curve of all epochs.
+
 On Windows a checkpoint cannot be moved into place while another program, a virus scanner for example, has one of its files open. The run tries again for up to 10 s. When it still fails, the run says it and goes on without this checkpoint. It stops when the checkpoint is needed: the last one, that of a stop, and with `select` that of an epoch.
 
-The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. This holds where the computation itself is repeatable: on CPU it is tested, while on a GPU two runs with the same seed can already differ after the first steps (CUDA kernels that are not deterministic), so there a resumed run is as close to the uninterrupted one as a second uninterrupted run is. `--stop-after N` stops after N more steps with a checkpoint, counted from the step where the run starts or resumes, for jobs with a time limit (a resume with `--stop-after 50` runs 50 more steps); `--resume` continues from the last checkpoint and drops the log and validation lines written after it. A last checkpoint that is damaged (cut by a full disk, or a bad copy) is named, the run resumes from the one before, and the damaged one is renamed to `damaged-step-<N>`, so that no later resume takes it; nothing is deleted. An error of the disk or of the memory while a checkpoint is read is not damage: a failed read is tried once more, then the resume stops with that error and the checkpoints stay as they are, so the same command can be run again. On CPU, a run repeats exactly only with the same thread settings; `train.json` records them in `threads` (`torch.get_num_threads()`, `torch.get_num_interop_threads()`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`).
+The order of the samples depends only on the seed and the epoch, and a checkpoint keeps the random states, so a run stopped and resumed gives the same steps as a run that was never stopped. These are the states of torch, on the CPU and on the accelerators, and not those of `random` and `numpy.random`: a random transform of a dataset given in code (`with_transform`) must draw on the CPU from torch, else its images differ after a resume. This holds where the computation itself is repeatable: on CPU it is tested, while on a GPU two runs with the same seed can already differ after the first steps (CUDA kernels that are not deterministic), so there a resumed run is as close to the uninterrupted one as a second uninterrupted run is. `--stop-after N` stops after N more steps with a checkpoint, counted from the step where the run starts or resumes, for jobs with a time limit (a resume with `--stop-after 50` runs 50 more steps); `--resume` continues from the last checkpoint and drops the log and validation lines written after it. A last checkpoint that is damaged (cut by a full disk, or a bad copy) is named, the run resumes from the one before, and the damaged one is renamed to `damaged-step-<N>`, so that no later resume takes it; nothing is deleted. An error of the disk or of the memory while a checkpoint is read is not damage: a failed read is tried once more, then the resume stops with that error and the checkpoints stay as they are, so the same command can be run again. On CPU, a run repeats exactly only with the same thread settings; `train.json` records them in `threads` (`torch.get_num_threads()`, `torch.get_num_interop_threads()`, `OMP_NUM_THREADS`, `MKL_NUM_THREADS`).
 
 A loss that is not finite stops the run before the optimizer step, so the weights stay as they were. The message names the first node of the graph that gave a value that is not finite on the last batch of the step (or says that every node gave finite values, so the loss itself is not finite), and the rows of that batch: their `data.id` values, else their row numbers in the training rows.
 
@@ -459,7 +514,32 @@ tysirai sweep sweep.yaml --out runs/sweep --device cuda:0 --device cuda:1   # on
 
    `OUT/sweep.json` lists every configuration with its values, its status (`done`, `skipped`, `failed`), its attempts, its log, for a failure its category and error and, for a run with `select`, `selected`: the metric, its value, the epoch and the step of the model kept (one entry per seed with `seeds`); the command exits with 1 when one failed. A new call of the same sweep tries the failed configurations again.
 4. With several `--device`, as many runs go at once, each on its device. Recipes of other kinds (`pairs/1`, `probe/1`) have no resume and are not swept in this version. For a scheduler such as SLURM, write one job per configuration with `tysirai train --set`.
-5. Checked on CPU: four configurations of a small CNN (two learning rates, two batch sizes, 20 steps each) gave four complete runs in 39 s, and a second call skipped all four. Tests: `tests/unit/test_sweep.py`.
+5. **The ranking.** With `select` in the recipe, the sweep ends with its configurations from the best to the worst. `ranking` in `sweep.json` holds the same, and `tysirai sweep --out runs/sweep --show` prints the last result again without training (the sweep file is not needed):
+
+   ```text
+   rank  name            optimizer.lr  batch_size  accuracy, mean (lowest to highest) of the seeds
+   1     cfg-82d8ffe881  0.002034      64          1.000 (1.000 to 1.000), 3 seeds
+   2     cfg-eb9ac17438  0.0002716     32          0.9333 (0.8850 to 0.9700), 3 seeds
+   3     cfg-4392e6643c  0.000516      32          0.9000 (0.8150 to 0.9950), 3 seeds
+   Close to the first: cfg-4392e6643c.
+   The score of the first is the best of 3, so it is probably too good: evaluate it on data that the sweep did not use.
+   ```
+
+   With `seeds`, the mean over the seeds is ranked. A configuration is close to the first when their mean difference, seed by seed, is at most twice its standard error: these runs cannot tell the two apart. So a configuration whose seeds differ a lot can be close although another one with a better mean is not. One run per configuration cannot tell this at all, and the output says so. A configuration that failed, or that has no score for one of its seeds, is listed below as not ranked. There is no ranking when the configurations have different validation rows, targets, objectives, `seeds` or `select`, since their scores are not comparable.
+6. **Random search.** With more than two or three fields, a grid grows fast. `sample` and `space` in place of `grid` draw `n` configurations:
+
+   ```yaml
+   sweep: sweep/1
+   recipe: recipe.yaml
+   sample: {n: 20, seed: 0}
+   space:
+     optimizer.lr: {log_uniform: [1.0e-5, 1.0e-2]}
+     optimizer.weight_decay: {uniform: [0, 0.1]}
+     batch_size: [32, 64]
+   ```
+
+   `uniform` draws a number between the two, `log_uniform` does it on a log scale (for a learning rate), both with 4 digits; a list gives one of its values, also for whole numbers. The values depend only on the seed, so every computer draws the same ones, and a larger `n` keeps the first configurations and adds to them.
+7. Checked on CPU: four configurations of a small CNN (two learning rates, two batch sizes, 20 steps each) gave four complete runs in 39 s, and a second call skipped all four. Tests: `tests/unit/test_sweep.py`.
 
 ### 3.4 Evaluating the checkpoints
 
@@ -597,12 +677,13 @@ holdout_group: null                  # or card: the patient or subject that the 
                                      # or a regex on the sample id, for example '(\d{8})_'
 folds: null                          # or 5: in place of `holdout`, every row is used to choose C
 max_iter: 1000
+class_weight: null                   # or balanced, sqrt_balanced, or one number per class
 seed: 0
 task: medical/classification/multiclass  # of the saved graph; default: the encoder's
 ```
 
 1. Features. The encoder runs once on each split, frozen, and its output is cached in `TYSIRAI_CACHE/features/<key>.npz` (`tysirai.train.features`). The key is the SHA-256 of the graph and weights of the encoder, its node types as resolved (with their versions), the output read, the card and files of the split, and the media and target read; a change of any of them gives a new file. The split is read on every call, so the copy is checked and the labels are those the reader gives now; only the features come from the cache, and only when their sample ids match. The output must come from nodes the model runs (the public graph); a node outside it would get state that was not loaded, and is refused. A batch with images of different sizes runs once per size, as in the evaluator, unless the graph input accepts images of different sizes (RFMiD has photographs of three sizes).
-2. Fit. The features are standardized with the mean and standard deviation of the training rows, then scikit-learn `LogisticRegression` (L-BFGS) is fitted for each `C` on the training rows without the validation rows: the `val` splits, or `holdout` of the training rows drawn with `seed`. With `holdout_group`, the holdout takes whole groups, drawn until they hold `holdout` of the rows, so no group is on both sides. `holdout_group: card` takes the clusters of the dataset cards (`samples.cluster` or `clusters.tsv`, for example the patient). The dataset is part of the group, and the rows of a dataset whose card names no cluster are drawn one by one; when no card names one, the fit stops. Any other value is a regex on the sample id: its first group names the group of a row (`(\d{8})_` gives the patient of an NIH ChestX-ray14 image), and a sample id without a match stops the fit. Without `holdout_group` single rows are drawn; when a card names a cluster, a warning says so, since images of one patient on both sides make the scores in `probe.json` too good. A `val` row that is also a training row (same card and version, split and sample id), or a row read twice, stops the fit. The `C` with the best `select` on the validation rows is kept (the first on ties), and the head is fitted again with it on all training rows. `select` is scored as the multiclass protocols score it ([protocols](../reference/protocols.md)): `quadratic_kappa` is Cohen's kappa with quadratic weights of the class of highest probability, for ordered grades; `auroc` is, with two classes, the AUROC of the probability of class 1, and with more the mean of the AUROCs of the classes.
+2. Fit. The features are standardized with the mean and standard deviation of the training rows, then scikit-learn `LogisticRegression` (L-BFGS) is fitted for each `C` on the training rows without the validation rows: the `val` splits, or `holdout` of the training rows drawn with `seed`. With `class_weight: balanced` the weights of each fit come from its own rows; `OUT/probe.json` gives those of the last fit, on all the training rows. With `holdout_group`, the holdout takes whole groups, drawn until they hold `holdout` of the rows, so no group is on both sides. `holdout_group: card` takes the clusters of the dataset cards (`samples.cluster` or `clusters.tsv`, for example the patient). The dataset is part of the group, and the rows of a dataset whose card names no cluster are drawn one by one; when no card names one, the fit stops. Any other value is a regex on the sample id: its first group names the group of a row (`(\d{8})_` gives the patient of an NIH ChestX-ray14 image), and a sample id without a match stops the fit. Without `holdout_group` single rows are drawn; when a card names a cluster, a warning says so, since images of one patient on both sides make the scores in `probe.json` too good. A `val` row that is also a training row (same card and version, split and sample id), or a row read twice, stops the fit. The `C` with the best `select` on the validation rows is kept (the first on ties), and the head is fitted again with it on all training rows. `select` is scored as the multiclass protocols score it ([protocols](../reference/protocols.md)): `quadratic_kappa` is Cohen's kappa with quadratic weights of the class of highest probability, for ordered grades; `auroc` is, with two classes, the AUROC of the probability of class 1, and with more the mean of the AUROCs of the classes. `class_weight` weights the classes in the fit by the rules of Section 1.12, from all the training rows (not for number labels); `probe.json` gives the count and the weights as `classes`.
 
    A holdout of 10% of a small dataset is a few images, and the `C` it chooses is mostly chance. `folds: 5` takes its place (not together with `holdout` or `data.val`): the training rows are split into 5 parts drawn with `seed`, each part is held out once, and the score of a `C` is the mean over the parts. The classes are spread evenly over the folds (scikit-learn `StratifiedKFold`; with `labels: multilabel` a row counts for the rarest of its classes), and with `holdout_group` each group is in one fold (`StratifiedGroupKFold`). Equal scores are decided by the lowest log loss, not by the order of the list (for number targets, whose score is the error itself, the first is kept). A class with fewer rows (or groups) than folds is named in `select.fewer_than_folds` of `OUT/probe.json`; when every class has fewer rows than folds, the rows are shared out without regard to their class. When a class has no row in the training part of a fold, `select.log_loss` can be very large (above 100). The same is added for each `C`, so this does not mean a bad fit. Folds need about as many times more fits as there are folds; the features are still computed once. Use them below about 5,000 rows, and a holdout above, where it is large enough.
 
@@ -625,3 +706,78 @@ task: medical/classification/multiclass  # of the saved graph; default: the enco
 6. Prefix of a protocol (`data.prefix: age/utkface@v2`, for any kind of labels). The prefix graph of that protocol, for example the face detector and the alignment, runs on the images first, and the encoder reads its output, as in an evaluation. The prefix is part of the cache key. A row where the prefix finds nothing is left out of the fit, and `OUT/probe.json` records their number (`rows_without_prefix_output`).
 7. Handcrafted encoders. The encoder can be a graph without weights to learn: `texture.Histograms@1` gives histograms of LBP, LPQ and BSIF codes in the blocks of an image pyramid. The recipes `lbp-bsif-svr.yaml` and `pml-svr.yaml` of the age pack use it. `model` can be a graph file given relative to the recipe.
 8. There is no augmentation and no resume: the features are those of the images as stored. Tests: `tests/unit/test_probe.py` and `tests/unit/test_texture.py`.
+
+## 8. Arrays with missing cells
+
+A depth map, a range image or a signal often has cells without a measurement. The card says which stored value marks them (`missing`, [dataset cards](../reference/dataset-cards.md), section 12), and the node `array.Prepare@1` fills them and scales the others. This example trains a small network on depth maps in metres, where 0 means missing.
+
+The entry in the card:
+
+```yaml
+samples:
+  id: "{path}"
+  media: {depth: array}
+  arrays:
+    depth: {shape: [1, 64, 64], stored: uint16, scale: 0.001, unit: m, missing: 0}
+layers:
+  label: {type: cls.label, scheme: the class of the object}
+```
+
+The graph, `depth.json`:
+
+```json
+{
+  "schema": "graph/1",
+  "task": "image-classification",
+  "inputs": {"depth": "tensor"},
+  "nodes": {
+    "prepare": {"type": "array.Prepare@1",
+                "args": {"missing": 0, "fill": "mean", "mean": [4.0], "std": [1.2], "clip": [0.2, 10.0]},
+                "inputs": {"values": "depth"}},
+    "conv": {"type": "torch.nn.Conv2d", "args": {"in_channels": 1, "out_channels": 24, "kernel_size": 3, "stride": 4},
+             "inputs": {"x": "prepare:values"}},
+    "act": {"type": "torch.nn.ReLU", "inputs": {"x": "conv:out"}},
+    "flat": {"type": "torch.nn.Flatten", "inputs": {"x": "act:out"}},
+    "head": {"type": "cls.LinearHead@1", "args": {"in_features": 6144, "num_classes": 2},
+             "inputs": {"features": "flat:out"}}
+  },
+  "outputs": {"cls:logits": "head:logits", "cls:probs": "head:probs", "cls:label": "head:label"}
+}
+```
+
+The recipe names the medium, and nothing else changes:
+
+```yaml
+recipe: recipe/1
+model: depth.json
+data:
+  train: [{dataset: lab/Depth@v1, split: train}]
+  media: depth
+  target: label
+loss: {type: cross_entropy, logits: "head:logits"}
+optimizer: {name: adam, lr: 0.002}
+epochs: 20
+batch_size: 64
+```
+
+```bash
+tysirai train depth.yaml --out runs/depth --check
+tysirai train depth.yaml --out runs/depth
+tysirai evaluate file://runs/depth/model --protocol lab/depth@v1
+```
+
+The steps of the node, always in this order:
+
+| Step | Argument | Meaning |
+|---|---|---|
+| 1 | `missing` | The value that means missing, as in the card, or `"nan"`. Without it every value counts. |
+| 2 | `clip` | The lowest and the highest value, for the outliers of a sensor. A missing cell is not concerned. |
+| 3 | `mean`, `std` | One value per channel, in the unit of the card. |
+| 4 | `fill` | What a missing cell gets: `mean` (default), which is 0 after the scaling, or a number in the unit of the card. |
+| 5 | `mask` | `true` adds one channel per input channel, 1 where the cell is missing. The next layer then has twice as many input channels. |
+
+1. Compute `mean` and `std` without the missing cells. With them, the scale is wrong.
+2. The output `mask` is True where a cell is missing, for a node of your own that needs it.
+3. The arrays are `(B, C, H, W)`, `(B, C, T)` or of any other rank with the channels second, or a list of arrays. A list of equal sizes is stacked to one batch; with different sizes the output is a list too, and the next node must accept one.
+4. The node does not resize: a depth must not be interpolated across a missing cell.
+5. The settings are part of the graph, so the model prepares its input in the same way in an evaluation, a pipeline and an export.

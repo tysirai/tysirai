@@ -56,6 +56,16 @@ assert.strictEqual(seeded.rows[0][col].text, "CheXpert; one seed");
 assert.strictEqual(seeded.rows[1][col].text, "CheXpert");
 const old = B.table(board, [row("tysirai/Old-CXR", {})], false);  // a build before #318
 assert.ok(!old.headers.includes("Training data"));
+assert.ok(!old.headers.includes("Counted answers (%)"));
+const held = (median) => ({
+  answer_mass: { "NIH-ChestXray14": median === null ? null : { median } },
+});
+const vlms = B.table(board, [row("tysirai/Low", held(0.0001)), row("tysirai/High", held(0.98)),
+  row("tysirai/V1", held(null)), row("tysirai/Net", {})], false);
+const at = vlms.headers.indexOf("Counted answers (%)");
+assert.deepStrictEqual(vlms.rows.map((r) => r[at].text), ["< 0.1", "98.0", "not recorded", ""]);
+assert.deepStrictEqual(vlms.rows.map((r) => r[vlms.headers.indexOf("Model")].text),
+  ["Low \u2021", "High", "V1", "Net"]);
 assert.strictEqual(B.cardUrl(board.datasets[0]),
   "https://github.com/tysirai/catalog/blob/main/datasets/NIH-ChestXray14/card.yaml");
 assert.ok(B.summary(board, [clean], "live").includes("14 findings"));

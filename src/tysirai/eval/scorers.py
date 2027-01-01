@@ -154,6 +154,16 @@ def _of_total(scores: Any, records: Records) -> str:
     return f"{scores.n} of {scores.total} scored"
 
 
+def _of_images(scores: Any, records: Records) -> str:
+    left = scores.predictions_without_face
+    if not left or not any(m.partition("@")[0] == "ap" for m in scores.values):
+        return f"{scores.n} images"
+    return (
+        f"{scores.n} images; {left} predictions on {scores.images_without_face} images without a "
+        "face are not in ap"
+    )
+
+
 def _of_trials(scores: Any, records: Records) -> str:
     left = f"; {scores.left_out} resamples left out of the interval" if scores.left_out else ""
     return f"{scores.n} of {len(records)} trials{left}"
@@ -167,7 +177,7 @@ SCORERS: dict[str, Scorer] = {
         Scorer("binary", _binary, _of_total, interval=True),
         Scorer("multilabel", _multilabel, _of_total, interval=True),
         Scorer("multiclass", _multiclass, _of_total, interval=True),
-        Scorer("detection", _detection, lambda s, r: f"{s.n} images"),
+        Scorer("detection", _detection, _of_images),
         Scorer("verification", _verification, _of_trials, interval=True),
         Scorer("segmentation", _segmentation, lambda s, r: f"{s.n} images"),
         Scorer("vqa", _vqa, lambda s, r: f"{s.n} questions"),

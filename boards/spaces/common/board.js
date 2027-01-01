@@ -111,9 +111,33 @@ function groupTitle(group) {
   return (space().groupTitles || {})[group] || group;
 }
 
+/** The median probability that the counted answers of a VLM hold, per dataset (`answer_mass`);
+ * null: the run did not record it. */
+function masses(row) {
+  return Object.values(row.answer_mass || {}).map((m) => (m ? m.median : null));
+}
+
+function lowMass(row) {
+  return masses(row).some((m) => m !== null && m < 0.5);
+}
+
+function massCell(row) {
+  const known = masses(row).filter((m) => m !== null);
+  if (!known.length) return { text: row.answer_mass ? "not recorded" : "" };
+  const low = Math.min(...known);  // of several datasets, the lowest
+  return { text: low < 0.001 ? "< 0.1" : (100 * low).toFixed(1), value: low };
+}
+
 function modelCell(row) {
-  const mark = row.test_overlap ? " \u2020" : "";  // dagger: may be trained on test images
+  const mark = (row.test_overlap ? " \u2020" : "")  // dagger: may be trained on test images
+    + (lowMass(row) ? " \u2021" : "");  // double dagger: seldom starts with a counted answer
   return { text: row.model.split("/").pop() + mark, href: `${HUB}/${row.model}` };
+}
+
+/** What the encoder of a row sees of an image (`input`, read from its graph). */
+function inputCell(row) {
+  if (!row.input) return { text: "" };
+  return { text: `${row.input.pixels} px, ${row.input.view}`, value: row.input.pixels };
 }
 
 /** The training datasets of a row (`training` of board rows built since #318), and that TysirAI
@@ -293,14 +317,16 @@ function table(board, rows, everyDataset) {
   const typed = rows.some((r) => r.type !== undefined);
   const trained = rows.some((r) => r.training !== undefined);
   const made = rows.some((r) => r.made_with !== undefined);
-  const { metric, primaryTitle, averageColumns } = space();
+  const asked = rows.some((r) => r.answer_mass !== undefined);
+  const { metric, primaryTitle, averageColumns, showInput } = space();
+  const sized = showInput && rows.some((r) => r.input);
   const headers = [
-    "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []), primaryTitle,
-    ...(ci ? [ci] : []),
+    "Rank", ...(ci ? ["Group"] : []), "Model", ...(typed ? ["Type"] : []),
+    ...(sized ? ["Input"] : []), primaryTitle, ...(ci ? [ci] : []),
     ...groups.map(groupTitle), ...datasets,
     ...averageColumns.map((c) => c.title), "Parameters (M)", "GFLOPs", "Size (MB)", "Year",
     "Paper", "License", ...(trained ? ["Training data"] : []),
-    ...(made ? ["Made with"] : []),
+    ...(asked ? ["Counted answers (%)"] : []), ...(made ? ["Made with"] : []),
   ];
   const cells = rows.map((r) => {
     const c = r.complexity || {};
@@ -310,6 +336,7 @@ function table(board, rows, everyDataset) {
       ...(ci ? [{ text: group === null ? "" : String(group), value: group ?? undefined }] : []),
       modelCell(r),
       ...(typed ? [{ text: typeTitle(typeOf(r)) }] : []),
+      ...(sized ? [inputCell(r)] : []),
       num(asShown(r.primary)),
       ...(ci ? [ciCell(r)] : []),
       ...groups.map((g) => num(asShown((r.groups[g] || {})[metric]))),
@@ -322,6 +349,7 @@ function table(board, rows, everyDataset) {
       paperCell(r),
       { text: (r.licenses || {}).weights || "" },
       ...(trained ? [trainingCell(r)] : []),
+      ...(asked ? [massCell(r)] : []),
       ...(made ? [madeWithCell(r)] : []),
     ];
   });
