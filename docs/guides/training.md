@@ -137,6 +137,7 @@ seeds: [42, 43, 44, 45, 46]
 6. **Selection.** With `select`, the model saved in `model/` is the one of the epoch with the best value of `metric` (`mode: max` or `min`); a tie keeps the earlier epoch, and an epoch whose metric is undefined is never chosen. `train.json` names the selected epoch and step.
 7. **Test parts.** A `val` split that is the test part of a benchmark of the catalog, for example the `test` split of a card whose official benchmark tests on it, is refused, because `select` would choose the epoch on the test samples. So is a split that a protocol of the catalog scores, whatever its name: `valid` of COCO-Text is a test set of `str/benchmark@v1`. A split whose name starts with `test` is refused too, as some datasets have neither file. The rule cannot know which fold a model is for, so a fold of AgeDB or UTKFace that a cross-validation protocol tests on is refused as well, although it is a correct choice for the model of another fold. `data.val_on_test: true` allows all of these, and can be added to the recipe of a run that is resumed; the recipe, recorded in `recipe.json`, marks the run, and an evaluation on a split that chose the model has the `leak_check` `selected` ([evaluation](evaluation.md)). A probe recipe (section 7) has the same check and flag.
 8. **Seeds.** With `seeds`, each seed runs as a recipe with that `seed` into its own folder `<out>/seed-<seed>/`. The seed fixes the order of the samples, the augmentation draws and the new weights. The order of an epoch is drawn with the seed `seed + epoch` by default, so consecutive seeds share most of their orders (seed 42 at epoch 1 reads the order of seed 43 at epoch 0); `order: pair` draws it from the pair (seed, epoch) instead, so each seed and epoch get their own order. The default stays `seed + epoch` so that the runs of older recipes are trained again in the same order.
+9. **Sensitive labels.** `media` can be a field that is made from a label, such as an image marked by the gender. When the label is sensitive, the recipe is refused, unless `allow_sensitive: [gender]` in `data` names it. `training.json` of the model then has it in `sensitive_inputs`. A target needs no permission. What is sensitive: [dataset cards](../reference/dataset-cards.md), Section 16.1. A probe has the same key.
 
 ### 1.4 Frozen nodes and the feature cache
 
@@ -163,6 +164,8 @@ step on the first rows and validates, in a temporary folder that is removed: a w
 compared with the size of all the checkpoints that the run will leave (Section 3). Then every target of the training and validation rows is
 compared with the loss and the model (`targets`), as a run does at its first step (Section 1, item 3).
 With `data.filter_targets` this check is left out, since the rows that do not fit are dropped.
+For a split with `ids`, the check says how many of its rows are kept (`ids`), and `training rows` gives
+their total and the number of epochs.
 For classes, `classes` gives the share of each one in the training rows, and warns when the largest
 has more than 10 times the rows of the smallest and `select.metric` is `accuracy` (Section 1.12).
 

@@ -32,7 +32,13 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.core.graph import Graph, GraphError
-from tysirai.core.model import GraphModel, UntrustedCodeError, override_args, untrusted_types
+from tysirai.core.model import (
+    GraphModel,
+    UntrustedCodeError,
+    override_args,
+    untrusted_errors,
+    untrusted_types,
+)
 from tysirai.core.schema import GraphDocument, load_document
 from tysirai.core.schema.nodes import NodeSpec
 from tysirai.core.types import PortTypeError, Tensor, check_compatible
@@ -120,7 +126,10 @@ def check_stack(
     """The checks of `compose` on the graphs alone: no node is built and no weight is read.
     `open_document` gives the graph of a component by its name. Raises `GraphError`, whose
     messages name the nodes of the stack; the flat graph is returned. `part` as in
-    `Graph.build`."""
+    `Graph.build`. Unless `trust_code=True`, the stack and its components may name only
+    registered node types and plain `torch.nn` classes."""
+    if not trust_code and (refused := untrusted_errors(doc)):
+        raise GraphError(refused)
 
     def open_graph(name: str, given: str) -> Graph:
         opened = open_document(given)

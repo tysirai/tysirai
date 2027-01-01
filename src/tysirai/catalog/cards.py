@@ -479,6 +479,12 @@ class Samples(_Strict):
         return self
 
 
+_OF_A_PERSON = re.compile(
+    r"(face|person|speaker)\.(id|(.*_)?(gender|sex|race|ethnicity|country|identity|name|birth)(_.*)?)"
+)
+"""The types of the labels that are sensitive also without the mark of the card."""
+
+
 class Layer(_Strict):
     """One kind of label."""
 
@@ -504,6 +510,12 @@ class Layer(_Strict):
     """Stored value to its meaning, for example `{"0": "male", "1": "female"}`."""
     range: tuple[float, float] | None = None
     """The smallest and the largest value of a number."""
+
+    @property
+    def is_sensitive(self) -> bool:
+        """Whether a model may read the label only with a permission (`allow_sensitive`): the card
+        marks it, or its type says who a person is, such as `face.gender`."""
+        return self.sensitive or _OF_A_PERSON.fullmatch(self.type) is not None
 
     @model_serializer(mode="wrap")
     def _without_no_stored(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:

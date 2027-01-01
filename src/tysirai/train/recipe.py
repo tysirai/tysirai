@@ -111,13 +111,15 @@ def training_data(
     data: list[dict[str, Any]],
     selected_on: list[dict[str, Any]],
     arrays: dict[str, Any] | None = None,
+    sensitive: list[str] | None = None,
 ) -> dict[str, Any]:
     """The record that a trainer writes into the model folder for the leak check of an evaluation
     (`tysirai.eval.evaluator.TRAINING_RECORD`): the splits of `data` gave the weights, those of
     `selected_on` chose the epoch or a value of the recipe. A split has `dataset`, `split` and
     `ids`, the hash of the file that names its samples (None: the whole split). `arrays` has what
-    the values of a medium of numbers mean (`tysirai.data.arrays.array_meaning`). A dataset with
-    samples that its card leaves out (`removed.tsv`) has the version of this list in `removed`."""
+    the values of a medium of numbers mean (`tysirai.data.arrays.array_meaning`), and `sensitive`
+    the sensitive labels that the model read. A dataset with samples that its card leaves out
+    (`removed.tsv`) has the version of this list in `removed`."""
     from tysirai.catalog.source import CatalogUnavailableError
     from tysirai.catalog.tiers import CatalogError, find_card
 
@@ -135,7 +137,44 @@ def training_data(
         "data": [known(s) for s in data],
         "selected_on": [known(s) for s in selected_on],
         **({"arrays": arrays} if arrays else {}),
+        **({"sensitive_inputs": sensitive} if sensitive else {}),
     }
+
+
+def sensitive_media(
+    splits: list[TrainSplit],
+    media: str,
+    allowed: list[str] | None,
+    catalogs: list[Path] | None = None,
+) -> list[str]:
+    """The sensitive labels that `media` of the datasets of `splits` is made from. Raises
+    `ValueError` for one that `allowed` does not name, and when `media` is itself a label. With
+    None as `allowed` nothing is refused. An unknown dataset fails when it is read."""
+    from tysirai.catalog.derived import sensitive_inputs
+    from tysirai.catalog.source import CatalogUnavailableError
+    from tysirai.catalog.tiers import CatalogError, find_card
+
+    found: set[str] = set()
+    for name in dict.fromkeys(s.dataset for s in splits):
+        try:
+            each = find_card(name, catalogs)
+        except (CatalogError, CatalogUnavailableError):
+            continue
+        card = each.card
+        if allowed is not None and media in card.layers:
+            raise ValueError(
+                f"data.media: {media!r} is a label of {name}, not an image, a clip or an array"
+            )
+        if card.files is None:
+            continue
+        from tysirai.data.fields import known_fields  # needs torch
+
+        models, derived = known_fields(each)
+        try:
+            found.update(sensitive_inputs(card, [media], allowed, derived, models))
+        except ValueError as exc:
+            raise ValueError(f"data.media: {exc}") from None
+    return sorted(found)
 
 
 def val_on_test(val: list[TrainSplit], allowed: bool) -> str | None:
@@ -238,6 +277,9 @@ class Data(_Strict):
     media: str = "image"
     target: str | None = "text"
     """None with an `objective`, which has no target."""
+    allow_sensitive: list[str] = Field(default_factory=list)
+    """The sensitive labels, such as `gender`, that `media` may be made from; without it they are
+    refused (`tysirai.catalog.derived.sensitive_inputs`)."""
     resize: tuple[Annotated[int, Field(gt=0)], Annotated[int, Field(gt=0)]] | None = None
     val_on_test: bool = False
     """Allow a `val` split that is the test part of a benchmark of the catalog; the recipe,

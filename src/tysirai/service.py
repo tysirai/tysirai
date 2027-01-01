@@ -156,7 +156,7 @@ def validate(
                 from tysirai.core.shapes import preview
 
                 try:
-                    found = preview(flat, shapes)
+                    found = preview(flat, shapes, trust_code=trust_code)
                 except ValueError as exc:
                     raise UsageError(str(exc)) from None
                 notes = [f"nodes.{n}: {v['note']}" for n, v in found.items() if v["note"]]
@@ -1131,7 +1131,7 @@ def data_show(name: str) -> dict[str, Any]:
     ]
     for key, layer in card.layers.items():
         fields.append(
-            {"name": key, "type": layer.type, "from": "card", "sensitive": layer.sensitive}
+            {"name": key, "type": layer.type, "from": "card", "sensitive": layer.is_sensitive}
         )
     for key, listed in card.alternative_lists.items():
         fields.append(
