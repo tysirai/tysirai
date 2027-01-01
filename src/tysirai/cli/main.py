@@ -1043,7 +1043,9 @@ def _show_scores(result: dict[str, Any]) -> None:
     def cell(metric: str, value: float | None) -> str:
         if value is None:
             return "-"
-        if {c.unit for c in cards_named(metric)} == {"share"}:  # a name of two units: as it is
+        # the deviation over the folds (`accuracy_std`) has the unit of its metric
+        cards = cards_named(metric) or cards_named(metric.removesuffix("_std"))
+        if {c.unit for c in cards} == {"share"}:  # a name of two units: as it is
             return f"{100 * value:.2f}"  # shares shown as percentages
         return f"{value:.3f}"  # years, pixels and scores as they are
 
