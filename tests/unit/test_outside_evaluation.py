@@ -17,6 +17,10 @@ from PIL import Image
 from test_leaderboard import CARD
 from test_multiclass_protocol import protocol
 from test_outside_models import NEW, _address, _change, _home, _timm, _vit, hub
+from test_outside_vlm import hub as vlm_hub
+from test_outside_vlm import library
+from test_vqa import METRICS, small_vqa
+from test_vqa import protocol as vqa_protocol
 from typer.testing import CliRunner
 
 import tysirai
@@ -26,13 +30,14 @@ from tysirai.cli.main import app
 from tysirai.data.loaders import register_labels
 from tysirai.eval.classes import ClassesError
 from tysirai.eval.evaluator import evaluate
+from tysirai.eval.protocol import Protocol
 from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import ModelCard
 from tysirai.runs.leaderboard import BoardError, PublishedModel, build_board, published_model
 from tysirai.runs.leaderboard.spec import BoardSpec
 from tysirai.runs.store import RunStore
 
-__all__ = ["_home", "hub"]  # the fixtures
+__all__ = ["_home", "hub", "library", "vlm_hub"]  # the fixtures
 
 CLASSES = ["dog", "owl", "tabby cat"]  # the small models have: tabby, dog, owl
 ORDER = [1, 2, 0]
@@ -196,6 +201,26 @@ def test_a_repository_is_recorded_with_its_commit(place: Path, hub: Any) -> None
     assert (model["source"]["repository"], model["source"]["commit"]) == ("lab/Model", NEW)
     (leak,) = run.record["leak_check"].values()
     assert leak["reasons"][0].startswith(f"lab/Model@{NEW} is a model of another library")
+
+
+def test_a_vision_language_model_is_recorded_with_its_source(
+    vlm_hub: Any, library: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = small_vqa(tmp_path, monkeypatch)
+    spec = Protocol.parse({**vqa_protocol([*METRICS], {}), "prediction": "text"})
+    run = evaluate(
+        f"lab/Model@{NEW}", spec, device="cpu", store=RunStore(tmp_path / "runs"),
+        catalogs=[catalog],
+    )  # fmt: skip
+    source = run.record["model"]["source"]
+    assert (source["repository"], source["commit"]) == ("lab/Model", NEW)
+    assert source["library"] == "transformers" and source["version"]
+
+
+def test_accuracy_without_classes_says_what_is_missing(place: Path) -> None:
+    spec = Protocol.parse(protocol(["accuracy"]))
+    with pytest.raises(ClassesError, match="needs the names of the classes, in `classes`"):
+        evaluate(_address(_vit(place / "vit")), spec, device="cpu", store=RunStore(place / "runs"))
 
 
 def _tones() -> Any:

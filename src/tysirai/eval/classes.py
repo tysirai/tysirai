@@ -200,8 +200,8 @@ def source_of(model: GraphModel) -> dict[str, Any] | None:
     for key in model.executor.keys:
         node = model.executor.node(key)
         source = getattr(node, "source", None)
-        if isinstance(source, dict):
-            library = str(getattr(node, "library", "transformers"))  # a VLM node has no other
+        library = getattr(node, "library", None)
+        if isinstance(source, dict) and isinstance(library, str):
             return {**source, "library": library, "version": version(library)}
     return None
 
@@ -223,6 +223,11 @@ def match_model(
         return None
     section = protocol.multiclass or protocol.multilabel
     if section is None:
+        if set(protocol.core_metrics) == {"accuracy"}:  # it is read as a segmentation metric
+            raise ClassesError(
+                f"{protocol.ref}: a classifier of another library needs the names of the classes, "
+                "in `classes` of a `multiclass` section"
+            )
         raise ClassesError(
             f"{protocol.ref}: a classifier of another library is scored on single-label and "
             f"multi-label protocols, and this one is {protocol.family}"
