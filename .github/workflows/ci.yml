@@ -150,6 +150,8 @@ jobs:
           python-version: ${{ matrix.python }}
       - if: env.RUN == 'true'
         run: uv sync --extra dev --extra vision --extra data --extra text --extra vlm --extra report --extra face --extra seg --extra cxr --extra tracking --extra video --extra mcp --extra api --extra onnx --extra generate --frozen
+      - if: env.RUN == 'true'  # a crash in native code can depend on the processor
+        run: uv run python -c "import platform, torch; print(platform.processor(), torch.backends.cpu.get_cpu_capability())"
       - if: env.RUN == 'true'
         run: uv run pytest --cov=tysirai --cov-report=term-missing
 
