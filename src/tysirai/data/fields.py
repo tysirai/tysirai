@@ -5,7 +5,7 @@ aligned face of `image`. `prepare` makes a field for every sample of the dataset
 the cache folder, one shard per batch, so it can be stopped and started again. The evaluation
 reads and fills the same cache (`tysirai.eval.prefix_cache`), and `load_dataset` reads it.
 
-Built on: the prefix of a protocol (`tysirai.eval.evaluator`), datasets, Pillow, filelock.
+Built on: the prefix of a protocol (`tysirai.eval.prefix`), datasets, Pillow, filelock.
 """
 
 from __future__ import annotations
@@ -33,15 +33,15 @@ from tysirai.data.loaders import (
 )
 from tysirai.data.photos import beside
 from tysirai.devices import as_device, default_device
-from tysirai.eval.evaluator import (
+from tysirai.eval.prefix import (
     PrefixGraph,
-    _Progress,
-    _read_rows,
-    _to_tensor,
+    Progress,
     full_image,
     load_prefix,
     prefix_cache,
+    read_batch,
     run_prefix,
+    to_tensor,
 )
 from tysirai.eval.prefix_cache import PrefixCache
 from tysirai.eval.protocol import MadeField, read_fields, split_fields
@@ -134,7 +134,7 @@ def prepare(
             cache = PrefixCache(cache.key)
             todo = [i for i, sid in enumerate(ids) if sid not in cache]
             _make(model, made, input_name, data.select(todo), torch_device, batch_size, cache,
-                  _Progress(f"{ref} {field}", len(ids), len(ids) - len(todo),
+                  Progress(f"{ref} {field}", len(ids), len(ids) - len(todo),
                             progress or (lambda line: None)),
                   Place.of(source.card, source.split))  # fmt: skip
         result["samples"] += len(ids)
@@ -148,21 +148,21 @@ def prepare(
 
 def _make(
     model: Any, made: MadeField, input_name: str, data: Any, device: torch.device,
-    batch_size: int, cache: PrefixCache, progress: _Progress, place: Place,
+    batch_size: int, cache: PrefixCache, progress: Progress, place: Place,
 ) -> None:  # fmt: skip
     n, start_done = len(data), progress.start_done
     # the next batch is read and decoded in a thread while the model runs on this one
     with ThreadPoolExecutor(max_workers=1) as reader:
 
         def read(start: int) -> Any:
-            return reader.submit(_read_rows, data, start, n, batch_size, made.source, None, place)
+            return reader.submit(read_batch, data, start, n, batch_size, made.source, None, place)
 
         ahead = read(0) if n else None
         for start in range(0, n, batch_size):
             assert ahead is not None
             rows, media = ahead.result()
             ahead = read(start + batch_size) if start + batch_size < n else None
-            tensors = [_to_tensor(value).to(device) for value in media]
+            tensors = [to_tensor(value).to(device) for value in media]
             ids = [str(i) for i in rows["sample_id"]]
             with torch.inference_mode():
                 run_prefix(model, made.prefix, input_name, tensors, ids, cache)
@@ -226,7 +226,7 @@ def attach(
         ids = [sid for sid, ok in zip(ids, flags, strict=True) if ok]
     else:
         for i in (i for i, ok in enumerate(flags) if not ok):
-            full[ids[i]] = _png(full_image(_to_tensor(data[i][made.source]), first))
+            full[ids[i]] = _png(full_image(to_tensor(data[i][made.source]), first))
     # shortcut: a second copy as PNG on the disk, until a dataset can read the cache itself
     column = datasets.Dataset.from_generator(
         _images,

@@ -1322,7 +1322,7 @@ def _prefix_features(
     in memory without one) are computed for this run only and kept in memory."""
     from filelock import FileLock, Timeout
 
-    from tysirai.eval.evaluator import weights_hash
+    from tysirai.eval.prefix import weights_hash
     from tysirai.eval.prefix_cache import prefix_key
     from tysirai.hosts.config import cache_dir
 
