@@ -625,6 +625,22 @@ def row_ids(card: DatasetCard) -> dict[str, str]:
     return {row_code(i): i for i in ids}
 
 
+def sample_ids(found: Found, split: str) -> set[str] | None:
+    """The ids of the samples of a split or of a fold, from the card alone, without a copy. None
+    when the card hides the names of its files, or cannot tell."""
+    card = found.card
+    if card.listed is None or (card.listed.hidden and not card.in_rows):
+        return None
+    try:
+        rule = card.samples.id
+        known = row_ids(card) if card.in_rows else {
+            code: rule.format(path=path) for code, path in card.listed.names.items()
+        }  # fmt: skip
+        return {known[code] for code in fold_codes(found, split)}
+    except (ProtocolFileError, LookupError):  # LookupError: an id that needs more than a path
+        return None
+
+
 def _known(card: DatasetCard, codes: set[str], path: Path) -> None:
     assert card.listed is not None
     known = row_ids(card) if card.in_rows else card.listed.names

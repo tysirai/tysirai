@@ -94,10 +94,16 @@ class _Module:
         pass
 
 
+def _is_zip(raw: bytes) -> bool:
+    """Whether `torch.load` reads `raw` as a zip file: the test of torch, its first four bytes.
+    `zipfile.is_zipfile` also accepts a file with an archive at its end."""
+    return raw[:4] == b"PK\x03\x04"
+
+
 def _is_torchscript(raw: bytes) -> bool:
     """Whether `raw` is a TorchScript archive, which `torch.load` gives to `torch.jit.load`
     (the test of torch: a `constants.pkl` record in the zip file)."""
-    if not zipfile.is_zipfile(io.BytesIO(raw)):
+    if not _is_zip(raw):
         return False
     with zipfile.ZipFile(io.BytesIO(raw)) as archive:
         return any(n.rsplit("/", 1)[-1] == "constants.pkl" for n in archive.namelist())
@@ -211,7 +217,10 @@ def _scan(data: bytes, name: str, module: bool = False) -> list[str]:
     imports are accepted too, and returned (those not of `torch._utils`) to be replaced."""
     # `.pth.tar` (the PyTorch ImageNet example) is a plain torch file, not a tar archive
     suffix = ".pth" if name.endswith(".pth.tar") else Path(name).suffix
-    result = scan_bytes(io.BytesIO(data), name, suffix)
+    try:
+        result = scan_bytes(io.BytesIO(data), name, suffix)
+    except zipfile.BadZipFile as exc:
+        raise UnsafeCheckpointError(f"{name}: a damaged zip file ({exc})") from exc
     if result.scan_err or result.scanned_files == 0:
         raise UnsafeCheckpointError(f"{name}: cannot be scanned as a pickle checkpoint")
     allowed = {SafetyLevel.Innocuous, SafetyLevel.Suspicious} if module else {SafetyLevel.Innocuous}
@@ -285,7 +294,7 @@ def load_checkpoint_bytes(
                 present = torch.serialization.get_safe_globals()
                 added = [g for g in _numpy_scalar_globals() if g not in present]
                 with torch.serialization.safe_globals(added):
-                    if zipfile.is_zipfile(io.BytesIO(raw)):
+                    if _is_zip(raw):
                         data = torch.load(io.BytesIO(raw), map_location="cpu", weights_only=True)
                     else:  # the same restricted unpickler; torch 2.16 refuses this format
                         data = torch.load(

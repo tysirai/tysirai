@@ -73,6 +73,29 @@ def test_holm_and_mcnemar_on_known_values() -> None:
     assert compare.mcnemar([1, 0], [1, 0])["p_value"] == 1.0
 
 
+def test_two_runs_by_the_errors_on_their_surest_samples(setup: Any) -> None:
+    """The same answers, with a confidence that knows the errors and one that does not (#965)."""
+    from tysirai.eval.metrics.multiclass import score_multiclass
+
+    setup.protocol = _protocol(["aurc"], multiclass={"classes": ["a", "b"]})
+    rng = np.random.default_rng(0)
+    right = rng.uniform(size=80) < 0.7
+    runs, values = [], []
+    for k, top in enumerate([np.where(right, 0.9, 0.6), rng.uniform(0.55, 0.95, 80)]):
+        probs = [[float(p), float(1 - p)] for p in top]
+        labels = [int(not ok) for ok in right]
+        found = score_multiclass(probs, labels, k=2, metrics=["aurc"], primary="aurc", resamples=0)
+        values.append(found.get("aurc"))
+        rows = [{"sample_id": f"s{i:02d}", "prediction": p, "label": y}
+                for i, (p, y) in enumerate(zip(probs, labels, strict=True))]  # fmt: skip
+        runs.append(_run(f"r{k}", rows, {"aurc": values[-1]}))
+    result = compare.compare_runs(runs, resamples=300)
+    assert result["direction"] == "lower"
+    (pair,) = result["pairs"]
+    assert pair["difference"] == pytest.approx(values[0] - values[1])
+    assert pair["interval"][1] < 0 and "mcnemar" not in pair
+
+
 def test_single_label_accuracy_with_mcnemar_and_holm(setup: Any) -> None:
     setup.protocol = _protocol(["accuracy"], multiclass={"classes": ["a", "b"]})
     rng = np.random.default_rng(0)

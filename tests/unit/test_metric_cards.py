@@ -27,7 +27,14 @@ NAMES = {
     "text": ("word_accuracy", "one_minus_ned"),
     "number": ("mae", "epsilon_error", *CLASS_METRICS, "cs@5"),
     "binary": BINARY_METRICS,
-    "multiclass": (*MULTICLASS_METRICS, *CALIBRATION_METRICS),
+    "multiclass": (
+        *MULTICLASS_METRICS,
+        *CALIBRATION_METRICS,
+        "aurc",
+        "augrc",
+        "accuracy@cov80",
+        "coverage@err5",
+    ),
     "multilabel": (
         "auroc_mean",
         "auroc_edema",

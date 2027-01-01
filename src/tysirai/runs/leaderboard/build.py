@@ -45,6 +45,9 @@ value of each question; a question outside the part of the metric has none. When
 metric is a VQA metric, the runs must have read the same data (card, variant and files), so
 that the rows pair the same questions.
 
+The scores of a single-label dataset have `error_at_coverage`, the error on the 5%, 10%, ... 100%
+of the samples with the highest confidence, which the page of the board draws.
+
 Each row lists the training datasets of its card (`training`) and flags a training dataset
 that is a test dataset of the board without a declared benchmark part (`test_overlap`).
 
@@ -77,7 +80,7 @@ from filelock import FileLock
 from packaging.version import InvalidVersion, Version
 from pydantic import BaseModel, ConfigDict, ValidationError
 
-from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
+from tysirai.catalog.benchmarks import BenchmarkError, find_benchmark
 from tysirai.catalog.cards import Cluster, ClusterList, DatasetCard
 from tysirai.catalog.names import load_names
 from tysirai.core.graph import Graph, GraphError
@@ -88,9 +91,10 @@ from tysirai.eval.metrics import coco
 from tysirai.eval.metrics.card import card_for, in_family, pack_values, per_sample_of
 from tysirai.eval.metrics.detection import image_curves, normalized, resampled_ap
 from tysirai.eval.metrics.multiclass import fill_missing as fill_multiclass
-from tysirai.eval.metrics.multiclass import quadratic_kappa
+from tysirai.eval.metrics.multiclass import quadratic_kappa, score_multiclass
 from tysirai.eval.metrics.multilabel import class_aurocs, metric_name
 from tysirai.eval.metrics.multilabel import fill_missing as fill_multilabel
+from tysirai.eval.metrics.selective import SELECTIVE, selective
 from tysirai.eval.protocol import Protocol, load_protocol, pack_card
 from tysirai.eval.stats import (
     NoCommonSamples,
@@ -534,7 +538,10 @@ def _row(
         missing = sorted(d.name for d in part.protocol.datasets if d.name not in scores)
         if missing:
             raise BoardError([f"{name}: run {run.id} has no scores for {missing}"])
-        datasets |= {d.name: scores[d.name] for d in part.protocol.datasets}
+        datasets |= {
+            d.name: _with_curve(run, part.protocol, d.name, scores[d.name])
+            for d in part.protocol.datasets
+        }
     ranked = [p for p in parts if p.entry.average]
     metrics = [
         m for m in ranked[0].protocol.metrics if all(m in p.protocol.metrics for p in ranked)
@@ -612,6 +619,28 @@ def _row(
     }
 
 
+def _with_curve(
+    run: Run, protocol: Protocol, dataset: str, scores: dict[str, Any]
+) -> dict[str, Any]:
+    """The `scores` of a single-label dataset with `error_at_coverage`, computed from the
+    predictions for a run whose protocol has no metric that saves it (#965). It counts the
+    samples that the scores count: not those that the prefix dropped."""
+    if protocol.multiclass is None or "error_at_coverage" in scores:
+        return scores
+    records = [
+        r for r in run.predictions(dataset) if not protocol.prefix_found or r.get("found", True)
+    ]
+    found = score_multiclass(
+        [r["prediction"] for r in records],
+        [int(r["label"]) for r in records],
+        k=len(protocol.multiclass.classes),
+        metrics=["aurc"],
+        primary="aurc",
+        resamples=0,
+    )
+    return {**scores, "error_at_coverage": found.curve} if found.curve else scores
+
+
 def _made_with(runs: Sequence[Run]) -> dict[str, list[str | None]]:
     """What the runs of a row were made with, for what changes predictions and is not in the
     run id (#787), and the commit: every value of each field, `None` when a run does not
@@ -671,7 +700,7 @@ def _training(card: ModelCard, parts: list[_Part], runs: Sequence[Run] = ()) -> 
         if "@" in item.dataset and not names.same_version(item.dataset, ref):  # other samples
             return False
         try:
-            return names.same_version(load_benchmark(item.benchmark).dataset, ref)
+            return names.same_version(find_benchmark(item.benchmark, item.dataset).dataset, ref)
         except BenchmarkError:  # not in this catalog: warn rather than fail the build
             return False
 
@@ -952,6 +981,10 @@ def _resampled_multiclass(part: tuple[Any, ...], weights: Any) -> Any:
     if metric == "quadratic_kappa":
         predicted = probs.argmax(axis=1)
         return np.array([quadratic_kappa(labels, predicted, probs.shape[1], row) for row in w])
+    if SELECTIVE.fullmatch(metric):
+        rows = np.arange(len(labels))
+        drawn = (np.repeat(rows, row.astype(np.int64)) for row in w)
+        return np.array([selective(metric, probs[i], labels[i]) for i in drawn])
     correct = (probs.argmax(axis=1) == labels).astype(np.float64)
     if metric == "accuracy":
         return (w @ correct) / w.sum(axis=1)

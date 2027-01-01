@@ -56,6 +56,7 @@ Built on: accelerate, torch, datasets.
 
 from __future__ import annotations
 
+import bisect
 import contextlib
 import functools
 import hashlib
@@ -621,6 +622,7 @@ def _train(
     loader: Any = None  # the iterator over the parts of the workers, started in the loop below
     timed = 0
     waited = spent = 0.0  # seconds for the data and for the whole steps, since the last checkpoint
+    first, held, whole = step, 0.0, 0.0  # of the steps that `WAIT_STEPS` names
     ahead: dict[tuple[int, int], Future[tuple[Any, Any]]] = {}
 
     def next_part(at: int, start: int) -> tuple[Any, Any]:
@@ -649,7 +651,7 @@ def _train(
                     )
                 )  # fmt: skip
             while step < end:
-                began = time.perf_counter()
+                began, had = time.perf_counter(), waited
                 epoch, picked, mine = rows_of(step)
                 if uneven:  # every process knows the whole step: no exchange needed
                     step_labels = (
@@ -765,8 +767,13 @@ def _train(
                 optimizer.zero_grad()
                 step += 1
                 attempt.step = step
-                spent += time.perf_counter() - began
+                took = time.perf_counter() - began
+                spent += took
                 timed += 1
+                if step - first in WAIT_STEPS:
+                    held, whole = held + waited - had, whole + took
+                    if step - first == WAIT_STEPS[-1] and held >= WAIT_SHARE * whole:
+                        say(_waits(held / whole, recipe, workers, custom, features is not None))
                 if lines is not None:
                     lines.write(json.dumps({"step": step, "loss": value, "lr": lr}) + "\n")
                     lines.flush()
@@ -2116,6 +2123,28 @@ def limited_rows(recipe: Recipe, rows: int) -> list[int] | None:
     return sorted(random.Random(0).sample(range(rows), limit))
 
 
+WAIT_STEPS = range(11, 61)
+"""The steps of a start whose wait for the data is measured. The first ones are slower: the
+workers start, and the GPU prepares its kernels."""
+WAIT_SHARE = 0.2
+"""The part of these steps from which the wait is a warning (measured in #1102)."""
+
+
+def _waits(share: float, recipe: Recipe, workers: int, custom: bool, cached: bool) -> str:
+    """The warning that the model waits for its data, with what can help in this run."""
+    helps = ["smaller files of the images or arrays", "a faster disk"]
+    if custom:
+        helps.insert(0, "a faster transform of the dataset")
+    elif not cached:
+        helps.insert(0, f"more than {workers} --workers" if workers else "--workers 4")
+        if recipe.freeze:
+            helps.append("the feature cache of the frozen nodes (freeze_cache)")
+    return (
+        f"warning: the model waits for its data for {share:.0%} of the time of a step; "
+        f"what can help: {', '.join(helps)}"
+    )
+
+
 def _when(record: dict[str, Any], recipe: Recipe) -> str:
     """The name of a validation in the messages."""
     step = "" if recipe.validate_every is None else f", step {record['step']}"
@@ -2519,14 +2548,34 @@ def _optimizer(
 
 def _lr_factor(recipe: Recipe, total: int) -> Callable[[int], float]:
     """Factor of the learning rate at a step: linear warmup, then constant, cosine or linear
-    decay to zero at the last step (`total`)."""
+    decay to zero at the last step (`total`), or the values of MultiStepLR, of
+    CosineAnnealingWarmRestarts (restarts) and of OneCycleLR with the defaults of torch."""
     warmup, name = recipe.schedule.warmup_steps, recipe.schedule.name
+    milestones, drop = recipe.schedule.milestones or [], recipe.schedule.factor or 1.0
+    parts = 1 + (recipe.schedule.restarts or 0)
+    if parts > max(1, total - warmup):
+        raise TrainingError(
+            f"schedule.restarts: {parts} parts do not fit in {total - warmup} steps"
+        )
+
+    def cosine(start: float, end: float, done: float) -> float:
+        return end + (start - end) / 2 * (1 + math.cos(math.pi * done))
 
     def factor(step: int) -> float:
         if step < warmup:
             return (step + 1) / warmup
         if name == "constant":
             return 1.0
+        if name == "step":
+            return float(drop ** bisect.bisect_right(milestones, step))
+        if name == "one_cycle":  # from 1/25 up to 1 in 30% of the steps, then down to 1/250,000
+            top = 0.3 * total - 1
+            if step <= top:
+                return cosine(1 / 25, 1, step / top)
+            return cosine(1, 1 / 250_000, (step - top) / (total - 1 - top))
+        if parts > 1:  # whole numbers, so that a part starts exactly at the full rate
+            span = total - warmup
+            return cosine(1, 0, (step - warmup) * parts % span / span)
         done = (step - warmup) / max(1, total - warmup)
         return 0.5 * (1 + math.cos(math.pi * done)) if name == "cosine" else max(0.0, 1 - done)
 

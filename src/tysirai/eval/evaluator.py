@@ -6,8 +6,8 @@
 For each dataset of the protocol, the split is found in the local data registry, its files are
 checked against the card, and the model is run on batches of samples. The predictions are
 written per dataset (`predictions/<name>.jsonl`: `sample_id`, `prediction`, `label`; `found`
-with a prefix, `label_std` with `target_std`, `layers` with `by_layers`: the values of those
-layers of the sample), then scored by the protocol.
+with a prefix, `label_std` with `target_std`, `layers` with `by_layers` or `groups_by`: the
+values of those layers of the sample), then scored by the protocol.
 
 A protocol with a prefix graph (age: face detection and alignment) runs it on the images of
 each batch; its output feeds the model, and its `found` output marks the samples that are
@@ -100,7 +100,13 @@ from tysirai.eval.prefix import (
 )
 from tysirai.eval.prefix_cache import PrefixCache
 from tysirai.eval.protocol import Protocol, load_protocol
-from tysirai.eval.scorers import RecordFile, count_records, pooled_scores, score_records
+from tysirai.eval.scorers import (
+    RecordFile,
+    count_records,
+    groups_problem,
+    pooled_scores,
+    score_records,
+)
 from tysirai.files import replace
 from tysirai.nodes import oracle
 from tysirai.runs.plugins import changed, plugins
@@ -751,7 +757,7 @@ def _check_training_data(
     """Refuse a run whose scored samples `ids` are in the training data of the model, as its
     card names it by benchmark and part. Sample ids are unique within
     a card, so an official part is the set of the ids of its split."""
-    from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
+    from tysirai.catalog.benchmarks import BenchmarkError, find_benchmark, split_of
 
     tested = f"{srcs[0].card.name}@{srcs[0].card.version}"
     card = getattr(model, "card", None)
@@ -781,7 +787,7 @@ def _check_training_data(
         if not names.same(item.dataset, tested):
             continue  # another dataset: its benchmark is not needed
         try:
-            benchmark = load_benchmark(item.benchmark)
+            benchmark = find_benchmark(item.benchmark, item.dataset)
         except BenchmarkError as exc:
             raise EvaluationError(
                 f"{entry.name}: the model was trained on {item.benchmark}, part {item.part}, "
@@ -789,17 +795,17 @@ def _check_training_data(
             ) from exc
         if not names.same_version(tested, benchmark.dataset):
             continue
-        part = benchmark.part(item.part, item.fold or 0)
+        split, listed_ids = split_of(benchmark, item.part, item.fold or 0)
         card_, variant = srcs[0].card, srcs[0].copy.variant
-        if part.official is None:
-            trained = set(benchmark.file_ids(part))
+        if split is None:
+            trained = set(listed_ids or ())
         elif srcs[0].found is not None:
-            trained = srcs[0].ids_of(benchmark.dataset, part.official) or set()
-        elif part.official in card_.variants[variant].splits:
-            trained = set(split_ids(card_, srcs[0].copy, part.official))
+            trained = srcs[0].ids_of(benchmark.dataset, split) or set()
+        elif split in card_.variants[variant].splits:
+            trained = set(split_ids(card_, srcs[0].copy, split))
         else:  # the variant read has no file of that split, so no scored sample is in it
             continue
-        _refuse_leak(entry.name, ids, trained, f"{benchmark.ref}, part {item.part}")
+        _refuse_leak(entry.name, ids, trained, f"{item.benchmark}, part {item.part}")
 
 
 def _refuse_leak(name: str, ids: list[str], trained: set[str], what: str) -> None:
@@ -859,7 +865,7 @@ def _leak_check(
     chose the epoch or a value of the recipe (#758). The cases do not depend on the samples read,
     so they are found once per dataset. `compared` gives what the overlap reports know of another
     dataset, and keeps the samples they found."""
-    from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
+    from tysirai.catalog.benchmarks import BenchmarkError, find_benchmark, split_of
 
     compared = compared or _compared(srcs)
 
@@ -926,26 +932,26 @@ def _leak_check(
             reasons.append(f"trained on {item.dataset} without a benchmark part")
         else:
             try:
-                benchmark = load_benchmark(item.benchmark)
+                benchmark = find_benchmark(item.benchmark, item.dataset)
+                split_, _ = split_of(benchmark, item.part, item.fold or 0)
             except BenchmarkError:  # _check_training_data refuses the run
                 continue
             # shortcut: no comparison across versions by sample ids; add it when a card needs it
             if "@" in item.dataset and not names.same_version(item.dataset, benchmark.dataset):
                 reasons.append(
-                    f"trained on {item.dataset}; {benchmark.ref} is on {benchmark.dataset}"
+                    f"trained on {item.dataset}; {item.benchmark} is on {benchmark.dataset}"
                 )
             elif not names.same_version(ref, benchmark.dataset):
-                reasons.append(f"part {item.part} of {benchmark.ref} is on {benchmark.dataset}")
+                reasons.append(f"part {item.part} of {item.benchmark} is on {benchmark.dataset}")
             else:
-                official = benchmark.part(item.part, item.fold or 0).official
                 splits = tested.variants[srcs[0].copy.variant].splits
-                if official is not None and srcs[0].found is not None:
-                    if srcs[0].ids_of(benchmark.dataset, official) is None:
-                        reasons.append(f"{ref} does not know split {official} of {benchmark.ref}")
-                elif official is not None and official not in splits:
+                if split_ is not None and srcs[0].found is not None:
+                    if srcs[0].ids_of(benchmark.dataset, split_) is None:
+                        reasons.append(f"{ref} does not know split {split_} of {item.benchmark}")
+                elif split_ is not None and split_ not in splits:
                     reasons.append(
-                        f"variant {srcs[0].copy.variant} has no file of split {official} "
-                        f"(part {item.part} of {benchmark.ref})"
+                        f"variant {srcs[0].copy.variant} has no file of split {split_} "
+                        f"(part {item.part} of {item.benchmark})"
                     )
     if chosen:
         return {"status": "selected", "reasons": chosen + reasons}
@@ -954,20 +960,26 @@ def _leak_check(
 
 def _known_of_part(item: Any, compared: Compared, names: Names) -> str:
     """What the overlap reports know of a benchmark part of another dataset."""
-    from tysirai.catalog.benchmarks import BenchmarkError, load_benchmark
+    from tysirai.catalog.benchmarks import BenchmarkError, find_benchmark, split_of
+    from tysirai.catalog.protocols import sample_ids
+    from tysirai.catalog.tiers import CatalogError, find_card
 
     unknown = "its samples are not compared"
     if not compared.reports or item.benchmark is None or item.part is None:
         return unknown
     try:
-        benchmark = load_benchmark(item.benchmark)
-        part = benchmark.part(item.part, item.fold or 0)
-        ids = set(benchmark.file_ids(part)) if part.official is None else None
-    except BenchmarkError:  # the benchmark of another dataset may be missing here
+        benchmark = find_benchmark(item.benchmark, item.dataset)
+        split, listed = split_of(benchmark, item.part, item.fold or 0)
+        ids = None if listed is None else set(listed)
+        if split is not None and "#" in split:  # a fold: a report names a whole split
+            ids, split = sample_ids(find_card(benchmark.dataset), split), None
+            if ids is None:
+                return unknown
+    except (BenchmarkError, CatalogError):  # those of another dataset may be missing here
         return unknown
     if "@" in item.dataset and not names.same_version(item.dataset, benchmark.dataset):
         return unknown
-    return compared.reason(benchmark.dataset, part.official, ids)
+    return compared.reason(benchmark.dataset, split, ids)
 
 
 def _read_trials(protocol: Protocol, entry: Any) -> list[dict[str, str]]:
@@ -1656,6 +1668,11 @@ def _evaluate_into(
     answer_mass: dict[str, Any] = {}  # per dataset, what the counted answers hold
     sample_input: dict[str, Any] | None = None
     caches: dict[str, str] = {}
+    if protocol.groups_by:  # refused before any entry is scored
+        for entry, srcs in sources:
+            problem = groups_problem(protocol, srcs[0].card.layers, _read_all(srcs, registry))
+            if problem is not None:
+                raise EvaluationError(f"{entry.name}: {problem}")
     if oracle.oracles(model):  # refused before any entry is scored
         if protocol.family in _DATASET_RECORDS:
             raise EvaluationError(f"oracles are not supported in {protocol.family} protocols")
@@ -1789,6 +1806,9 @@ def _evaluate_into(
                         made[i]["cut"] = True
                     for i, seen in b.asked.items():
                         made[i] |= seen
+                    for i, record in enumerate(made if protocol.groups_by else []):
+                        named = {layer: rows[layer][i] for layer in protocol.group_layers}
+                        record["layers"] = record.get("layers", {}) | named
                     _append_part(part, made)  # saved at once, also when the next batch fails
                     done += len(made)
                     progress.update(done)

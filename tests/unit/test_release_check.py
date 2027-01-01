@@ -69,6 +69,18 @@ def test_intervals_of_another_rule_are_not_compared() -> None:
     assert len(release.compare(new, old)) == 1
 
 
+def test_a_curve_that_the_published_board_does_not_have_is_not_compared() -> None:
+    scores = row()["datasets"]["A"]
+    new = board(row(datasets={"A": {**scores, "error_at_coverage": [0.1, 0.5]}}))
+    assert release.compare(new, board(row())) == []  # published before the curve
+    assert release.compare(new, new) == []
+    other = board(row(datasets={"A": {**scores, "error_at_coverage": [0.2, 0.5]}}))
+    assert len(release.compare(new, other)) == 1
+    assert len(release.compare(board(row()), new)) == 1  # it is gone
+    worse = board(row(datasets={"A": {**scores, "n": 4}}))
+    assert len(release.compare(new, worse)) == 1  # the other scores are compared
+
+
 def test_changes_and_missing_models_are_listed() -> None:
     rebuilt = board(row(run="r2"), row("lab/new"))
     published = board(row(), row("lab/old"))

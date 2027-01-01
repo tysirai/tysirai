@@ -583,7 +583,11 @@ def test_a_single_label_board_refuses_labels_outside_the_classes() -> None:
         build._multiclass_scores("m", run, spec, ["test"], "auroc", 0.5)
 
 
-@pytest.mark.parametrize("metric", ["accuracy", "balanced_accuracy", "auroc", "quadratic_kappa"])
+@pytest.mark.parametrize(
+    "metric",
+    ["accuracy", "balanced_accuracy", "auroc", "quadratic_kappa",
+     "aurc", "augrc", "accuracy@cov80", "coverage@err40"],
+)  # fmt: skip
 def test_the_board_scores_a_missing_prediction_as_the_scorer(metric: str) -> None:
     from types import SimpleNamespace
 

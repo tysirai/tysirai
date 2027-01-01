@@ -68,8 +68,10 @@ from pydantic import (
     ConfigDict,
     Field,
     PrivateAttr,
+    SerializerFunctionWrapHandler,
     ValidationInfo,
     field_validator,
+    model_serializer,
     model_validator,
 )
 
@@ -452,8 +454,36 @@ class Optimizer(_Strict):
 
 
 class Schedule(_Strict):
-    name: Literal["constant", "cosine", "linear"] = "constant"
+    name: Literal["constant", "cosine", "linear", "step", "one_cycle"] = "constant"
     warmup_steps: int = Field(default=0, ge=0)
+    milestones: list[Annotated[int, Field(ge=1)]] | None = Field(default=None, min_length=1)
+    """For `step`: the steps of the run, warmup included, at which the rate is multiplied by
+    `factor`."""
+    factor: float | None = Field(default=None, gt=0)
+    """For `step` only, whose default is 0.1, as in torch."""
+    restarts: int | None = Field(default=None, ge=1)
+    """For `cosine`: how many times it starts again at the full rate. All parts are equally long."""
+
+    @model_validator(mode="after")
+    def _fields_of_the_name(self) -> Schedule:
+        for field, name in (("milestones", "step"), ("factor", "step"), ("restarts", "cosine")):
+            if getattr(self, field) is not None and self.name != name:
+                raise ValueError(f"schedule.{field}: only for {name}, not for {self.name}")
+        if self.name == "step":
+            if self.milestones is None:
+                raise ValueError("schedule: step needs milestones, such as [3000, 6000]")
+            if self.milestones != sorted(set(self.milestones)):
+                raise ValueError("schedule.milestones: give them in order, each one once")
+            if self.factor is None:
+                self.factor = 0.1
+        if self.name == "one_cycle" and self.warmup_steps:
+            raise ValueError("schedule.warmup_steps: not with one_cycle, which has its own rise")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _without_unset(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """The recipe of a schedule without the newer fields is written as before them."""
+        return {k: v for k, v in handler(self).items() if v is not None}
 
 
 class HubFile(_Strict):
