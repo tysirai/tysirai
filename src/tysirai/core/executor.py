@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import contextlib
 import itertools
+import warnings
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import nullcontext
 from typing import Any, cast
@@ -25,6 +26,8 @@ from tysirai.core.types import ELLIPSIS, Port, Tensor
 RUNNABLE = frozenset({"module", "external", "split", "merge"})
 """Node kinds the reference executor runs (a split or a merge runs on the whole batch, as a
 module); `loop` and `graph` come later."""
+UNUSED = ("devices", "nodes", "taps", "deterministic")
+"""Settings of `runtime` that a file can have and that no run uses yet."""
 
 
 class ExecutionError(RuntimeError):
@@ -66,6 +69,12 @@ class Executor(nn.Module):
             raise NotImplementedError(
                 f"the reference executor runs {sorted(RUNNABLE)} nodes only in this version; "
                 f"got {kinds}"
+            )
+        runtime = graph.document.runtime
+        if unused := [f"runtime.{k}" for k in UNUSED if getattr(runtime, k, None)]:
+            warnings.warn(
+                f"the graph sets {', '.join(unused)}, which no run uses yet: it has no effect",
+                stacklevel=2,
             )
         self.nodes = nn.ModuleDict()
         self.devices: dict[str, torch.device] = {}

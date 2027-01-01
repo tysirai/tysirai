@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import warnings
 import weakref
 from pathlib import Path
 from typing import Any, ClassVar
@@ -345,3 +346,13 @@ def test_a_reserved_name_keeps_its_suffix(classifier_doc: dict[str, Any]) -> Non
     assert any(n.startswith("nodes.training_node.") for n in names)
     rules = [r["rename"]["to"] for r in weight_map(doc)["rules"]]
     assert r"nodes.training_node.\1" in rules
+
+
+def test_runtime_settings_without_effect_are_named(classifier_doc: dict) -> None:
+    classifier_doc["runtime"] = {"deterministic": True, "taps": ["proj:out"], "edges": {"x": {}}}
+    with pytest.warns(UserWarning, match=r"sets runtime\.taps, runtime\.deterministic, which"):
+        Executor(Graph.build(classifier_doc))
+    classifier_doc["runtime"] = {"deterministic": False, "taps": [], "placement": {"proj": "cpu"}}
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        Executor(Graph.build(classifier_doc))

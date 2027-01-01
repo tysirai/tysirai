@@ -113,8 +113,9 @@ Node classes declare their ports; the document only binds them.
 
 It describes how a graph is served (devices, placement, link policies `FIFO`, `LIFO`,
 `CONSTANT`, `BATCH`, `BROADCAST`, taps). It never changes what the graph computes. Of it, the
-executors apply `placement` (Section 7.2) and the stream executor the link policies; the rest
-is read by later modes. The names in `edges`, `taps`, `nodes` and `placement` are checked when
+executors apply `placement` (Section 7.2) and the stream executor the link policies (`edges`).
+`devices`, `nodes`, `taps` and `deterministic` have no effect yet: a file can have them, and a
+model with one of them gives a warning that names it. The names in `edges`, `taps`, `nodes` and `placement` are checked when
 the graph is built: an unknown node, component or port is an error.
 
 ### 7.1 The `stream` mode
