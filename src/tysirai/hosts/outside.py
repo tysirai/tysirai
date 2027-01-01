@@ -3,7 +3,8 @@
 `fetch_outside` gives a local folder with the settings and the weights of a repository that has
 no versions and no manifest of ours. What is taken:
 
-1. the settings: the `.json`, `.txt` and `.jinja` files at the top of the repository;
+1. the settings: the `.json`, `.txt` and `.jinja` files at the top of the repository, and the
+   vocabulary of a tokenizer in another format (`tokenizer.model`, `.tiktoken`, `.bpe`);
 2. the weights: `model.safetensors`, or the parts that `model.safetensors.index.json` names;
    without them `pytorch_model.bin`, a pickle file (#1171).
 
@@ -57,7 +58,8 @@ __all__ = [
 ]
 
 _NAME = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
-_SETTINGS = (".json", ".txt", ".jinja")
+# without its vocabulary, transformers makes an empty tokenizer and gives no error
+_SETTINGS = (".json", ".txt", ".jinja", ".model", ".tiktoken", ".bpe")
 WEIGHTS = "model.safetensors"
 INDEX = "model.safetensors.index.json"
 PICKLE = "pytorch_model.bin"
