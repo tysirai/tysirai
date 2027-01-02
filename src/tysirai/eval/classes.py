@@ -16,7 +16,7 @@ The user gives a mapping when the names differ, or `same-order` when the model h
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from importlib.metadata import version
 from typing import TYPE_CHECKING, Any, Final, Literal
@@ -194,10 +194,10 @@ def _same_order(classes: Sequence[str], names: Sequence[str] | None, size: int) 
     return Match(tuple(range(size)), SAME_ORDER)
 
 
-def source_of(model: GraphModel) -> dict[str, Any] | None:
+def source_of(model: GraphModel, keys: Iterable[str] | None = None) -> dict[str, Any] | None:
     """Where the network of a model of another library comes from, with the library and its
-    installed version; None for a model of TysirAI."""
-    for key in model.executor.keys:
+    installed version; None for a model of TysirAI. With `keys`, that of these nodes only."""
+    for key in model.executor.keys if keys is None else keys:
         node = model.executor.node(key)
         source = getattr(node, "source", None)
         library = getattr(node, "library", None)

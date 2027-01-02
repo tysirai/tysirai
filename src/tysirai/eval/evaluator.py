@@ -54,13 +54,14 @@ import math
 import shutil
 import threading
 from collections import Counter
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
+from types import SimpleNamespace
 from typing import Any, overload
 
 import numpy as np
@@ -74,8 +75,9 @@ from tysirai.catalog.selection import split_name, whole_id
 from tysirai.catalog.source import CatalogUnavailableError
 from tysirai.catalog.source import in_use as catalog_in_use
 from tysirai.catalog.source import revision as catalog_revision
+from tysirai.core.compose import ORACLE
 from tysirai.core.graph import Graph
-from tysirai.core.model import GraphModel
+from tysirai.core.model import ORIGIN, SEP, ComponentRecord, GraphModel
 from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.arrays import array_meaning, compare_meanings
 from tysirai.data.broken import SOMEWHERE, Place, broken
@@ -726,6 +728,79 @@ def _published_record(model: GraphModel) -> dict[str, Any] | None:
     return read_training_note(store, ref.repo, str(ref.version))
 
 
+@dataclass(frozen=True)
+class _Part:
+    """A model or one component of a stack, for the checks of the training data."""
+
+    label: str
+    """Before each message on it: `component det: `, empty for the model itself."""
+    origin: Any
+    """The model, or the `origin` of the component."""
+    keys: Sequence[str] | None = None
+    """Its nodes in the graph of a stack, without those of its own components; else None."""
+    changed: bool = False
+
+
+def _parts(model: GraphModel) -> Iterator[_Part]:
+    """The model, then the components it was built from, also those inside a component."""
+
+    def walk(part: _Part, name: str, start: str) -> Iterator[_Part]:
+        inner = {
+            n: f"{start}{n}{SEP}"
+            for n, ref in (getattr(part.origin, "components", None) or {}).items()
+            if not ref.startswith(ORACLE)
+        }
+        nodes = part.keys or ()
+        own = [k for k in nodes if not k.startswith(tuple(inner.values()))]
+        yield _Part(part.label, part.origin, own, part.changed)
+        for n, begin in inner.items():
+            keys = [k for k in nodes if k.startswith(begin)]
+            record = part.origin.component_records.setdefault(n, ComponentRecord())
+            if record.origin is None:
+                given = part.origin.component_provenance.get(n)
+                record.origin = _read_origin(given, source_of(model, keys) is not None)
+            label = f"component {name}{n}: "
+            yield from walk(_Part(label, record.origin, keys, record.changed), f"{name}{n}.", begin)
+
+    if getattr(model, "components", None):
+        yield from walk(_Part("", model, list(model.executor.keys)), "", "")
+    else:
+        yield _Part("", model)
+
+
+def _read_origin(provenance: dict[str, Any] | None, outside: bool) -> SimpleNamespace:
+    """The `origin` of a component of a saved stack, whose card is read from its host. `outside`:
+    it is a model of another library, which has no card."""
+    from tysirai.api import fetch_build, read_card, resolve_ref
+    from tysirai.hosts.base import FileReader, HostError, unread_note
+    from tysirai.hosts.names import parse_ref
+    from tysirai.models.cards import folder_card
+
+    found = SimpleNamespace(**dict.fromkeys(ORIGIN))
+    found.provenance, found.outside = provenance, {} if outside else None
+    if provenance is None:
+        found.loaded_from = "local"
+        found.training_record = {
+            "unread": "it was a local model when the stack was saved; its training data is not kept"
+        }
+        return found
+    found.loaded_from = str(provenance.get("name"))
+    if outside:
+        return found
+    try:
+        ref = parse_ref(found.loaded_from)
+        if ref.kind == "file":
+            raise ValueError("a published component has no local address")
+        store, resolved = resolve_ref(ref)
+        if isinstance(store, FileReader):
+            found.card = read_card(store, resolved)
+        else:
+            found.card = folder_card(fetch_build(store, resolved))
+    except (HostError, OSError, ValueError) as exc:
+        found.training_record = unread_note(exc)
+    return found
+
+
 def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:
     """The training splits of the record of `model`, or None without a record."""
     record = _training_record(model)
@@ -800,6 +875,20 @@ def _same_data(item: dict[str, Any], tested: Any, names: Names) -> bool:
 
 
 def _check_training_data(
+    model: GraphModel, entry: Any, srcs: list[SplitSource], ids: list[str], names: Names
+) -> None:
+    """Refuse a run whose scored samples `ids` are in the training data of the model, or of a
+    component of it."""
+    for part in _parts(model):
+        try:
+            _check_part(part.origin, entry, srcs, ids, names)
+        except EvaluationError as exc:
+            if not part.label:
+                raise
+            raise EvaluationError(f"{part.label}{exc}") from exc
+
+
+def _check_part(
     model: GraphModel, entry: Any, srcs: list[SplitSource], ids: list[str], names: Names
 ) -> None:
     """Refuse a run whose scored samples `ids` are in the training data of the model, as its
@@ -912,11 +1001,34 @@ def _leak_check(
     of the card (#472): `checked`, or `unknown` with the reasons, or `selected` when a scored split
     chose the epoch or a value of the recipe (#758). The cases do not depend on the samples read,
     so they are found once per dataset. `compared` gives what the overlap reports know of another
-    dataset, and keeps the samples they found."""
+    dataset, and keeps the samples they found.
+
+    The components of a stack are checked too. What is not known of them is no reason when the
+    card of the stack names its training data."""
+    compared = compared or _compared(srcs)
+    chosen, reasons = [], []
+    top, *components = _parts(model)
+    card = getattr(model, "card", None)
+    whole = card is not None and isinstance(card.lineage.training_data, list)
+    for part in (top, *components):
+        selected, unknown = _part_reasons(model, part, srcs, names, compared)
+        if part.changed and _trained_on(model) is None:
+            unknown.append("its weights were changed in the stack; that training is not recorded")
+        chosen += [f"{part.label}{reason}" for reason in selected]
+        if part is top or not whole:
+            reasons += [f"{part.label}{reason}" for reason in unknown]
+    if chosen:
+        return {"status": "selected", "reasons": chosen + reasons}
+    return {"status": "unknown", "reasons": reasons} if reasons else {"status": "checked"}
+
+
+def _part_reasons(
+    stack: GraphModel, part: _Part, srcs: list[SplitSource], names: Names, compared: Compared
+) -> tuple[list[str], list[str]]:
+    """Why the score of `part` is no test score, and what of its training data is not known."""
     from tysirai.catalog.benchmarks import BenchmarkError, find_benchmark, split_of
 
-    compared = compared or _compared(srcs)
-
+    model = part.origin
     card = getattr(model, "card", None)
     used = None if card is None else card.lineage.training_data
     tested = srcs[0].card
@@ -975,11 +1087,20 @@ def _leak_check(
                 f"trained on a part of split {split['split']} chosen by an ids file: its "
                 "samples are not compared"
             )
-    if local is None and not isinstance(used, list) and (source := source_of(model)) is not None:
+    if (
+        local is None
+        and not isinstance(used, list)
+        and (source := source_of(stack, part.keys)) is not None
+    ):
         name = _public_name(model) or source.get("repository") or "the model"
         reasons.append(f"{name} is a model of another library; its training data is not recorded")
     elif card is None and local is None:
-        reasons.append("the model has no card")
+        # a stack says nothing of itself when all its weights are in its components
+        own = not getattr(model, "components", None) or any(
+            True for key in part.keys or () for _ in stack.executor.node(key).parameters()
+        )
+        if own and "unread" not in record:
+            reasons.append("the model has no card")
     elif card is not None and not isinstance(used, list):
         reasons.append("the card says its training data is undisclosed")
     for item in used if isinstance(used, list) else []:
@@ -1011,9 +1132,7 @@ def _leak_check(
                         f"variant {srcs[0].copy.variant} has no file of split {split_} "
                         f"(part {item.part} of {item.benchmark})"
                     )
-    if chosen:
-        return {"status": "selected", "reasons": chosen + reasons}
-    return {"status": "unknown", "reasons": reasons} if reasons else {"status": "checked"}
+    return chosen, reasons
 
 
 def _known_of_part(item: Any, compared: Compared, names: Names) -> str:

@@ -75,6 +75,13 @@ class Slot:
     semantic: str | None = None
 
 
+ORIGIN = (
+    "card", "loaded_from", "provenance", "training_record", "checkpoint", "export", "outside",
+    "components", "component_provenance", "component_records",
+)  # fmt: skip
+"""The attributes of a `GraphModel` that say where it is from."""
+
+
 @dataclass
 class ComponentRecord:
     """What a saved stack says of a component beside its model and provenance."""
@@ -87,6 +94,9 @@ class ComponentRecord:
     """Hash of its weights in the stack when this was built or loaded; not written."""
     changed: bool = False
     """Its weights are not those of the component any more."""
+    origin: Any = field(default=None, repr=False, compare=False)
+    """What the leak check reads of the component: its `ORIGIN` attributes, without the weights.
+    Set by `compose`, else by the first evaluation; not written."""
 
 
 class GraphModel(nn.Module):

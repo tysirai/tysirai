@@ -29,11 +29,13 @@ import functools
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import (
     CONFIG_NAME,
+    ORIGIN,
     SEP,
     ComponentRecord,
     GraphModel,
@@ -126,6 +128,8 @@ def compose(
         record = ComponentRecord(stack.slots.get(name), weights=weights[name])
         if name in components and components[name].provenance is None:
             record.files = components[name].saved_files
+        if name in components:
+            record.origin = SimpleNamespace(**{k: getattr(components[name], k) for k in ORIGIN})
         model.component_records[name] = record
     return model.eval() if components else model  # trained weights: ready to predict
 
