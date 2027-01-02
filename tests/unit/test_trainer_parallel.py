@@ -89,6 +89,7 @@ def _recipe(
     dropout: float = 0.0,
     recurrent: bool = False,
     normed: bool = False,
+    skips: bool = False,
     **changes: Any,
 ) -> Recipe:
     cls = {
@@ -98,6 +99,8 @@ def _recipe(
     }
     if recurrent:
         cls = {"type": "trainpar.Recurrent@1", "inputs": {"images": "images"}}
+    if skips:
+        cls = {"type": "trainpar.Skips@1", "inputs": {"images": "images"}}
     if normed:
         cls = {"type": "trainpar.Normed@1", "inputs": {"images": "images"}}
     graph = {
@@ -632,3 +635,91 @@ def test_an_early_stop_that_cannot_be_is_refused(
 ) -> None:
     with pytest.raises(ValueError, match=said):
         _recipe(tmp_path, **changes)
+
+
+@register_node("trainpar.Skips@1")
+class Skips(Classes):
+    """`Classes` with a layer that gets no gradient in every second step."""
+
+    def __init__(self, dropout: float = 0.0) -> None:
+        super().__init__(dropout)
+        self.more = torch.nn.Linear(2, 2)
+        self.calls = 0
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        logits = super().forward(**inputs)["logits"]
+        self.calls += 1
+        return {"logits": logits if self.calls % 2 else self.more(logits)}
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_a_run_without_the_search_for_unused_weights_is_the_same(tmp_path: Path) -> None:
+    """#1099"""
+    _gloo()
+    train(_recipe(tmp_path), tmp_path / "one", data=_rows(), device="cpu")
+    _spawn(tmp_path, "off", {"find_unused_weights": False}, {"stop_after": 5})
+    _spawn(tmp_path, "off", {}, {"resume": True})  # the resume may turn it on again
+    _same_run(tmp_path / "one", tmp_path / "off")
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_a_weight_without_a_gradient_names_the_setting(tmp_path: Path) -> None:
+    _gloo()
+    _spawn(tmp_path, "found", {"skips": True}, {})
+    with pytest.raises(Exception, match="set find_unused_weights: true in the recipe"):
+        _spawn(tmp_path, "missed", {"skips": True, "find_unused_weights": False}, {})
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_batch_norms_are_not_synchronized_on_the_cpu(tmp_path: Path) -> None:
+    _gloo()
+    with pytest.raises(Exception, match="sync_batchnorm: PyTorch has it on GPUs only"):
+        _spawn(tmp_path, "cpu", {"sync_batchnorm": True}, {})
+    out = tmp_path / "one"  # one process has the whole batch: nothing to do
+    train(_recipe(tmp_path, sync_batchnorm=True), out, data=_rows(), device="cpu", stop_after=2)
+    with pytest.raises(TrainingError, match=r"the recipe differs from the run in \['sync_batch"):
+        train(_recipe(tmp_path), out, data=_rows(), device="cpu", resume=True)
+
+
+NORMED = {
+    "normed": True,
+    "loss": {"type": "mse", "logits": "cls:logits"},
+}
+
+
+@two_gpus
+@pytest.mark.parametrize("more", [{}, {"recompute": ["cls"]}])
+def test_synchronized_batch_norms_give_the_steps_of_one_process(
+    tmp_path: Path, more: dict[str, Any]
+) -> None:
+    """#1099: the statistics are those of the whole batch."""
+    train(_recipe(tmp_path, **NORMED), tmp_path / "one", data=_rows())
+    _spawn(tmp_path, "two", {"gpu": True, "sync_batchnorm": True, **NORMED, **more}, {})
+    _same_run(tmp_path / "one", tmp_path / "two", rtol=1e-4, atol=1e-5)
+    _spawn(tmp_path, "apart", {"gpu": True, **NORMED}, {})
+    assert not np.allclose(_losses(tmp_path / "one"), _losses(tmp_path / "apart"), rtol=1e-3)
+
+
+def test_converted_batch_norms_keep_their_weights_and_their_activation() -> None:
+    """Those of timm hold an activation, which the conversion of PyTorch drops."""
+    timm = pytest.importorskip("timm")
+    from types import SimpleNamespace
+
+    from tysirai.train.trainer import _sync_batchnorm
+
+    torch.manual_seed(0)
+    net = timm.create_model("efficientnet_lite0", num_classes=2).eval()
+    x = torch.rand(1, 3, 64, 64)
+    want, names = net(x), list(net.state_dict())
+    model: Any = SimpleNamespace(executor=SimpleNamespace(node=lambda name: net))
+    _sync_batchnorm(model, ["cls"])
+    norms = [m for m in net.modules() if isinstance(m, torch.nn.modules.batchnorm._BatchNorm)]
+    assert norms and all(isinstance(m, torch.nn.SyncBatchNorm) for m in norms)
+    assert list(net.state_dict()) == names and torch.equal(net(x), want)
+
+    class Own(torch.nn.BatchNorm2d):
+        pass
+
+    net.bn1 = Own(3)
+    with pytest.raises(TrainingError, match="sync_batchnorm: Own of node 'cls' cannot be conv"):
+        _sync_batchnorm(model, ["cls"])

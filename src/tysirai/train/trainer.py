@@ -303,8 +303,10 @@ def _train(
         dataloader_config=DataLoaderConfiguration(split_batches=True),
         # a node off the path of the loss has weights without gradients, and a wrapped model can
         # skip weights in some steps only (layer drop), which no check before training sees; so
-        # the flag is always set, at the cost of one more walk of the autograd graph per step
-        kwargs_handlers=[DistributedDataParallelKwargs(find_unused_parameters=True)],
+        # the flag is set by default, at the cost of one more walk of the autograd graph per step
+        kwargs_handlers=[
+            DistributedDataParallelKwargs(find_unused_parameters=recipe.find_unused_weights)
+        ],
     )
     fsdp = accelerator.distributed_type == DistributedType.FSDP
     main, world, rank = (
@@ -427,6 +429,12 @@ def _train(
                 "adapter: not with FSDP2 yet; train on one or several GPUs with DDP"
             )
         _adapt(model, recipe.adapter)
+    if recipe.sync_batchnorm and world > 1:
+        if fsdp:  # shortcut: not tested with sharded weights; add it when a pack needs both
+            raise TrainingError("sync_batchnorm: not with FSDP2 yet; train with DDP")
+        if accelerator.device.type == "cpu":
+            raise TrainingError("sync_batchnorm: PyTorch has it on GPUs only, not on the CPU")
+        _sync_batchnorm(model, [n for n in model.executor.order if n not in frozen])
     features: dict[str, np.ndarray] | None = None
     rest: list[str] = []
     if frozen:
@@ -735,7 +743,17 @@ def _train(
                         if not last_part:
                             syncing.enter_context(accelerator.no_sync(model))
                         with accelerator.autocast():
-                            scores = model(*given)
+                            try:
+                                scores = model(*given)
+                            except RuntimeError as exc:  # found at the step after it
+                                if recipe.find_unused_weights or "finished reduction" not in str(
+                                    exc
+                                ):
+                                    raise
+                                raise TrainingError(
+                                    f"step {step + 1}: a weight had no gradient in the step "
+                                    "before; set find_unused_weights: true in the recipe"
+                                ) from exc
                             if unchecked:  # every label, once, before a wrong one stops the run
                                 unchecked = False
                                 sizes = None
@@ -1101,6 +1119,7 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
             one.pop("freeze_cache")  # it changes the speed only (#943)
             one.pop("compile")  # so does this, up to the last digits (#1100)
             one.pop("recompute")  # and this (#1098)
+            one.pop("find_unused_weights")  # an error or the same step (#1099)
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
@@ -1421,6 +1440,31 @@ def _freeze(model: GraphModel, names: list[str]) -> list[str]:
             lambda self, mode=True: torch.nn.Module.train(self, False), node
         )
     return built
+
+
+def _sync_batchnorm(model: GraphModel, names: list[str]) -> None:
+    """Let the batch normalizations of the nodes `names` use the rows of all processes. The names
+    of the weights stay; the saved model is a fresh one, with the usual layers."""
+    from torch.nn.modules.batchnorm import _BatchNorm
+
+    convert: Callable[[torch.nn.Module], torch.nn.Module]
+    nn = torch.nn
+    known: list[type] = [nn.BatchNorm1d, nn.BatchNorm2d, nn.BatchNorm3d, nn.SyncBatchNorm]
+    try:  # it knows the batch norms of timm too, which hold an activation
+        from timm.layers import BatchNormAct2d, convert_sync_batchnorm
+
+        convert = convert_sync_batchnorm
+        known.append(BatchNormAct2d)
+    except ImportError:
+        convert = torch.nn.SyncBatchNorm.convert_sync_batchnorm
+    for name in names:
+        node = model.executor.node(name)
+        for module in node.modules():  # another kind would become a plain one
+            if isinstance(module, _BatchNorm) and type(module) not in known:
+                raise TrainingError(
+                    f"sync_batchnorm: {type(module).__name__} of node {name!r} cannot be converted"
+                )
+        convert(node)
 
 
 def _run_nodes(model: GraphModel, names: list[str], field: str) -> list[str]:
@@ -3087,6 +3131,8 @@ def _finish(
         record["compile"] = recipe.compile
     if recipe.recompute:
         record["recompute"] = recipe.recompute
+    if recipe.sync_batchnorm:
+        record["sync_batchnorm"] = True
     if recipe.ema is not None:  # the saved weights are the averaged ones
         record["ema"] = recipe.ema.model_dump()
     if selected is not None:
