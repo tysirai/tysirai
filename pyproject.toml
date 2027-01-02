@@ -111,7 +111,8 @@ packages = ["src/tysirai"]
 
 [tool.hatch.build.targets.sdist]
 # anchored: an unanchored "README.md" also takes the READMEs of the board Spaces
-include = ["/src/tysirai", "/catalog", "/tests", "/README.md", "/server.json", "/LICENSE", "/NOTICE", "/pyproject.toml"]
+# without catalog/: its file lists made the archive larger than PyPI accepts (100 MB, v0.2.0)
+include = ["/src/tysirai", "/tests", "/README.md", "/server.json", "/LICENSE", "/NOTICE", "/pyproject.toml"]
 
 # CPU wheels of torch for development and CI; this does not affect users who install from PyPI.
 # GPU machines: see CONTRIBUTING.md, Setup (`uv pip install --no-sources`).

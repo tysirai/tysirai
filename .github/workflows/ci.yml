@@ -59,6 +59,11 @@ jobs:
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run mypy
+      - name: Size of the built distributions
+        run: |
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          large=$(find "$RUNNER_TEMP/dist" -type f -size +50M)  # PyPI refuses a file above 100 MB
+          test -z "$large" || { echo "too large for PyPI: $large"; exit 1; }
       - name: pre-commit hooks
         run: uv run pre-commit run --all-files --show-diff-on-failure
 
