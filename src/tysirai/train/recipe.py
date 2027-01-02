@@ -654,6 +654,9 @@ class Recipe(_Strict):
     """Graph nodes that `torch.compile` compiles for the training. The checkpoints and the saved
     model are those of a run without it, so a resume may give another list; the last digits of the
     losses can differ."""
+    recompute: list[str] = Field(default_factory=list)
+    """Graph nodes whose activations are computed again in the backward pass and not kept: less
+    memory, more time, the same gradients. So a resume may give another list."""
     adapter: Adapter | None = None
     ema: Ema | None = None
 
@@ -768,6 +771,8 @@ class Recipe(_Strict):
             both := sorted(set(self.adapter.nodes) & set(self.freeze))
         ):
             raise ValueError(f"adapter.nodes and freeze both name {both}")
+        if both := sorted(set(self.recompute) & set(self.freeze)):
+            raise ValueError(f"recompute and freeze both name {both}")
         if self.ema is not None and self.adapter is not None:
             # shortcut: the checkpoints of adapters hold them only; add it when a pack needs both
             raise ValueError("ema: not with adapter yet")

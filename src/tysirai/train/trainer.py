@@ -474,6 +474,10 @@ def _train(
     if fsdp and recipe.compile:
         # shortcut: not tested with sharded weights; add it when a pack needs both
         raise TrainingError("compile: not with FSDP2 yet; train with DDP")
+    if fsdp and recipe.recompute:
+        # shortcut: not tested with sharded weights; add it when a pack needs both
+        raise TrainingError("recompute: not with FSDP2 yet; train with DDP")
+    recomputed = _recompute(model, recipe.recompute)
     if compiled := _compile(model, recipe.compile):
         say(f"compile: {', '.join(compiled)}; the first step takes longer")
     optimizer, groups = _optimizer(recipe, model)
@@ -776,6 +780,8 @@ def _train(
                                     weight = counted(kind, step_labels, uncertain, class_weight)
                                 here = counted(kind, targets, uncertain, class_weight)
                                 loss = loss * (here * world / weight if weight else 0.0)
+                        # the second forward pass updates the statistics of a batch norm again
+                        buffers = [b.clone() for node in recomputed for b in node.buffers()]
                         try:
                             accelerator.backward(loss)
                         except RuntimeError as exc:
@@ -788,6 +794,10 @@ def _train(
                                     "the first NaN, from a finite loss; the warning above shows "
                                     "the line of the forward pass"
                                 ) from exc
+                        for b, once in zip(
+                            (b for node in recomputed for b in node.buffers()), buffers, strict=True
+                        ):
+                            b.copy_(once)
                     total_loss += loss.detach()
                 # with the loss, whether a process was asked to end, and whether the main one finds
                 # a checkpoint due: all of them stop and save at the same step
@@ -1090,6 +1100,7 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
             one.pop("checkpoint_keep")  # no step either: a full disk may ask for it (#938)
             one.pop("freeze_cache")  # it changes the speed only (#943)
             one.pop("compile")  # so does this, up to the last digits (#1100)
+            one.pop("recompute")  # and this (#1098)
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
@@ -1412,15 +1423,55 @@ def _freeze(model: GraphModel, names: list[str]) -> list[str]:
     return built
 
 
+def _run_nodes(model: GraphModel, names: list[str], field: str) -> list[str]:
+    """The nodes `names` of a recipe `field`, in the order they run; refused when one does not."""
+    unknown = sorted(set(names) - set(model.graph.nodes))
+    if unknown:
+        raise TrainingError(f"{field}: the graph has no node {unknown}")
+    built = [n for n in model.executor.order if n in names]
+    if unread := sorted(set(names) - set(built)):
+        raise TrainingError(f"{field}: no output reads the nodes {unread}")
+    return built
+
+
+def _recompute(model: GraphModel, names: list[str]) -> list[torch.nn.Module]:
+    """Let the nodes `names` compute their activations again in the backward pass: with the switch
+    of `timm` and `transformers`, which works per block, else the node as one piece."""
+
+    def switched(module: Any) -> bool:
+        try:
+            if hasattr(module, "set_grad_checkpointing"):
+                module.set_grad_checkpointing()
+                return True
+            # two names of one method of transformers; the second one is removed in its version 6
+            for name in ("activation_checkpointing_enable", "gradient_checkpointing_enable"):
+                if hasattr(module, name):
+                    getattr(module, name)({"use_reentrant": False})
+                    return True
+        except (AssertionError, ValueError):  # a model that does not support it
+            pass
+        return any([switched(child) for child in module.children()])  # all of them
+
+    def forward(self: torch.nn.Module, **inputs: Any) -> Any:
+        from torch.utils.checkpoint import checkpoint
+
+        return checkpoint(
+            functools.partial(type(self).forward, self), use_reentrant=False, **inputs
+        )
+
+    nodes: list[torch.nn.Module] = [
+        model.executor.node(name) for name in _run_nodes(model, names, "recompute")
+    ]
+    for node in nodes:
+        if not switched(node):
+            node.forward = types.MethodType(forward, node)
+    return nodes
+
+
 def _compile(model: GraphModel, names: list[str]) -> list[str]:
     """Compile the nodes `names` in place, which keeps the names of their weights. The work is
     done at the first batch; a copy of the model (`ema`, the saved one) is not compiled."""
-    unknown = sorted(set(names) - set(model.graph.nodes))
-    if unknown:
-        raise TrainingError(f"compile: the graph has no node {unknown}")
-    built = [n for n in model.executor.order if n in names]
-    if unread := sorted(set(names) - set(built)):
-        raise TrainingError(f"compile: no output reads the nodes {unread}")
+    built = _run_nodes(model, names, "compile")
     for name in built:
         # the random numbers of a run without it: else another dropout, and no exact resume
         model.executor.node(name).compile(options={"fallback_random": True})
@@ -3034,6 +3085,8 @@ def _finish(
         record["epochs"] = recipe.epochs
     if recipe.compile:  # the version of PyTorch is in `environment`
         record["compile"] = recipe.compile
+    if recipe.recompute:
+        record["recompute"] = recipe.recompute
     if recipe.ema is not None:  # the saved weights are the averaged ones
         record["ema"] = recipe.ema.model_dump()
     if selected is not None:

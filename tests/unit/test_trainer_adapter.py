@@ -100,6 +100,18 @@ def _losses(out: Path) -> list[float]:
     return [json.loads(line)["loss"] for line in lines]
 
 
+def test_an_adapted_node_computed_again_gives_the_same_model(tmp_path: Path) -> None:
+    """#1098"""
+    models = []
+    for name, nodes in (("plain", []), ("again", ["backbone"])):
+        recipe = _recipe(tmp_path, recompute=nodes)
+        models.append(train(recipe, tmp_path / name, data=_rows(), device="cpu"))
+    assert _losses(tmp_path / "again") == pytest.approx(_losses(tmp_path / "plain"), rel=1e-5)
+    plain, again = (GraphModel.from_pretrained(folder).state_dict() for folder in models)
+    for key, value in plain.items():
+        torch.testing.assert_close(again[key], value)
+
+
 def test_only_the_adapters_train_and_the_saved_model_gives_their_outputs(tmp_path: Path) -> None:
     recipe = _recipe(tmp_path)
     folder = train(recipe, tmp_path / "run", data=_rows(), device="cpu")
