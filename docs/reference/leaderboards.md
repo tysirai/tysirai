@@ -124,7 +124,7 @@ build fails, the skipped runs are listed with the reasons.
 
 `board.json` has the schema `board-results/2` (version 1 had no statistics). A row of
 `results.jsonl` holds: `ranked`, `rank`, `rank_group`, `ci` (Section 4; `rank` and `rank_group`
-are null for a row that is not ranked, items 15 and 16), `model`, `version`, `models` (only for a row of several models: the model of each protocol), `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
+are null for a row that is not ranked, items 15 and 16), `not_ranked` (only for such a row: the reasons), `model`, `version`, `models` (only for a row of several models: the model of each protocol), `run` (the run id; on a board with `protocols`, the run id of each protocol), `tysirai` (the
 version that made the run), `made_with` (what the runs were made with, below), `revision` (the host revision of the model), `primary`, `average`
 (each metric over the averaged datasets, with the weights of the aggregation), `groups` (the group averages of the protocol; on a board with `protocols`, per protocol name the mean of its averaged datasets),
 `datasets` (per dataset: `n`, each metric, and the groups the run scored: `mae_by_group`, `mae_by_layer`, `groups_by`), `coverage` (per averaged dataset, `[answered, total]`: the samples with a value of the primary metric, or with a prediction for AP, AUROC and the single-label metrics, and all samples; for the `_closed` and `_open` VQA parts the questions of the other part count as without a value), `complexity` (parameters, bytes of the weights,
@@ -308,11 +308,15 @@ predictions (`tysirai.eval.stats`, built on `scipy.stats.bootstrap`):
    answer, so the rule does not apply there):
    `ranked` is false, `rank` and `rank_group` are null, and `results.jsonl`, the command line and
    the Spaces put it after the ranked rows.
-16. **Test overlap.** A row with `test_overlap: true` (Section 3) is shown with its value and
+16. **Test samples in the training or the choice.** A row with `test_overlap: true` (Section 3) is shown with its value and
    interval, and is not ranked, like a row of item 15: a model that may have been trained on the
    test images is not compared with the others. A row whose overlap is unknown (`null`) stays
    ranked, since most vision-language models do not say what they were trained on; its training
-   data are shown as undisclosed or listed. Snapshots built before this rule ranked every row; `statistics.method` of `board.json` says
+   data are shown as undisclosed or listed. Two more cases are not ranked, on the averaged datasets:
+   a model that was chosen on the scored split (`selected` in the leak check), and a model whose
+   training data share samples with the test by a reviewed overlap report. `not_ranked` of a row
+   gives the reasons: `test_overlap`, `coverage` (item 15), `selected_on_test`, `shared_samples`.
+   A ranked row does not have the field. Snapshots built before one of these rules ranked such rows; `statistics.method` of `board.json` says
    which rule a snapshot used.
 17. **Cards of the build.** The build scores the predictions again with the installed metric
    cards and shows the stored values of the other metrics, so a run scored with another version

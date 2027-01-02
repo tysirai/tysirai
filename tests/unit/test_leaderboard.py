@@ -279,6 +279,26 @@ def test_a_run_with_a_shard_of_changed_source_files_is_refused(
         build(env, env["tmp"] / "board")
 
 
+def test_a_run_with_shards_of_other_code_is_refused(
+    env: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """#1180; another commit with the same source files is the same code."""
+    as_published(env)
+    code = {"commit": "abc", "dirty": False, "sources": "1" * 64}
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: code)
+    assert run(env, shard=(1, 2)) is None
+    monkeypatch.setattr("tysirai.eval.evaluator.code", lambda: {**code, "commit": "def"})
+    made = run(env, shard=(2, 2))
+    assert build(env, env["tmp"] / "board").rows[0]["run"] == made.id
+    file = made.path / "run.json"
+    record = json.loads(file.read_text(encoding="utf-8"))
+    record["shards"][1]["code"]["sources"] = "2" * 64
+    file.write_text(json.dumps(record), encoding="utf-8")
+    with pytest.raises(BoardError, match="shards made by different versions of the code"):
+        build(env, env["tmp"] / "other")
+
+
 def test_a_run_with_an_attempt_of_changed_source_files_is_refused(
     env: dict[str, Any],  # noqa: F811
 ) -> None:
@@ -427,6 +447,7 @@ def test_a_row_below_the_coverage_is_shown_and_not_ranked(env: dict[str, Any]) -
         (False, None, None),
     ]
     assert "ci" in rows[1]  # shown with its value and interval
+    assert "not_ranked" not in rows[0] and rows[1]["not_ranked"] == ["coverage"]
 
 
 def test_a_row_trained_on_the_test_data_is_shown_and_not_ranked(env: dict[str, Any]) -> None:  # noqa: F811
@@ -459,6 +480,44 @@ def test_a_row_trained_on_the_test_data_is_shown_and_not_ranked(env: dict[str, A
         assert ranks == ({better.id: None, worse.id: 1} if overlap else {better.id: 1, worse.id: 2})
         assert {r["model"]: r["ci"] is None for r in rows} == {"lab/toy": False, "lab/worse": True}
         assert rows[-1]["run"] == (better.id if overlap else worse.id)  # unranked rows come last
+        why = {r["model"]: r["not_ranked"] for r in rows if "not_ranked" in r}
+        assert why == ({"lab/toy": ["test_overlap"]} if overlap else {})
+
+
+@pytest.mark.parametrize(
+    ("check", "why"),
+    [
+        ({"status": "selected", "reasons": ["the model was selected on split test"]},
+         ["selected_on_test"]),
+        ({"status": "unknown", "overlap": {"samples": 2, "of": 4}}, ["shared_samples"]),
+        ({"status": "selected", "overlap": {"samples": 1, "of": 4}},
+         ["selected_on_test", "shared_samples"]),
+        ({"status": "unknown", "overlap": {"samples": 0, "of": 4}}, None),
+        ({"status": "unknown", "reasons": ["undisclosed"]}, None),
+        ({"status": "checked"}, None),
+    ],
+)  # fmt: skip
+def test_a_row_with_test_samples_in_its_training_or_choice_is_not_ranked(
+    env: dict[str, Any], check: dict[str, Any], why: list[str] | None  # noqa: F811
+) -> None:  # fmt: skip
+    """#1180, decision 168: only the datasets of the average count."""
+    as_published(env)
+    made = run(env)
+    file = made.path / "run.json"
+    record = json.loads(file.read_text(encoding="utf-8"))
+    build(env, env["tmp"] / "first")
+    board = json.loads((env["tmp"] / "first" / "board.json").read_text(encoding="utf-8"))
+    for name, changed in ((board["averaged"][-1], why), ("extra", None)):
+        record["leak_check"] = {name: check}
+        file.write_text(json.dumps(record), encoding="utf-8")
+        out = env["tmp"] / f"board-{name}"
+        (row,) = build(env, out).rows
+        assert row.get("not_ranked") == changed and row["ranked"] is (changed is None)
+        assert row["ci"] is not None or row["primary"] is not None
+        method = json.loads((out / "board.json").read_text(encoding="utf-8"))["statistics"][
+            "method"
+        ]
+        assert "not_ranked" in method
 
 
 def test_runs_scored_with_another_card_version_are_refused(env: dict[str, Any]) -> None:  # noqa: F811

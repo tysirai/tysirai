@@ -384,12 +384,12 @@ def test_shards_of_other_code_are_combined_with_a_warning(
 
 
 def test_a_commit_that_leaves_the_sources_alone_is_the_same_code() -> None:
-    from tysirai.eval.evaluator import _code_key
+    from tysirai.runs.provenance import code_key
 
     code = {"commit": "a", "dirty": False, "sources": "0" * 64}
-    assert _code_key({"code": code}) == _code_key({"code": {**code, "commit": "b"}})
-    assert _code_key({"code": code}) != _code_key({"code": code, "plugins": [{"sha256": "1"}]})
-    assert _code_key({"code": {"commit": "a"}}) != _code_key({"code": {"commit": "b"}})
+    assert code_key({"code": code}) == code_key({"code": {**code, "commit": "b"}})
+    assert code_key({"code": code}) != code_key({"code": code, "plugins": [{"sha256": "1"}]})
+    assert code_key({"code": {"commit": "a"}}) != code_key({"code": {"commit": "b"}})
 
 
 def test_a_resumed_run_records_each_attempt(env: dict[str, Any], monkeypatch) -> None:

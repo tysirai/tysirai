@@ -112,7 +112,7 @@ from tysirai.eval.scorers import (
 from tysirai.files import replace
 from tysirai.nodes import oracle
 from tysirai.runs.plugins import changed, plugins
-from tysirai.runs.provenance import autocast, code, environment, precision, run_codes
+from tysirai.runs.provenance import autocast, code, code_key, environment, precision, run_codes
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
 __all__ = ["EvaluationError", "evaluate", "model_identity"]
@@ -1681,12 +1681,12 @@ def _evaluate_into(
         file = work / "attempts.jsonl"
         if (work / "shards.json").is_file():  # combined shards: the record names their code
             shards = json.loads((work / "shards.json").read_text(encoding="utf-8"))
-            if any(_code_key(s) != _code_key(made_by) for s in shards):
+            if any(code_key(s) != code_key(made_by) for s in shards):
                 say(f"warning: run {rid} has shards made by other code than this call")
         else:
             lines = file.read_text(encoding="utf-8").splitlines() if file.is_file() else []
             before = json.loads(lines[-1]) if lines else None
-            if before is not None and _code_key(before) != _code_key(made_by):  # as the predictions
+            if before is not None and code_key(before) != code_key(made_by):  # as the predictions
                 shutil.rmtree(work / "samples", ignore_errors=True)
             if not _keep_saved(work / "predictions", before, made_by, say):
                 file.unlink(missing_ok=True)  # nothing of the earlier attempts is in the run
@@ -2039,13 +2039,6 @@ def _append_part(part: Path, records: list[dict[str, Any]]) -> None:
             f.write("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in records))
 
 
-def _code_key(part: dict[str, Any]) -> list[Any]:
-    """What tells the code of two attempts apart: the sources, not the commit, since most commits
-    do not touch the package (a record without `sources` has its commit only)."""
-    made = part.get("code") or {}
-    return [made.get("sources") or made.get("commit"), made.get("dirty"), part.get("plugins") or []]
-
-
 def _keep_saved(
     folder: Path,
     before: dict[str, Any] | None,
@@ -2055,7 +2048,7 @@ def _keep_saved(
     """Whether `folder` holds predictions to resume from. Those of an attempt (`before`) made by
     other code, or by code that was not recorded, are removed: a run has one code (#838)."""
     saved = list(folder.glob("*.jsonl*"))
-    if saved and (before is None or _code_key(before) != _code_key(now)):
+    if saved and (before is None or code_key(before) != code_key(now)):
         say("the code changed since the interrupted attempt: its predictions are made again")
         for file in saved:
             file.unlink()

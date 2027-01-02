@@ -190,3 +190,10 @@ def run_parts(record: dict[str, Any]) -> list[dict[str, Any]]:
 def run_codes(record: dict[str, Any]) -> list[dict[str, Any]]:
     """The `code` of each part of a run record (`run_parts`)."""
     return [part.get("code") or {} for part in run_parts(record)]
+
+
+def code_key(part: dict[str, Any]) -> list[Any]:
+    """What tells the code of two parts of a run apart: the sources, not the commit, since most
+    commits do not touch the package (a record without `sources` has its commit only)."""
+    made = part.get("code") or {}
+    return [made.get("sources") or made.get("commit"), made.get("dirty"), part.get("plugins") or []]

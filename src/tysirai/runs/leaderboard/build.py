@@ -108,7 +108,7 @@ from tysirai.eval.stats import (
 from tysirai.hosts.names import COMMIT
 from tysirai.models.cards import Licenses, ModelCard, build_folder, build_prefix
 from tysirai.runs.leaderboard.spec import BoardError, BoardProtocol, BoardSpec
-from tysirai.runs.provenance import run_codes, run_parts
+from tysirai.runs.provenance import code_key, run_codes, run_parts
 from tysirai.runs.renamed import current_data, protocol_hashes
 from tysirai.runs.store import Run, RunError, RunStore, canonical_hash
 
@@ -149,8 +149,9 @@ METHOD_NOTE = (
     "a sample without an answer is scored by the missing rule of its metric "
     "card (wrong, the worst answer, lowest score, or excluded); "
     "a row that answers less than 95% of a dataset, "
-    "or whose training data include a test dataset of the board (test_overlap), is shown but not "
-    "ranked"
+    "or whose training data include a test dataset of the board (test_overlap), "
+    "or that was chosen on a scored split, or whose training data share samples with the test by a "
+    "reviewed overlap report (the reasons are in not_ranked), is shown but not ranked"
 )
 """Appended to every method text of `board.json`."""
 SHARED_NOTE = "; samples that two averaged datasets share are drawn once"
@@ -527,6 +528,10 @@ def _choose(
             # code that no commit holds, or a checkout whose state git could not tell (#469),
             # in the run or in any of its shards
             why.append(f"{r.id} was made by a checkout with changed source files")
+        elif any(
+            code_key(s) != code_key(r.record["shards"][0]) for s in r.record.get("shards") or []
+        ):
+            why.append(f"{r.id} has shards made by different versions of the code")
         elif overrides:
             why.append(f"{r.id} changed node arguments of {name}: {sorted(overrides)}")
         elif (
@@ -763,6 +768,26 @@ def _training(card: ModelCard, parts: list[_Part], runs: Sequence[Run] = ()) -> 
         "training": [t.dataset for t in data],
         "test_overlap": True if overlap else None if unknown else False,
     }
+
+
+def _not_ranked(
+    row: dict[str, Any], runs: dict[str, Run], where: dict[str, _Part], scores_all: bool
+) -> list[str]:
+    """Why the row is shown without a rank (decisions 64, 91 and 168). An overlap that is not
+    known gives no reason. `scores_all`: the metric scores every sample, answered or not."""
+    checks = []
+    for name in row["coverage"]:  # the averaged datasets
+        run = runs[where[name].ref]
+        own = run.names[name] if isinstance(run, _Renamed) else name
+        checks.append((run.record.get("leak_check") or {}).get(own) or {})
+    found = {
+        "test_overlap": row["test_overlap"] is True,
+        "coverage": not scores_all
+        and any(answered < COVERAGE * total for answered, total in row["coverage"].values()),
+        "selected_on_test": any(c.get("status") == "selected" for c in checks),
+        "shared_samples": any((c.get("overlap") or {}).get("samples") for c in checks),
+    }
+    return [why for why, holds in found.items() if holds]
 
 
 def _merged_training(found: list[dict[str, Any]]) -> dict[str, Any]:
@@ -1801,15 +1826,10 @@ def build_board(
     # its coverage counts the questions of the other part of `_open`, `_closed` as without value
     first_family = where[averaged[0]].protocol.family  # an averaged protocol lists the metric
     scores_all = card_for(first_family, spec.primary.metric).missing == "scored"
-    ranked = [
-        i
-        for i, row in enumerate(rows)
-        if not row["test_overlap"]  # true only: an unknown overlap (None) stays ranked
-        and (
-            scores_all
-            or all(answered >= COVERAGE * total for answered, total in row["coverage"].values())
-        )
-    ]
+    for (_, _, model_runs), row in zip(chosen, rows, strict=True):
+        if reasons := _not_ranked(row, model_runs, where, scores_all):
+            row["not_ranked"] = reasons
+    ranked = [i for i, row in enumerate(rows) if "not_ranked" not in row]
     if resampled_metric:  # AP, AUROC, balanced accuracy: not means of per-sample values
         resampled = _resampled(samples, stats.resamples, stats.seed, averaged, score, ids, weighted)
         groups = resampled_rank_groups(
