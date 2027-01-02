@@ -243,7 +243,9 @@ class Language(nn.Module):
         padding = torch.arange(n, device=probs.device)[None] >= lengths[:, None]
         # a float mask, so the padding (bool) and the location mask are of the same kind
         padding_f = torch.zeros(b, n, device=probs.device).masked_fill(padding, float("-inf"))
-        location = torch.zeros(n, n, device=probs.device).fill_diagonal_(float("-inf"))
+        # not `fill_diagonal_`, which has no ONNX operator
+        diagonal = torch.eye(n, dtype=torch.bool, device=probs.device)
+        location = torch.zeros(n, n, device=probs.device).masked_fill(diagonal, float("-inf"))
         q = self.pos_encoder(probs.new_zeros(n, b, memory.shape[-1]))
         for layer in self.model.layers:
             q = layer(q, memory, location, padding_f)

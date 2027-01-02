@@ -37,6 +37,14 @@ def test_language_model_never_sees_its_own_character_nor_the_padding() -> None:
                 assert torch.allclose(out, base, atol=1e-6)
 
 
+def test_the_language_model_is_exported_to_onnx() -> None:
+    """Its location mask has to be made of operations that ONNX has."""
+    pytest.importorskip("onnxscript")
+    language = Language(6, 5, d_model=16, nhead=2, d_inner=32, layers=1).eval()
+    inputs = (torch.softmax(torch.randn(1, 6, 5), dim=-1), torch.tensor([4]))
+    assert torch.onnx.export(language, inputs, dynamo=True, verbose=False) is not None
+
+
 def test_each_image_is_decoded_on_its_own() -> None:
     torch.manual_seed(0)
     model = ABINetModel(iter_size=2).eval()
