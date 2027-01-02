@@ -1396,6 +1396,11 @@ def export_command(
     diffs = ", ".join(f"{k} {v:.3g}" for k, v in check["max_abs_diff"].items())
     if check["equal"]:
         console.print(f"same outputs on the {check['samples']} samples of the fidelity set")
+        for key in check.get("differ", ()):  # the text or the class hides it
+            console.print(
+                f"[yellow]warning:[/yellow] {escape(key)} of the network differs by up to "
+                f"{check['max_abs_diff'][key]:.3g}, more than the tolerance"
+            )
     else:
         differ = ", ".join(r["name"] for r in check["outputs"] if not r["ok"])
         console.print(
@@ -1403,6 +1408,13 @@ def export_command(
             f"{precision} may: measure the score with tysirai evaluate"
         )
     console.print(f"network outputs, max |diff|: {escape(diffs)}")
+    if network := manifest.get("network"):
+        console.print(f"in the file: {network[0]} to {network[-1]}")
+    for one in manifest.get("weights_of", ()):
+        console.print(
+            f"weights of {one['node']}: a copy of {one['repository']}@{one['commit'][:8]}, license "
+            f"{escape(str(one['license'] or 'not known'))}, which also holds for this file"
+        )
     console.print(f"left in Python: before {python['before']}, after {python['after']}")
     console.print(f"written: {escape(result['file'])}")
 

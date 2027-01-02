@@ -25,6 +25,12 @@ A graph is more than a network: it resizes and normalizes the images before the 
 
 `--start node:port` and `--end node:port` (repeatable) replace the values found. The first dimension of the input and of the outputs is the batch, of any size.
 
+Some published models have a large encoder whose weights are in another repository, with a small head of our own. The file holds both: the encoder is loaded from its repository and exported with the head. Three rules follow:
+
+1. The file is a copy of these weights, so their license also holds for it. The command prints the repository and the license, and `tysirai-export.json` keeps them in `weights_of`.
+2. A network that cannot go into the file, such as a face detector that runs in OpenCV, stops the export with the names of its nodes. With `--start` or `--end`, the chosen part is exported, and `left_out` names what is not in the file.
+3. A network with more than 1.6 GB of weights is refused. PyTorch writes such weights to a second file, which the export does not keep yet.
+
 ## 2. The check
 
 The export runs the graph on the inputs of the fidelity set with the network replaced by the ONNX file (ONNX Runtime, on CPU), and compares every expected output, as `tysirai models check` does ([Fidelity sets](../reference/fidelity.md)):
@@ -33,6 +39,8 @@ The export runs the graph on the inputs of the fidelity set with the network rep
 2. floating-point outputs must agree within the tolerance of the card, or within `--atol` and `--rtol` (1e-4 by default), whichever is larger.
 
 The first sample is also run alone, since a network may treat a batch of one apart. When an output differs, nothing is written and the command exits with 1, naming the outputs. `tysirai-export.json` keeps the check: the samples, the tolerance, the largest difference of each output of the network and the result of each output of the graph.
+
+An equal text or class can hide different scores. When an output of the network differs by more than `--atol` and `--rtol`, the command prints a warning with the largest difference, and `check.differ` names the output. The file is still written.
 
 ## 3. TensorFlow Lite
 
@@ -53,7 +61,9 @@ The first sample is also run alone, since a network may treat a batch of one apa
 | `onnx` | for TensorFlow Lite, fp16 and int8: the float32 ONNX file it was converted from, and its checksum |
 | `calibration` | for int8: the dataset, the split, the seed and the ids of the samples |
 | `input`, `outputs` | the ONNX names, the graph values they stand for (`node:port`), their shape (`batch` first) and dtype |
-| `network` | the nodes in the file |
+| `network` | the nodes in the file, from the first to the last |
+| `weights_of` | for an encoder of another repository: its node, repository, commit, files with their SHA-256, and license |
+| `left_out` | the nodes with a network of their own that is not in the file, when `--start` or `--end` was given |
 | `python` | the nodes left in Python, `before` and `after` the network |
 | `check` | Section 2, for the exported file; `equal` is `false` when an fp16 or int8 file changes an output |
 | `tools` | the versions of tysirai, torch, onnx, onnxscript, onnxruntime and ai-edge-litert, and the onnx2tf used |

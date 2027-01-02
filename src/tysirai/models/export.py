@@ -30,6 +30,10 @@ The folder gets the ONNX file (and the TensorFlow Lite file) and `tysirai-export
 model and its provenance, the input and outputs with the graph values they stand for, the
 nodes left in Python, the check and the versions of the tools.
 
+A network that a node keeps outside the graph, as its weights are in another repository, goes
+into the file too; one that cannot (a detector in OpenCV) stops the export, unless the part to
+export is given.
+
 The format `layers` writes `layers.json` instead, the list of every operation of the network
 (`tysirai.models.layers`), checked in the same way: the network is built again from the file.
 
@@ -65,15 +69,17 @@ import torch
 from torch import nn
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Iterator, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
     from tysirai.core.executor import Executor
     from tysirai.core.graph import Graph
     from tysirai.core.model import GraphModel
     from tysirai.hosts.base import Store
+    from tysirai.models.cards import ModelCard
     from tysirai.models.fidelity import FidelityReport
     from tysirai.models.layers import Change
     from tysirai.nodes.hub import HubEncoder
+    from tysirai.nodes.library import _Library
 
 __all__ = [
     "FORMATS", "MANIFEST", "PRECISIONS", "Cut", "ExportError", "ExportResult", "export",
@@ -87,6 +93,7 @@ BLOCKS = "blocks.safetensors"
 ONNX2TF = "onnx2tf==2.6.9"
 """The converter `uvx` runs when no `onnx2tf` is on the PATH (it pins its own dependencies,
 so it runs in its own environment, never in this one)."""
+MAX_ONNX = 1536 << 20  # `_LARGE_MODEL_THRESHOLD` of torch.onnx
 ATOL = RTOL = 1e-4
 """Tolerance of the export on floating-point outputs, when the card allows less."""
 
@@ -290,15 +297,24 @@ def export(
     if target.exists() and (not target.is_dir() or any(target.iterdir())):
         raise ExportError(f"{target} is not an empty folder")
     model.eval()
-    if to == "layers":  # the networks that a node keeps outside the graph are described too
-        for node in _hub_nodes(model).values():
-            node.add_module("network", node.load())
+    # the networks that a node keeps outside the graph are part of the exported one
+    attached = _hub_nodes(model) if to == "layers" else _outside_nodes(model)
+    for node in attached.values():
+        node.add_module("network", node.load())
     cut = find_cut(model.graph, model.executor, start, ends)
+    left_out = _left_out(model, cut)
+    if left_out and start is None and not ends:
+        raise ExportError(
+            f"the nodes {left_out} keep a network of their own that {to} cannot hold, so the file "
+            "would be a part of the model: give the start or the ends of the part to export"
+        )
     _want(model, cut)
     calibration, rows = None, None
     if calibrate is not None:  # before the slow part: a refused split stops the export here
         calibration, rows = _calibration(model, cut, calibrate, samples, seed)
     say(f"network of {title}: {cut.start} -> {', '.join(cut.ends)} ({len(cut.nodes)} nodes)")
+    if left_out:
+        say(f"not in the file: the networks of {left_out}")
     from tysirai.models.cards import _inside, build_prefix
 
     if not _inside(folder, card.fidelity.set):  # the card is not checked by load
@@ -322,13 +338,20 @@ def export(
             rtol=rtol,
             rebuilt=folder if resolved is None else rebuilt_folder(resolved, build_prefix(card)),
         )
+    network = _Network(model.executor, cut).eval()
+    held = sum(t.numel() * t.element_size() for t in network.state_dict().values())
+    if held >= MAX_ONNX:
+        raise ExportError(
+            f"the network has {held / 1e9:.1f} GB of weights: above {MAX_ONNX / 1e9:.1f} GB "
+            "PyTorch writes them to a second file, which this export does not keep"
+        )
     tools = _versions()
     with tempfile.TemporaryDirectory() as tmp:
         onnx_file = Path(tmp) / "model.onnx"
-        names = _onnx_export(_Network(model.executor, cut).eval(), x.clone(), cut, onnx_file)
+        names = _onnx_export(network, x.clone(), cut, onnx_file)
         files = [onnx_file]
         say("checking the ONNX file on the fidelity set")
-        report, diffs = _passed(
+        report, diffs, differ = _passed(
             model, cut, inputs, expected, onnx_runner(onnx_file, names), card, atol, rtol
         )
         first = {k: v[:1] for k, v in inputs.items()}
@@ -340,7 +363,7 @@ def export(
             files.append(tflite_file)
             say("checking the TensorFlow Lite file on the fidelity set")
             runner = tflite_runner(tflite_file, names, x.shape)
-            report, diffs = _passed(model, cut, inputs, expected, runner, card, atol, rtol)
+            report, diffs, differ = _passed(model, cut, inputs, expected, runner, card, atol, rtol)
         if precision != "float32":
             small = Path(tmp) / f"model-{precision}.onnx"
             if rows is None:
@@ -351,7 +374,7 @@ def export(
                 _int8(onnx_file, small, names[0], _pixels(model, cut, rows))
             files.append(small)
             say(f"running the {precision} file on the fidelity set")
-            report, diffs = _runs(
+            report, diffs, differ = _runs(
                 model, cut, inputs, expected, onnx_runner(small, names), card, atol, rtol
             )
         target.mkdir(parents=True, exist_ok=True)
@@ -377,7 +400,9 @@ def export(
         "outputs": [_port(n, key, values[key]) for n, key in zip(names[1:], cut.ends, strict=True)],
         "network": cut.nodes,
         "python": {"before": cut.before, "after": cut.after},
-        "check": _checked(report, card, x, atol, rtol, diffs),
+        **({"left_out": left_out} if left_out else {}),
+        **({"weights_of": copied} if (copied := _copied(attached, cut, card)) else {}),
+        "check": {**_checked(report, card, x, atol, rtol, diffs), "differ": differ},
         "tools": tools,
     }
     (target / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -439,7 +464,7 @@ def _layers(
         given = {**weights.tensors, "constants": found.tensors}
         return [out.numpy() for out in layers.run(read, given, torch.from_numpy(batch))]
 
-    report, diffs = _passed(model, cut, inputs, expected, network, card, atol, rtol)
+    report, diffs, _ = _passed(model, cut, inputs, expected, network, card, atol, rtol)
     if found.batch:
         first = {k: v[:1] for k, v in inputs.items()}
         alone = {k: v[:1] for k, v in expected.items()}
@@ -464,6 +489,44 @@ def _hub_nodes(model: GraphModel) -> dict[str, HubEncoder]:
 
     nodes = {name: model.executor.node(name) for name in model.executor.order}
     return {name: node for name, node in nodes.items() if isinstance(node, HubEncoder)}
+
+
+def _outside_nodes(model: GraphModel) -> dict[str, HubEncoder | _Library]:
+    """`_hub_nodes`, and the nodes of a model of another library whose weights stay there."""
+    from tysirai.nodes.library import _Library
+
+    nodes = {name: model.executor.node(name) for name in model.executor.order}
+    library = {n: x for n, x in nodes.items() if isinstance(x, _Library) and x.net is None}
+    return {**_hub_nodes(model), **library}
+
+
+def _left_out(model: GraphModel, cut: Cut) -> list[str]:
+    """The nodes outside `cut` that run a network of their own, such as a detector in OpenCV."""
+    found = []
+    for name in (*cut.before, *cut.after):
+        size = getattr(model.executor.node(name), "external_size", None)
+        if size is not None and size()["weights_bytes"]:
+            found.append(name)
+    return found
+
+
+def _copied(
+    attached: Mapping[str, HubEncoder | _Library], cut: Cut, card: ModelCard
+) -> list[dict[str, Any]]:
+    """Where the weights in the file come from that are not of the repository of the model."""
+    licenses = {(e.repository, e.revision): e.license for e in card.external}
+    found = []
+    for name in (n for n in cut.nodes if n in attached):
+        node: Any = attached[name]
+        source = getattr(node, "source", None) or {
+            "repository": node.model_id,
+            "commit": node.revision,
+            "files": {node.file: node.sha256},
+        }
+        where = {key: source[key] for key in ("repository", "commit", "files")}
+        where["license"] = licenses.get((where["repository"], where["commit"]))
+        found.append({"node": name, **where})
+    return found
 
 
 @dataclass
@@ -834,13 +897,13 @@ def _passed(
     card: Any,
     atol: float,
     rtol: float,
-) -> tuple[FidelityReport, dict[str, float]]:
+) -> tuple[FidelityReport, dict[str, float], list[str]]:
     """`_check`, raising `ExportError` when an output differs."""
-    report, diffs = _check(model, cut, inputs, expected, network, card, atol, rtol)
+    report, diffs, differ = _check(model, cut, inputs, expected, network, card, atol, rtol)
     if not report.ok:
         failing = "; ".join(f"{r.name}: {r.detail}" for r in report.failures)
         raise ExportError(f"the exported network changes the outputs: {failing}")
-    return report, diffs
+    return report, diffs, differ
 
 
 def _runs(
@@ -852,15 +915,15 @@ def _runs(
     card: Any,
     atol: float,
     rtol: float,
-) -> tuple[FidelityReport, dict[str, float]]:
+) -> tuple[FidelityReport, dict[str, float], list[str]]:
     """`_check` of a file of reduced precision, whose outputs may differ: it must run and give
     finite values where the network does."""
-    report, diffs = _check(model, cut, inputs, expected, network, card, atol, rtol)
+    report, diffs, differ = _check(model, cut, inputs, expected, network, card, atol, rtol)
     if not diffs:  # the run itself failed
         raise ExportError(report.failures[0].detail)
     if broken := [key for key, diff in diffs.items() if not math.isfinite(diff)]:
         raise ExportError(f"the reduced precision gives values that are not finite: {broken}")
-    return report, diffs
+    return report, diffs, differ
 
 
 def _calibration(
@@ -1031,7 +1094,7 @@ def _check(
     card: Any,
     atol: float,
     rtol: float,
-) -> tuple[FidelityReport, dict[str, float]]:
+) -> tuple[FidelityReport, dict[str, float], list[str]]:
     """Run the graph with `network` in place of the nodes of `cut` on the fidelity set;
     compare every expected output, and measure the largest difference of each output of
     the network."""
@@ -1039,16 +1102,20 @@ def _check(
     from tysirai.models.fidelity import FidelityReport, OutputResult, _compare
 
     diffs: dict[str, float] = {}
+    differ: list[str] = []
     reference = _values(model, inputs)
     try:
         got = _values(model, inputs, _replacer(cut, network), cut)
     except Exception as exc:  # a failure of the exported network is a failed check
-        return FidelityReport([OutputResult("<run>", False, f"the export failed: {exc}")]), diffs
+        report = FidelityReport([OutputResult("<run>", False, f"the export failed: {exc}")])
+        return report, diffs, differ
     for key in cut.ends:
         a, b = reference[key].detach().cpu().double(), got[key].double()
         # equal infinities (a masked logit) differ by 0, not by nan
         apart = torch.where(a == b, 0.0, (a - b).abs())
         diffs[key] = float(apart.max()) if a.numel() else 0.0
+        if bool((apart > atol + rtol * a.abs()).any()):
+            differ.append(key)
     public = {k: got[ref] for k, ref in model.graph.document.outputs.items()}
     report = FidelityReport()
     for output in sorted(expected):
@@ -1060,7 +1127,7 @@ def _check(
             atol=max(atol, tol.atol if tol else 0.0), rtol=max(rtol, tol.rtol if tol else 0.0)
         )
         report.results.append(_compare(output, public[output], expected[output], tol))
-    return report, diffs
+    return report, diffs, differ
 
 
 def _port(name: str, key: str, value: torch.Tensor) -> dict[str, Any]:

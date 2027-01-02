@@ -9,6 +9,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, ClassVar
 
+import numpy as np
 import pytest
 import torch
 from typer.testing import CliRunner
@@ -23,8 +24,16 @@ from tysirai.eval import evaluator
 from tysirai.hosts.filesystem import FilesystemHost
 from tysirai.models import export as export_module
 from tysirai.models.cards import make_card
-from tysirai.models.export import MANIFEST, ExportError, export, find_cut, load_export
+from tysirai.models.export import (
+    MANIFEST,
+    ExportError,
+    export,
+    find_cut,
+    load_export,
+    onnx_runner,
+)
 from tysirai.models.fidelity import make_fidelity_set
+from tysirai.nodes.hub import HubEncoder
 
 pytest.importorskip("onnxscript")
 ort = pytest.importorskip("onnxruntime")
@@ -53,6 +62,36 @@ class Words(Node):
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         return {"labels": ["w" * (int(i) + 1) for i in inputs["logits"].argmax(-1)]}
+
+
+@register_node("exporttest.Hub@1")
+class Hub(HubEncoder):
+    """An encoder whose weights are in another repository."""
+
+    def weights(self) -> dict[str, torch.Tensor]:
+        return {"1.weight": torch.linspace(-1, 1, 96).reshape(8, 12)}
+
+    def build(self, weights: Any) -> torch.nn.Module:
+        net = torch.nn.Sequential(torch.nn.Flatten(), torch.nn.Linear(12, 8, bias=False))
+        net.load_state_dict(weights)
+        return net
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"features": self.load()(inputs["pixels"])}
+
+
+@register_node("exporttest.Detector@1")
+class Detector(Node):
+    """A network that runs outside torch."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", 3, "H", "W")}
+    outputs: ClassVar[dict[str, Port]] = {"out": Tensor("B", 3, "H", "W")}
+
+    def external_size(self) -> dict[str, int]:
+        return {"parameters": 1, "weights_bytes": 4}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"out": inputs["x"] * 2}
 
 
 def document(nodes: dict[str, Any] | None = None, outputs: dict[str, str] | None = None) -> dict:
@@ -199,6 +238,87 @@ def test_a_fidelity_set_outside_the_model_folder_is_refused(tmp_path: Path) -> N
     with pytest.raises(ExportError, match="not a folder of the model"):
         export(f"file://{folder}", tmp_path / "out")
     assert not (tmp_path / "out").exists()
+
+
+def with_encoder(tmp_path: Path, *, detector: bool = False) -> Path:
+    """A head on an encoder of another repository, maybe after a detector."""
+    pinned = {"model": "someone/encoder", "revision": "a" * 40, "file": "enc.safetensors"}
+    nodes: dict[str, Any] = {
+        "enc": {
+            "type": "exporttest.Hub@1",
+            "args": {**pinned, "sha256": "b" * 64, "dtype": "float32"},
+            "inputs": {"pixels": "det:out" if detector else "x"},
+        },
+        "head": {
+            "type": "cls.LinearHead@1",
+            "args": {"in_features": 8, "num_classes": 3},
+            "inputs": {"features": "enc:features"},
+        },
+    }
+    if detector:
+        nodes["det"] = {"type": "exporttest.Detector@1", "inputs": {"x": "x"}}
+    doc = {**document(nodes, {"cls:probs": "head:probs"}), "inputs": {"x": "image"}}
+    torch.manual_seed(0)
+    model = GraphModel(doc)
+    path = model.save_pretrained(tmp_path / "toy")
+    make_fidelity_set(model, {"x": torch.randn(4, 3, 2, 2)}, path / "fidelity")
+    external = {"repository": "someone/encoder", "revision": "a" * 40, "license": "MIT"}
+    make_card(
+        path, name="tysirai/toy", version="v1", licenses=LICENSES, external=[external],
+        fidelity={"set": "fidelity", "tolerances": {"cls:probs": {"atol": 1e-6}}},
+    ).save(path)  # fmt: skip
+    return path
+
+
+def test_the_network_of_another_repository_is_in_the_file(tmp_path: Path) -> None:
+    result = export(f"file://{with_encoder(tmp_path)}", tmp_path / "out")
+    about = result.manifest
+    assert about["network"] == ["enc", "head"] and about["input"]["from"] == "x"
+    assert about["weights_of"] == [{
+        "node": "enc", "repository": "someone/encoder", "commit": "a" * 40,
+        "files": {"enc.safetensors": "b" * 64}, "license": "MIT",
+    }]  # fmt: skip
+    run = onnx_runner(result.file, ["input", *(o["name"] for o in about["outputs"])])
+    assert run(np.zeros((2, 3, 2, 2), dtype=np.float32))[0].shape[0] == 2
+    assert about["check"]["differ"] == []
+
+
+def test_a_network_that_cannot_be_in_the_file_stops_the_export(tmp_path: Path) -> None:
+    source = f"file://{with_encoder(tmp_path, detector=True)}"
+    with pytest.raises(ExportError, match=r"\['det'\] keep a network of their own"):
+        export(source, tmp_path / "out")
+    assert not (tmp_path / "out").exists()
+    said: list[str] = []
+    part = export(source, tmp_path / "out", start="det:out", say=said.append)
+    assert part.manifest["left_out"] == ["det"] and part.manifest["network"] == ["enc", "head"]
+    assert any("not in the file" in line for line in said)
+
+
+def test_a_network_above_the_limit_of_one_file_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(export_module, "MAX_ONNX", 100)
+    with pytest.raises(ExportError, match="GB of weights"):
+        export(f"file://{with_encoder(tmp_path)}", tmp_path / "out")
+
+
+def test_other_scores_behind_the_same_class_give_a_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real = onnx_runner
+
+    def moved(file: Any, names: list[str]) -> Any:
+        run = real(file, names)
+        return lambda x: [o + 2.5 if o.dtype == np.float32 else o for o in run(x)]
+
+    monkeypatch.setattr(export_module, "onnx_runner", moved)
+    doc = document(outputs={"text:labels": "words:labels"})
+    source = published(tmp_path, doc, tolerances={})
+    done = runner.invoke(app, ["export", f"file://{source}", "--out", str(tmp_path / "out")])
+    assert done.exit_code == 0, done.output
+    assert "warning: head:logits" in done.output and "2.5" in done.output
+    check = json.loads((tmp_path / "out" / MANIFEST).read_text(encoding="utf-8"))["check"]
+    assert check["equal"] and check["differ"] == ["head:logits"]
 
 
 def test_an_end_given_by_hand_is_computed_for_the_export(tmp_path: Path) -> None:
