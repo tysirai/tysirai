@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -233,8 +234,8 @@ two_gpus = pytest.mark.skipif(
 def _spawn(tmp_path: Path, folder: str, changes: dict[str, Any], *runs: dict[str, Any]) -> None:
     import torch.multiprocessing as mp
 
-    for i, run in enumerate(runs):  # a new file store for each group
-        store = "file:///" + (tmp_path / f"store-{folder}-{i}").as_posix().lstrip("/")
+    for run in runs:  # a new file store for each group: one that is left has old addresses
+        store = "file:///" + (tmp_path / f"store-{uuid.uuid4().hex}").as_posix().lstrip("/")
         mp.spawn(_run, args=(2, store, str(tmp_path / folder), changes, run), nprocs=2)
 
 
