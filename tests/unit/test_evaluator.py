@@ -1628,13 +1628,15 @@ def test_a_published_model_is_checked_by_the_record_of_its_repository(
     assert leaks()["A"]["status"] == "selected"
     model.card = SimpleNamespace(lineage=SimpleNamespace(training_data=[]))
     said: list[str] = []
-    for error in (HostError("lab/Toy: the host cannot be reached"), OSError("403 Forbidden")):
+    local = PermissionError(13, "Permission denied", "/home/someone/.cache/note")
+    for error, why in ((HostError("the host is busy"), "host is busy"), (local, "PermissionError")):
         failure[:] = [error]
         model.training_record = None
         made = run(env, store=RunStore(env["tmp"] / f"f{len(asked)}"), progress=said.append)
         found = made.record["leak_check"]["A"]
-        assert found["status"] == "unknown" and str(error) in found["reasons"][0]
-        assert sum(str(error) in line for line in said) == 2  # one line per dataset
+        assert found["status"] == "unknown" and why in found["reasons"][0]
+        assert sum(why in line for line in said) == 2  # one line per dataset
+        assert "someone" not in json.dumps(made.record)  # no local path in a published run
     failure.clear()
     model.card = model_card("lab/Web@v1")
     with pytest.raises(EvaluationError, match="split a is the training data of the model"):

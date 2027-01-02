@@ -715,7 +715,8 @@ def _published_record(model: GraphModel) -> dict[str, Any] | None:
             store = next((s for s in open_hosts() if s.name == source["host"]), None)
         data = store.read_note(ref.repo, TRAINING_RECORD) if isinstance(store, NoteReader) else None
     except (HostError, OSError) as exc:  # the other HTTP errors of the Hub are an OSError
-        why = str(exc).partition("\n")[0]
+        # the run is published: the text of an OSError may have a local path, with the user name
+        why = str(exc).partition("\n")[0] if isinstance(exc, HostError) else type(exc).__name__
         return {"unread": f"the record of its training could not be read from the host ({why})"}
     if data is None:
         return None
