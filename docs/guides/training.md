@@ -182,6 +182,31 @@ has more than 10 times the rows of the smallest and `select.metric` is `accuracy
    multiple of its number of processes.
 4. It does not predict the time or the memory of the run, and it reads `recipe/1` recipes only.
 
+#### Test that a recipe learns
+
+`--check` does not tell if the model can learn. Two options of `tysirai train` test this; both read
+`recipe/1` recipes only.
+
+```bash
+tysirai train recipe.yaml --out runs/crnn-test --overfit 1 --stop-after 500
+tysirai train recipe.yaml --out runs/crnn-nan --detect-anomaly
+```
+
+1. `--overfit N` trains on the rows of the first `N` batches only, again and again, for
+   `--stop-after` steps (default 200), and prints the loss of the first and the last pass over them. A model
+   that cannot learn one batch by heart has an error in its targets, its loss or its learning rate; a
+   loss that does not fall by half gives a warning. The learning rate is constant, after a warmup of at
+   most a tenth of the steps; each image is augmented once; `mixup`, `cutmix` and `class_weight` are
+   left out. It does not find labels that are wrong but always the same: they are learned by heart too.
+   A loss that cannot reach 0, as with label smoothing or a generative model, may give the
+   warning without an error.
+2. `--detect-anomaly` trains as the recipe says, with the anomaly detection of PyTorch: when the backward
+   pass gives a NaN, the run stops and names the operation, and a warning shows the line of the
+   forward pass. A NaN of the forward pass is named by its graph node, as in every run. It is slow, and runs on
+   one process only.
+3. Both skip the validation and write `test.json` with the result in `--out`, and no checkpoint, no
+   model and no `training.json`. Such a folder cannot be resumed.
+
 ### 1.6 Adapters (LoRA)
 
 ```yaml

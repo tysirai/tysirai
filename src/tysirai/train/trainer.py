@@ -66,6 +66,7 @@ import math
 import os
 import pickle
 import random
+import re
 import shutil
 import signal
 import time
@@ -112,6 +113,7 @@ from tysirai.train.recipe import (
     Objective,
     Pretrained,
     Recipe,
+    Schedule,
     TrainSplit,
     sensitive_media,
     training_data,
@@ -139,6 +141,8 @@ def train(
     seed: int | None = None,
     track: str | None = None,
     workers: int = 0,
+    overfit: int | None = None,
+    detect_anomaly: bool = False,
 ) -> Path:
     """Train the model of `recipe` into the folder `out`; return the folder of the model.
 
@@ -153,6 +157,11 @@ def train(
     read the batches ahead, for each training process; with 0, one thread does. It does not change
     the result, so it is not in the recipe.
 
+    `overfit` and `detect_anomaly` make a test of the recipe: `out` gets `test.json` and no model,
+    no checkpoint and no `training.json`, and `out` is returned. `overfit=N` trains on the first N
+    batches only, `stop_after` steps long (default `OVERFIT_STEPS`), and says how far the loss
+    fell. `detect_anomaly` names the operation of the backward pass that gave the first NaN.
+
     The end of a `recipe/1` run (done, stopped, cancelled or failed, with the error) is recorded
     in `attempts.jsonl` of its folder.
     """
@@ -161,7 +170,7 @@ def train(
         folder = _train(
             recipe, out, attempt, resume=resume, device=device, data=data, val_data=val_data,
             stop_after=stop_after, trust_code=trust_code, progress=progress, seed=seed,
-            track=track, workers=workers,
+            track=track, workers=workers, overfit=overfit, detect_anomaly=detect_anomaly,
         )  # fmt: skip
     except BaseException as exc:
         attempt.end(exc)
@@ -185,8 +194,15 @@ def _train(
     seed: int | None,
     track: str | None,
     workers: int,
+    overfit: int | None,
+    detect_anomaly: bool,
 ) -> Path:
     """`train`, which records how `attempt` ends."""
+    testing = overfit is not None or detect_anomaly
+    if overfit is not None and overfit < 1:
+        raise TrainingError(f"overfit must be 1 or more batches, got {overfit}")
+    if testing and (resume or track is not None):
+        raise TrainingError("a test of a recipe (overfit, detect_anomaly) has no resume or track")
     if track not in (None, "mlflow"):
         raise TrainingError(f"track: expected mlflow, got {track!r}")
     if workers < 0:
@@ -204,6 +220,8 @@ def _train(
             raise TrainingError("--track logs the curves of a recipe/1 recipe only")
         if workers and (is_probe_recipe(recipe) or is_pairs_recipe(recipe)):
             raise TrainingError("--workers reads the batches of a recipe/1 recipe only")
+        if testing and (is_probe_recipe(recipe) or is_pairs_recipe(recipe)):
+            raise TrainingError("overfit and detect_anomaly test a recipe/1 recipe only")
         if is_probe_recipe(recipe):
             if resume or stop_after is not None or data is not None or val_data is not None:
                 raise TrainingError("a probe/1 recipe has no resume, stop_after, data or val_data")
@@ -259,9 +277,13 @@ def _train(
         raise TrainingError(str(exc)) from exc
     array, val_array = spec if of_card else None, spec if val_of_card else None
     out = Path(out)
+    balanced = recipe.data.sample is not None
+    if testing:
+        recipe, val_data = _test_recipe(recipe, overfit, stop_after), None
     if recipe.data.augment is not None and recipe.data.augment.transforms:  # refused before data
         _compose(json.dumps([t.model_dump() for t in recipe.data.augment.transforms]))
     if recipe.seeds is not None:
+        _refuse_test(out)
         for each in recipe.seeds:
             say(f"seed {each}")
             one = recipe.model_copy(update={"seed": each, "seeds": None})
@@ -292,6 +314,8 @@ def _train(
     )
     if not main:
         say = lambda message: None  # noqa: E731
+    if detect_anomaly and world > 1:  # an error in one process leaves the others waiting
+        raise TrainingError("detect_anomaly: on one process only; run it without accelerate launch")
     device_batch = device_batch_of(recipe, world)
     micro = recipe.batch_size // (device_batch * world)  # batches accumulated per step
     ckpt_dir = out / "checkpoints"
@@ -314,6 +338,8 @@ def _train(
                 why = ": it has no recorded end (killed, or an older version)"
             say(f"last attempt: {previous['state']}{at}{why}")
         attempt.start(out, code())  # the code of each attempt (#697) and its end (#736)
+        if testing:  # from the start: a test that is stopped is no run either
+            _write_test(out, overfit, detect_anomaly)
 
     torch.manual_seed(recipe.seed)
     checkpoints = checkpoint.newest_first(ckpt_dir) if resume else []
@@ -391,6 +417,9 @@ def _train(
         before = len(rows)
         rows = _filter_targets(rows, model, recipe, input_name, array)
         say(f"filter_targets: kept {len(rows)} of {before} samples")
+    if overfit is not None:
+        rows = _first_batches(rows, recipe, overfit, balanced)
+        say(f"overfit: {recipe.steps} steps on the same {len(rows)} rows")
     frozen = _freeze(model, recipe.freeze)
     if recipe.adapter is not None:
         if fsdp:  # shortcut: no adapters under FSDP2 yet; add them when a pack needs both
@@ -571,6 +600,7 @@ def _train(
         except Exception as exc:
             say(f"MLflow: {redact_text(str(exc))}; training goes on without the curves")
     failed = stopping = False
+    fell: list[float] = []  # the loss of each step of a test
     limit = None if recipe.checkpoint_minutes is None else 60 * recipe.checkpoint_minutes
     saved_at = time.perf_counter()
     # a transform in code may need the other columns, so its targets are checked at their batch
@@ -650,7 +680,8 @@ def _train(
         return asked_for.result()
 
     try:
-        with opened as lines, kept_signals() as asked:
+        anomalies = torch.autograd.detect_anomaly() if detect_anomaly else contextlib.nullcontext()
+        with opened as lines, kept_signals() as asked, anomalies:
             if workers and in_loop is None and step < end:
                 loader = iter(
                     torch.utils.data.DataLoader(
@@ -740,7 +771,18 @@ def _train(
                                     weight = counted(kind, step_labels, uncertain, class_weight)
                                 here = counted(kind, targets, uncertain, class_weight)
                                 loss = loss * (here * world / weight if weight else 0.0)
-                        accelerator.backward(loss)
+                        try:
+                            accelerator.backward(loss)
+                        except RuntimeError as exc:
+                            operation = re.search(r"Function '(\w+)' returned nan", str(exc))
+                            if not detect_anomaly or operation is None:
+                                raise
+                            if torch.isfinite(loss):  # else the forward pass is named below
+                                raise TrainingError(
+                                    f"step {step + 1}: the backward pass of {operation[1]} gave "
+                                    "the first NaN, from a finite loss; the warning above shows "
+                                    "the line of the forward pass"
+                                ) from exc
                     total_loss += loss.detach()
                 # with the loss, whether a process was asked to end, and whether the main one finds
                 # a checkpoint due: all of them stop and save at the same step
@@ -789,6 +831,11 @@ def _train(
                     lines.flush()
                 if tracker is not None:  # a resume logs the steps after its checkpoint again
                     tracker.log(step, {"loss": value, "lr": lr})
+                if testing:
+                    fell.append(value)
+                    if step % max(1, end // 10) == 0 or step == end:
+                        _check_finite(inner, step, accelerator)
+                        say(f"step {step}: loss {value:.4f}")
                 scored = step in validated
                 if scored:  # logged before the checkpoint of the step: a resume cuts it
                     with _gathered(model) if fsdp else contextlib.nullcontext():
@@ -812,7 +859,7 @@ def _train(
                     ))  # fmt: skip
                     if step < total:
                         early = _stop_reason(val_log, recipe, accelerator)
-                if (
+                if not testing and (
                     step % recipe.checkpoint_every == 0
                     or step == end or scored or stopping or due > 0
                 ):  # fmt: skip
@@ -857,6 +904,13 @@ def _train(
                     saved_at = time.perf_counter()
                 if stopping or early is not None:
                     break
+        if testing and not (stopping or asked):
+            if main:
+                _write_test(out, overfit, detect_anomaly, fell, say)
+            return out
+        if testing:
+            say(f"the test was ended by a signal at step {step} of {end}")
+            raise SystemExit(128 + (asked[0] if asked else signal.SIGTERM))
         if stopping or asked:  # every step so far is in the checkpoint
             say(f"ended by a signal at step {step} of {total}, with a checkpoint; "
                 "resume to continue")  # fmt: skip
@@ -920,6 +974,74 @@ def _train(
             tracker.end("FAILED" if failed else "FINISHED")
 
 
+OVERFIT_STEPS = 200
+"""The length of `overfit` without `stop_after`."""
+TEST_FILE = "test.json"
+"""The file of a folder that holds a test of a recipe, and no run."""
+
+
+def _test_recipe(recipe: Recipe, overfit: int | None, steps: int | None) -> Recipe:
+    """The recipe of a test: no validation, and one seed. To learn the same batches by heart, the
+    rate is constant (the recipe may warm up for longer than the test), each image is augmented
+    once, and nothing mixes the rows or weights the classes, which a few rows may not have."""
+    seeds = recipe.seeds or [recipe.seed]
+    changed: dict[str, Any] = {
+        "seed": seeds[0], "seeds": None, "select": None, "stop_early": None, "freeze_cache": "off",
+    }  # fmt: skip
+    data: dict[str, Any] = {"val": []}
+    if overfit is not None:
+        steps = steps or OVERFIT_STEPS
+        warmup = min(recipe.schedule.warmup_steps, steps // 10)
+        changed |= {"steps": steps, "epochs": None, "schedule": Schedule(warmup_steps=warmup)}
+        data["sample"] = None  # the rows are drawn once, in `_first_batches`
+        if recipe.data.augment is not None:
+            once = {"redraw": "per_run", "mixup": None, "cutmix": None}
+            data["augment"] = recipe.data.augment.model_copy(update=once)
+        if recipe.loss is not None:
+            changed["loss"] = recipe.loss.model_copy(update={"class_weight": None})
+    return recipe.model_copy(update={**changed, "data": recipe.data.model_copy(update=data)})
+
+
+def _first_batches(rows: Any, recipe: Recipe, batches: int, balanced: bool) -> Any:
+    """The rows of the first batches of the training: the first rows of a dataset may all be of
+    one class."""
+    count = batches * recipe.batch_size
+    if len(rows) < count:
+        raise TrainingError(f"overfit: {batches} batches need {count} rows, there are {len(rows)}")
+    generator = torch.Generator().manual_seed(_order_seed(recipe, 0))
+    if balanced:
+        order = balanced_draws(list(rows[recipe.data.target]), generator) % len(rows)
+    else:
+        order = torch.randperm(len(rows), generator=generator)
+    return rows.select(order[:count].tolist())
+
+
+def _write_test(
+    out: Path,
+    overfit: int | None,
+    detect_anomaly: bool,
+    losses: list[float] | None = None,
+    say: Callable[[str], None] = lambda message: None,
+) -> None:
+    """Write `test.json`: at the start, and with the result at the end (`done`)."""
+    found: dict[str, Any] = {"overfit": overfit, "detect_anomaly": detect_anomaly}
+    found["done"] = losses is not None
+    if losses is not None:
+        found["steps"] = len(losses)
+        if detect_anomaly:
+            say(f"detect_anomaly: no NaN in the backward passes of {len(losses)} steps")
+    if losses and overfit is not None:
+        first, last = (sum(x) / len(x) for x in (losses[:overfit], losses[-overfit:]))
+        found["loss"] = {"first": first, "last": last}
+        say(f"overfit: the loss went from {first:.4f} to {last:.4f} in {len(losses)} steps")
+        if last > first / 2:
+            say(
+                "warning: the model did not learn these batches by heart: look at the targets, "
+                "the loss and the learning rate, or give more steps (--stop-after)"
+            )
+    (out / TEST_FILE).write_text(json.dumps(found, indent=2) + "\n", encoding="utf-8")
+
+
 def device_batch_of(recipe: Recipe, world: int) -> int:
     """The rows that each of `world` processes puts on its device at once."""
     device_batch = recipe.device_batch_size or recipe.batch_size // world
@@ -936,12 +1058,18 @@ def device_batch_of(recipe: Recipe, world: int) -> int:
     return device_batch
 
 
+def _refuse_test(out: Path) -> None:
+    if (out / TEST_FILE).is_file():
+        raise TrainingError(f"{out} holds a test of a recipe, not a run; give another folder")
+
+
 def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
     """Refuse a folder that holds another run, or on `resume` a run of another recipe."""
     # the record of an attempt that failed before it wrote anything else is not a run
     records = {attempts.FILE, attempts.ERROR_FILE}
     if not resume and out.exists() and any(p.name not in records for p in out.iterdir()):
         raise TrainingError(f"{out} is not empty; give another folder or resume=True")
+    _refuse_test(out)
     saved = out / "recipe.json"
     if resume and saved.is_file():
         run, recipe = _run_recipe(saved), with_redraw_of(out, recipe)

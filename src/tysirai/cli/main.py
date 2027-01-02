@@ -1449,10 +1449,28 @@ def train_command(
         ),
     ] = False,
     as_json: Annotated[bool, typer.Option("--json", help="With --check: as JSON.")] = False,
+    overfit: Annotated[
+        int | None,
+        typer.Option(
+            min=1,
+            help="A test: train on the first N batches only, again and again, and say how far the "
+            "loss fell. 200 steps, or --stop-after; no model is written.",
+        ),
+    ] = None,
+    detect_anomaly: Annotated[
+        bool,
+        typer.Option(
+            "--detect-anomaly",
+            help="A test: name the operation of the backward pass that gave the first NaN. Slow; "
+            "no model is written.",
+        ),
+    ] = False,
 ) -> None:
     """Train the model of a recipe (needs the train extra); the model is written to OUT/model."""
     if as_json and not check:
         _fail(service.UsageError("--json shows the result of --check"))
+    if check and (overfit is not None or detect_anomaly):
+        _fail(service.UsageError("--check trains nothing: leave out --overfit, --detect-anomaly"))
     try:
         if check:
             checks = service.check_training(
@@ -1464,7 +1482,7 @@ def train_command(
             recipe, out, resume=resume, device=device, stop_after=stop_after,
             trust_code=trust_code, progress=lambda m: errors.print(escape(m)), seed=seed,
             track=track, workers=workers, allow_withdrawn=allow_withdrawn,
-            overrides=_fields(fields or []),
+            overrides=_fields(fields or []), overfit=overfit, detect_anomaly=detect_anomaly,
         )  # fmt: skip
     except ServiceError as exc:
         _fail(exc)

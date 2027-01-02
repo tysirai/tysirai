@@ -1628,10 +1628,13 @@ def train(
     allow_withdrawn: bool = False,
     overrides: Mapping[str, Any] | None = None,
     progress: Say = None,
+    overfit: int | None = None,
+    detect_anomaly: bool = False,
 ) -> str:
     """Train the model of a recipe (the train extra); returns the folder of the model. A
     withdrawn dataset is refused unless `allow_withdrawn`. `overrides` sets fields of a
-    `recipe/1` recipe by their dotted names (`{"optimizer.lr": 0.001}`)."""
+    `recipe/1` recipe by their dotted names (`{"optimizer.lr": 0.001}`). `overfit` and
+    `detect_anomaly` make a test without a model, as in `tysirai.train`, and return `out`."""
     _check_device(device)
     from pydantic import ValidationError
 
@@ -1654,7 +1657,7 @@ def train(
             folder = train_model(
                 given, out, resume=resume, device=device, stop_after=stop_after,
                 trust_code=trust_code, progress=progress, seed=seed, track=track,
-                workers=workers,
+                workers=workers, overfit=overfit, detect_anomaly=detect_anomaly,
             )  # fmt: skip
     except ImportError as exc:
         extra = "mlflow" if "mlflow" in str(exc) else "train"
