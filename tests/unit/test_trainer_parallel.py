@@ -89,7 +89,7 @@ def _recipe(
     dropout: float = 0.0,
     recurrent: bool = False,
     normed: bool = False,
-    skips: bool = False,
+    skips: dict[str, Any] | None = None,
     **changes: Any,
 ) -> Recipe:
     cls = {
@@ -100,7 +100,7 @@ def _recipe(
     if recurrent:
         cls = {"type": "trainpar.Recurrent@1", "inputs": {"images": "images"}}
     if skips:
-        cls = {"type": "trainpar.Skips@1", "inputs": {"images": "images"}}
+        cls = {"type": "trainpar.Skips@1", "args": skips, "inputs": {"images": "images"}}
     if normed:
         cls = {"type": "trainpar.Normed@1", "inputs": {"images": "images"}}
     graph = {
@@ -639,17 +639,19 @@ def test_an_early_stop_that_cannot_be_is_refused(
 
 @register_node("trainpar.Skips@1")
 class Skips(Classes):
-    """`Classes` with a layer that gets no gradient in every second step."""
+    """`Classes` with a layer that gets no gradient in the forward passes `calls`, counted from
+    1, of the processes `ranks`."""
 
-    def __init__(self, dropout: float = 0.0) -> None:
-        super().__init__(dropout)
+    def __init__(self, calls: list[int], ranks: list[int]) -> None:
+        super().__init__()
         self.more = torch.nn.Linear(2, 2)
-        self.calls = 0
+        self.skipped, self.ranks, self.calls = calls, ranks, 0
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         logits = super().forward(**inputs)["logits"]
         self.calls += 1
-        return {"logits": logits if self.calls % 2 else self.more(logits)}
+        skip = self.calls in self.skipped and torch.distributed.get_rank() in self.ranks
+        return {"logits": logits if skip else self.more(logits)}
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
@@ -663,11 +665,33 @@ def test_a_run_without_the_search_for_unused_weights_is_the_same(tmp_path: Path)
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
-def test_a_weight_without_a_gradient_names_the_setting(tmp_path: Path) -> None:
+@pytest.mark.parametrize(
+    ("calls", "ranks", "step", "changes"),
+    [
+        ([1], [0, 1], 1, {"steps": 1}),  # the last step: no later one can find it
+        ([2], [0, 1], 2, {"steps": 4, "checkpoint_every": 2}),
+        ([2], [0, 1], 1, {"steps": 1, "device_batch_size": 1}),  # the first part had a gradient
+        ([1], [1], 1, {"steps": 1}),
+    ],
+)
+def test_a_step_with_a_missing_gradient_is_not_applied(
+    tmp_path: Path, calls: list[int], ranks: list[int], step: int, changes: dict[str, Any]
+) -> None:
     _gloo()
-    _spawn(tmp_path, "found", {"skips": True}, {})
-    with pytest.raises(Exception, match="set find_unused_weights: true in the recipe"):
-        _spawn(tmp_path, "missed", {"skips": True, "find_unused_weights": False}, {})
+    changes = {
+        **changes,
+        "schedule": {"name": "constant"},
+        "skips": {"calls": calls, "ranks": ranks},
+    }
+    _spawn(tmp_path, "found", changes, {})
+    assert (tmp_path / "found" / "model").is_dir()
+    with pytest.raises(
+        Exception, match=rf"step {step}: no gradient for .*more\.weight, .*; set find_"
+    ):
+        _spawn(tmp_path, "missed", {**changes, "find_unused_weights": False}, {})
+    assert len(_losses(tmp_path / "missed")) == step - 1
+    saved = {f.name for f in (tmp_path / "missed").rglob("*.safetensors")}
+    assert not saved and not (tmp_path / "missed" / "model").exists()
 
 
 @pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")

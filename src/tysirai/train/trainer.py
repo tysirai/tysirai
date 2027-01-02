@@ -502,6 +502,15 @@ def _train(
     )
     model, optimizer, schedule = accelerator.prepare(wrapped, optimizer, schedule)
     inner: GraphModel = accelerator.unwrap_model(model).model
+    # without the search DDP leaves the average of the gradients unfinished when a weight has none,
+    # and says so at the next step only: this one would be applied, and maybe saved
+    reached: set[str] = set()
+    expected: list[str] = []
+    if world > 1 and not fsdp and not recipe.find_unused_weights:
+        for name, weight_ in inner.named_parameters():
+            if weight_.requires_grad:
+                expected.append(name)
+                weight_.register_post_accumulate_grad_hook(lambda _, name=name: reached.add(name))
     average = None
     if recipe.data.augment is not None:
         draws = "a new draw in every epoch"
@@ -743,17 +752,7 @@ def _train(
                         if not last_part:
                             syncing.enter_context(accelerator.no_sync(model))
                         with accelerator.autocast():
-                            try:
-                                scores = model(*given)
-                            except RuntimeError as exc:  # found at the step after it
-                                if recipe.find_unused_weights or "finished reduction" not in str(
-                                    exc
-                                ):
-                                    raise
-                                raise TrainingError(
-                                    f"step {step + 1}: a weight had no gradient in the step "
-                                    "before; set find_unused_weights: true in the recipe"
-                                ) from exc
+                            scores = model(*given)
                             if unchecked:  # every label, once, before a wrong one stops the run
                                 unchecked = False
                                 sizes = None
@@ -800,6 +799,7 @@ def _train(
                                 loss = loss * (here * world / weight if weight else 0.0)
                         # the second forward pass updates the statistics of a batch norm again
                         buffers = [b.clone() for node in recomputed for b in node.buffers()]
+                        reached.clear()
                         try:
                             accelerator.backward(loss)
                         except RuntimeError as exc:
@@ -817,6 +817,14 @@ def _train(
                         ):
                             b.copy_(once)
                     total_loss += loss.detach()
+                # each process by itself: where another one lacks a gradient, the backward pass
+                # waits for it, and an exchange here would be taken for a part of the average
+                if missed := [name for name in expected if name not in reached]:
+                    more = f" and {len(missed) - 3} more" if len(missed) > 3 else ""
+                    raise TrainingError(
+                        f"step {step + 1}: no gradient for {', '.join(missed[:3])}{more}; set "
+                        "find_unused_weights: true in the recipe"
+                    )
                 # with the loss, whether a process was asked to end, and whether the main one finds
                 # a checkpoint due: all of them stop and save at the same step
                 flag = total_loss.new_tensor(float(bool(asked)))
