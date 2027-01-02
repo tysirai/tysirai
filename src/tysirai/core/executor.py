@@ -201,7 +201,8 @@ class Executor(nn.Module):
 
         An input may be left out when all that reads it ends at optional ports (the texts of an
         image and text model): the nodes before such a port are skipped, and an optional output
-        that its node does not give then is left out of the public outputs."""
+        that its node does not give then is left out of the public outputs. It is an error when
+        another node or an extra output needs it."""
         missing = set(self.graph.document.inputs) - set(inputs)
         unknown = set(inputs) - set(self.graph.document.inputs)
         skipped = self._skipped(missing) if missing else frozenset()
@@ -220,6 +221,8 @@ class Executor(nn.Module):
             for public, ref in self.graph.document.outputs.items()
             if ref in values or not missing
         }
+        if absent := [key for key in self.extra_outputs if key not in values]:
+            raise ExecutionError(f"{absent} cannot be given without the inputs {sorted(missing)}")
         extra = {key: values[key] for key in self.extra_outputs}
         return {"outputs": outputs, "values": extra}
 
@@ -254,11 +257,13 @@ class Executor(nn.Module):
             return
         node = self.node(name)
         bound = self.graph.nodes[name]
-        kwargs = {
-            port: values[ref]
-            for port, ref in bound.inputs.items()
-            if ref in values or not bound.cls.inputs[port].optional
-        }
+        for port, ref in bound.inputs.items():
+            if ref not in values and not bound.cls.inputs[port].optional:
+                raise ExecutionError(
+                    f"node {name!r} needs {ref!r} for its input {port!r}, and it has no value: an "
+                    "input of the graph was left out"
+                )
+        kwargs = {port: values[ref] for port, ref in bound.inputs.items() if ref in values}
         if self.devices:  # a transfer at the link; what a node holds wins after a later `.to()`
             device = _held_on(node) or self.devices.get(name)
             if device is not None:
