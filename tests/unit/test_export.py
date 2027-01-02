@@ -235,6 +235,15 @@ def test_the_command_prints_the_manifest(tmp_path: Path) -> None:
     assert again.exit_code == 1 and "not an empty folder" in " ".join(again.output.split())
 
 
+def test_an_onnx_file_has_no_path_of_this_computer(tmp_path: Path) -> None:
+    """The exporter of torch gives each node the Python stack that made it."""
+    folder = published(tmp_path)
+    data = export(f"file://{folder}", tmp_path / "out").file.read_bytes()
+    assert b"stack_trace" not in data
+    for path in (export_module.__file__, torch.__file__, str(Path.home())):
+        assert path.encode() not in data
+
+
 def test_tflite_without_onnx2tf_writes_nothing(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

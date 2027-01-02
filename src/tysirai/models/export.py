@@ -804,17 +804,22 @@ def _onnx_export(net: nn.Module, x: torch.Tensor, cut: Cut, file: Path) -> list[
     batch = torch.export.Dim("batch", min=2)
     try:  # the exporter prints its progress: keep stdout for the command (--json)
         with torch.no_grad(), contextlib.redirect_stdout(io.StringIO()):
-            torch.onnx.export(
+            program = torch.onnx.export(
                 net,
                 (x,),
-                str(file),
                 dynamo=True,
                 input_names=names[:1],
                 output_names=names[1:],
                 dynamic_shapes={"x": {0: batch}},
-                external_data=False,
                 verbose=False,
             )
+            assert program is not None  # it is one with dynamo=True
+            # each node keeps the Python stack that made it, with the paths and the user name of
+            # this computer; the file can be published
+            for graph in program.model.graphs():
+                for node in graph:
+                    node.metadata_props.pop("pkg.torch.onnx.stack_trace", None)
+            program.save(str(file), external_data=False)
     except Exception as exc:  # the exporter raises many types; name the step that failed
         raise ExportError(f"torch.onnx.export failed: {exc}") from exc
     return names
