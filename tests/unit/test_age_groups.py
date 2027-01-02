@@ -37,7 +37,7 @@ def node(monkeypatch: pytest.MonkeyPatch) -> ImageClassifier:
     seen = []
 
     def load(kind):
-        def from_pretrained(model: str, revision: str, **kwargs: Any):
+        def from_pretrained(model: str, revision: str, **kwargs):
             seen.append((kind, model, revision))
             return processor if kind == "processor" else net
 
