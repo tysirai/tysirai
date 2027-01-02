@@ -93,8 +93,12 @@ def packages() -> dict[str, str]:
 def environment(device: str) -> dict[str, Any]:
     """Python, library versions, operating system, CPU and the device used. `libraries` is the
     short list of earlier records; `dependencies` has every installed direct dependency, and
-    `packages` every installed package that tysirai depends on, directly or not."""
+    `packages` every installed package that tysirai depends on, directly or not.
+    `weights_from_folders`, only when there are any, names the files that this process read from
+    the folders of the setting `weights`: the repository, the commit and the path in it."""
     import torch
+
+    from tysirai.hosts.pinned import from_folders
 
     record: dict[str, Any] = {
         "python": platform.python_version(),
@@ -105,6 +109,7 @@ def environment(device: str) -> dict[str, Any]:
         "dependencies": dependencies(),
         "packages": packages(),
         "device": device,
+        **({"weights_from_folders": sorted(from_folders)} if from_folders else {}),
     }
     if torch.device(device).type != "cpu":
         from tysirai.devices import device_name, runtime

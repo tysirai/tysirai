@@ -181,7 +181,10 @@ def differences(runs: Sequence[Run], metric: str) -> list[dict[str, Any]]:
     # `tysirai` is compared by the version of the run identity
     names = {n for e in environments for n in e.get(listed) or {}} - {"tysirai"}
     # what is not in an environment is null: no GPU on a CPU run
-    about = {k for e in environments for k in e} - {"libraries", "dependencies", "packages"}
+    # a weights file from a folder has the SHA-256 of the graph, so it explains no difference
+    about = {k for e in environments for k in e} - {
+        "libraries", "dependencies", "packages", "weights_from_folders",
+    }  # fmt: skip
 
     def of(part: dict[str, Any], section: str, key: str) -> Any:
         found = part.get(section)

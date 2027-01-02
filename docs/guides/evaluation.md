@@ -190,7 +190,11 @@ the Python and library versions, the operating system, the processor and the GPU
 extras (`transformers`, `opencv-python-headless`, `scikit-learn`, ...), and `packages` the
 version of every installed package that TysirAI depends on, directly or not (`numpy`,
 `safetensors`, ...). A package that TysirAI does not depend on, a package of your own for
-example, is not named. Neither field is part of the run id.
+example, is not named. `weights_from_folders` is there only when a file of weights came from a
+folder of the setting `weights` ([Datasets](data.md), Section 3): it has the repository, the
+commit and the path in the repository, never the folder. It names every such file that the
+process has read, so a run of a second model in the same process also names those of the first.
+None of these fields is part of the run id.
 
 Complexity is measured once per model and kept in `<store>/.complexity/`: parameters, bytes of
 the weights, and the FLOPs of one forward pass on the first sample of the protocol, kept per

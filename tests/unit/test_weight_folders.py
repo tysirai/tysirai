@@ -13,6 +13,7 @@ import pytest
 
 from tysirai.hosts import pinned
 from tysirai.hosts.base import HostError, NotFoundError
+from tysirai.runs.provenance import environment
 
 GOOD = hashlib.sha256(b"right").hexdigest()
 COMMIT = "0" * 40
@@ -26,6 +27,7 @@ def folders(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> list[Path]:
     monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path))
     monkeypatch.delenv("TYSIRAI_WEIGHTS", raising=False)
     monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", lambda *a, **k: None)
+    monkeypatch.setattr(pinned, "from_folders", set())
 
     def refuse(*args: Any, **kwargs: Any) -> Any:
         raise ConnectionError("no network")
@@ -114,3 +116,17 @@ def test_without_the_setting_nothing_else_is_asked(
     monkeypatch.setattr(huggingface_hub, "try_to_load_from_cache", unexpected)
     assert pinned.fetch_hub("org/name", COMMIT, "w.bin", GOOD) == file
     assert calls == [(("org/name", "w.bin"), {"revision": COMMIT})]
+
+
+def test_a_run_says_which_files_came_from_a_folder_and_not_from_which(
+    folders: list[Path],
+) -> None:
+    before = environment("cpu")
+    assert "weights_from_folders" not in before
+    _put(folders[0] / "org/name/w.bin", b"right")
+    _put(folders[1] / "w.pth", b"right")
+    pinned.fetch_hub("org/name", COMMIT, "w.bin", GOOD)
+    pinned.fetch_url(URL, GOOD)
+    after = environment("cpu")
+    assert after.pop("weights_from_folders") == [URL, f"org/name@{COMMIT}/w.bin"]
+    assert after == before  # so no path of a folder, and no user name in it, is in the run

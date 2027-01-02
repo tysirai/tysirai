@@ -48,6 +48,8 @@ _MAX_URL_BYTES = (
 
 
 _offline = False
+from_folders: set[str] = set()
+"""The files that this process read from a folder of the user, by their public names."""
 
 
 @contextlib.contextmanager
@@ -138,6 +140,7 @@ def _in_folders(rel: str, sha256: str, name: str) -> Path | None:
         if not file.is_file():
             continue
         if _digest(file) == sha256:
+            from_folders.add(name)
             return file
         warnings.warn(f"{file} is not used: it does not have the SHA-256 of {name}", stacklevel=3)
     return None
