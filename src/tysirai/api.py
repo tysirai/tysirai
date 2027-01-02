@@ -171,6 +171,11 @@ class OutsideModel:
         return {rel: self.about.sha256[rel] for rel in weight_files(self.about, self.folder)}
 
     @property
+    def all_files(self) -> dict[str, str]:
+        """The weights and the settings, as `model.provenance` of a repository has them."""
+        return {rel: d for rel, d in self.about.sha256.items() if (self.folder / rel).is_file()}
+
+    @property
     def texts(self) -> dict[str, str]:
         return {rel: self.about.sha256[rel] for rel in settings_files(self.about)}
 
@@ -266,7 +271,7 @@ def _load_outside(found: OutsideModel, task: str | None) -> GraphModel:
             "host": about.host,
             "revision": about.commit,
             "license": about.license,
-            "files": {rel: d for rel, d in about.sha256.items() if (found.folder / rel).is_file()},
+            "files": found.all_files,
         }
     return model
 

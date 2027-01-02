@@ -1417,7 +1417,7 @@ def test_the_cases_the_leak_check_cannot_decide_are_unknown(
     srcs = [SimpleNamespace(card=SimpleNamespace(name="lab/Toy-STR", version="v2"))]
     srcs[0].copy = SimpleNamespace(variant="default")
     card = SimpleNamespace(lineage=SimpleNamespace(training_data="undisclosed"))
-    model: Any = SimpleNamespace(card=card)
+    model: Any = SimpleNamespace(card=card, executor=SimpleNamespace(keys={}))
     assert _leak_check(model, srcs, Names()) == {
         "status": "unknown", "reasons": ["the card says its training data is undisclosed"]
     }  # fmt: skip

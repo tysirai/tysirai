@@ -63,7 +63,7 @@ from pydantic import (
 
 from tysirai.core.schema import load_yaml
 from tysirai.eval.metrics.card import cards_named
-from tysirai.hosts.names import RefError, check_version, parse_ref
+from tysirai.hosts.names import COMMIT, RefError, check_version, parse_ref
 
 __all__ = [
     "BOARD_SCHEMA",
@@ -173,6 +173,9 @@ class BoardSpec(_Strict):
     models: list[str | dict[str, str]] = Field(min_length=1)
     """Published models, each pinned to a version (`org/name@v1`), distinct ignoring case; or one
     model per protocol for a row made of several."""
+    outside: list[str] | None = Field(default=None, min_length=1)
+    """Models of other libraries, each pinned to its full commit (`org/name@<commit>`): one row per
+    model, marked as such, whose training data is unknown."""
     regimes: dict[Literal["synthetic", "real", "zero-shot"], list[str]] | None = None
     """What the rows were trained on, by the name of their row: synthetic data, real data (alone
     or with synthetic data), or nothing for the task of the board (`zero-shot`)."""
@@ -208,12 +211,13 @@ class BoardSpec(_Strict):
     def rows(self) -> list[dict[str, str]]:
         """The model of each protocol, per row, in the order of the protocols."""
         refs = [p.ref for p in self.entries]
-        return [{r: m if isinstance(m, str) else m[r] for r in refs} for m in self.models]
+        models = [*self.models, *(self.outside or [])]
+        return [{r: m if isinstance(m, str) else m[r] for r in refs} for m in models]
 
     @property
     def model_names(self) -> list[str]:
-        """Every published model of the board, in table order."""
-        return _names(self.models)
+        """Every model of the board, in table order, those of other libraries last."""
+        return [*_names(self.models), *(self.outside or [])]
 
     @model_validator(mode="after")
     def _one_model_per_protocol(self) -> BoardSpec:
@@ -243,6 +247,9 @@ class BoardSpec(_Strict):
             except RefError as exc:
                 problems.append(str(exc))
                 continue
+            if ref.kind == "logical" and COMMIT.fullmatch(ref.version or ""):
+                problems.append(f"{name!r} is a model of another library: name it in `outside`")
+                continue
             if ref.kind != "logical" or ref.version is None:
                 problems.append(f"{name!r} is not a published model pinned to a version")
                 continue
@@ -254,6 +261,30 @@ class BoardSpec(_Strict):
         repeated = sorted({n for n in names if lowered.count(n.lower()) > 1})
         if repeated:
             problems.append(f"repeated models: {repeated}")
+        if problems:
+            raise ValueError("; ".join(problems))
+        return value
+
+    @field_validator("outside")
+    @classmethod
+    def _outside_pinned(cls, value: list[str] | None) -> list[str] | None:
+        problems = []
+        for name in value or []:
+            try:
+                ref = parse_ref(name)
+            except RefError as exc:
+                problems.append(str(exc))
+                continue
+            if ref.kind == "file":
+                problems.append(
+                    f"{name!r} is a folder of this computer, which nobody else can load: it can "
+                    "be evaluated, and a board needs a repository"
+                )
+            elif ref.kind != "logical" or not COMMIT.fullmatch(ref.version or ""):
+                problems.append(f"{name!r}: expected org/name@<the full commit, 40 characters>")
+        lowered = [n.lower() for n in value or []]
+        if len(set(lowered)) < len(lowered):
+            problems.append("a model is named twice")
         if problems:
             raise ValueError("; ".join(problems))
         return value

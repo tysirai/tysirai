@@ -974,6 +974,31 @@ def _shard(shard: str | None) -> tuple[int, int] | None:
     return int(given[1]), int(given[2])
 
 
+def _classes(given: str | None) -> dict[str, str | int] | str | None:
+    """`--classes FILE.yaml|same-order`: the mapping in the file, or the word."""
+    from tysirai.eval.classes import SAME_ORDER
+
+    if given is None or given == SAME_ORDER:
+        return given
+    import yaml
+
+    try:
+        found = load_yaml(Path(given).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, yaml.YAMLError) as exc:
+        errors.print(f"[bold red]error[/]: --classes {escape(given)}: {escape(str(exc))}")
+        raise typer.Exit(2) from None
+    if not isinstance(found, dict) or not all(
+        isinstance(k, str) and isinstance(v, str | int) and not isinstance(v, bool)
+        for k, v in found.items()
+    ):
+        errors.print(
+            f"[bold red]error[/]: --classes {escape(given)}: expected `class of the protocol: "
+            "name or number of the class of the model` lines"
+        )
+        raise typer.Exit(2)
+    return found
+
+
 @app.command("evaluate")
 def evaluate_command(
     name: Annotated[str, typer.Argument(help="Model name, e.g. tysirai/CRNN-STR@v1.")],
@@ -1036,12 +1061,22 @@ def evaluate_command(
             "or features (default: what its settings say)."
         ),
     ] = None,
+    classes: Annotated[
+        str | None,
+        typer.Option(
+            metavar="FILE.yaml|same-order",
+            help="For a model of another library: a file with the class of the model (its name or "
+            "number) for each class of the protocol whose name differs, or same-order for a model "
+            "without names whose classes have the order of the protocol.",
+        ),
+    ] = None,
 ) -> None:
     """Evaluate a model on a protocol; the run is written to the run store (or reused)."""
     say = None if as_json else (lambda message: console.print(escape(message)))
     overrides = _overrides(set_args)
     part = _shard(shard)
     names = [d.strip() for d in datasets.split(",") if d.strip()] if datasets else None
+    given = _classes(classes)
     try:
         targets = service.protocol_names(protocol)  # one for each label of a protocol file
         if check:  # the same for every shard
@@ -1051,7 +1086,7 @@ def evaluate_command(
                 for found in service.check_evaluation(
                     name, one, device=device, batch_size=batch_size, limit=limit,
                     trust_code=trust_code, datasets=names, overrides=overrides or None,
-                    allow_withdrawn=allow_withdrawn, backend=backend,
+                    allow_withdrawn=allow_withdrawn, backend=backend, task=task, classes=given,
                 )
             ]  # fmt: skip
             _print_checks(checks, as_json)
@@ -1061,6 +1096,7 @@ def evaluate_command(
                 trust_code=trust_code, progress=say,
                 datasets=names, overrides=overrides or None, shard=part,
                 allow_withdrawn=allow_withdrawn, samples=samples, backend=backend, task=task,
+                classes=given,
             )
             for one in targets
         ]  # fmt: skip

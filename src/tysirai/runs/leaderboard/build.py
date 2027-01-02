@@ -105,7 +105,8 @@ from tysirai.eval.stats import (
     resampled_ci,
     resampled_rank_groups,
 )
-from tysirai.models.cards import ModelCard, build_folder, build_prefix
+from tysirai.hosts.names import COMMIT
+from tysirai.models.cards import Licenses, ModelCard, build_folder, build_prefix
 from tysirai.runs.leaderboard.spec import BoardError, BoardProtocol, BoardSpec
 from tysirai.runs.provenance import run_codes, run_parts
 from tysirai.runs.renamed import current_data, protocol_hashes
@@ -175,12 +176,36 @@ class PublishedModel:
     """The seeds that TysirAI trained the version with; None when no training record says so."""
     input: dict[str, Any] | None = None
     """What the encoder sees of an image (`_input_of`)."""
+    outside: bool = False
+    """A model of another library, whose card says only what its repository says."""
+
+
+def _outside_model(name: str) -> PublishedModel:
+    """A model of another library at its commit, from its repository."""
+    from tysirai.api import find_outside
+
+    found = find_outside(name)
+    if found is None:
+        raise BoardError([f"{name}: not a model of another library"])
+    unknown = "unknown"
+    card = ModelCard.model_construct(  # not validated: its version is a commit
+        name=found.about.repo,
+        version=found.about.commit,
+        task=unknown,
+        licenses=Licenses(
+            code=unknown, weights=found.about.license or unknown, training_data=unknown
+        ),
+    )
+    return PublishedModel(card, found.all_files, found.about.commit, outside=True)
 
 
 def published_model(name: str) -> PublishedModel:
-    """The card and the files of a published model version (fetched from its host)."""
+    """The card and the files of a published model version, or of a model of another library at
+    a commit (fetched from its host)."""
     from tysirai.api import fetch
 
+    if COMMIT.fullmatch(name.rpartition("@")[2]):
+        return _outside_model(name)
     folder, resolved = fetch(name)
     if resolved is None:
         raise BoardError([f"{name}: not a published model"])
@@ -188,9 +213,25 @@ def published_model(name: str) -> PublishedModel:
     build = build_folder(folder, card)  # the default build, which the board ranks
     if card.taxonomy is None:  # a model-card/2 card: the record is derived from its graph
         card = card.model_copy(update={"taxonomy": _derived_record(build)})
-    return PublishedModel(
-        card, dict(resolved.files), resolved.revision, _seeds(name, card), _input_of(build)
-    )
+    seeds = _seeds(name, card)
+    if seeds is None and _copies_outside(build):
+        raise BoardError(
+            [
+                f"{name}: a copy of a model of another library, which TysirAI did not train: name "
+                "the original in `outside`"
+            ]
+        )
+    return PublishedModel(card, dict(resolved.files), resolved.revision, seeds, _input_of(build))
+
+
+def _copies_outside(folder: Path) -> bool:
+    """Whether the graph is a classifier of another library (the full form of
+    `GraphModel.save_pretrained`)."""
+    try:
+        nodes = load_document(folder / CONFIG_NAME).nodes.values()
+    except SchemaError:
+        return False
+    return any(n.type.startswith("cls.LibraryClassifier@") for n in nodes)
 
 
 _INPUTS = {
@@ -600,7 +641,12 @@ def _row(
             k: complexity.get(k) or None
             for k in ("parameters", "weights_bytes", "flops", "flops_counter")
         },
-        "task": card.task,
+        **(
+            {"outside": True, "source": first.record["model"].get("source")}
+            if model.outside
+            else {}
+        ),
+        "task": parts[0].protocol.task if model.outside else card.task,
         "type": card.model_type,
         "families": {
             role: sorted({e.family for e in entries})
@@ -1830,7 +1876,9 @@ def build_board(
             # without these options, board.json stays as before they existed
             "spec": spec.model_dump(
                 mode="json",
-                exclude={k for k in ("sample_ids", "regimes") if getattr(spec, k) is None},
+                exclude={
+                    k for k in ("sample_ids", "outside", "regimes") if getattr(spec, k) is None
+                },
             ),
             **(
                 {"protocol": {"ref": parts[0].ref, "sha256": parts[0].sha}}

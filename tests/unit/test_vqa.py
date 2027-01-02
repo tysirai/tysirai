@@ -157,7 +157,8 @@ ROWS = [
 ]
 
 
-def test_a_vqa_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def small_vqa(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """The catalog of `lab/Vqa@v1` with the questions of `ROWS`, and its scanned copy."""
     datasets = pytest.importorskip("datasets")
     image = pytest.importorskip("PIL.Image")
     monkeypatch.setenv("TYSIRAI_HOME", str(tmp_path / "home"))
@@ -209,6 +210,12 @@ def test_a_vqa_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     core.mkdir()
     (core / "catalog.yaml").write_text("schema: catalog/1\n", encoding="utf-8")
     monkeypatch.setenv("TYSIRAI_CATALOG", "file://" + core.as_posix())
+    return catalog
+
+
+def test_a_vqa_protocol_end_to_end(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    catalog = small_vqa(tmp_path, monkeypatch)
+    card = DatasetCard.load(catalog / "Vqa")
     model = GraphModel(
         {
             "schema": "graph/1",

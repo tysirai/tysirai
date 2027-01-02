@@ -432,3 +432,47 @@ tysirai runs combine 0f3a9c2b1d4e5f60 7b8c9d0e1f2a3b4c 5d6e7f8091a2b3c4 --name m
 Choose the members and the weights on a validation split, never on the test set: with enough
 tries, some mix of runs is better on any test set by chance. The command does not search for
 weights.
+
+## 8. A model of `transformers` or `timm`
+
+An image classifier of another library ([using a model](../start/using-models.md), section 6) is
+evaluated by its name and commit, on a single-label or multi-label protocol:
+
+```bash
+tysirai evaluate google/vit-base-patch16-224@<commit> --protocol <protocol>
+```
+
+Such a model has its own classes, in its own order. They are matched with the classes of the
+protocol by name, before the first image, and the scores are put in the order of the protocol:
+
+1. Upper and lower case, `_`, `-` and a WordNet number in front of the name do not count. A name
+   with commas is a list of synonyms (`tench, Tinca tinca`), and the first one goes before the
+   others. Two classes with one name (ImageNet has two `crane`) are told apart by their number,
+   only when all the other classes have the same number in both; a line names them.
+2. When a class of the protocol has no class of the model, the evaluation stops and shows the lines
+   to fill in. Give the names that differ in a file, `--classes classes.yaml`, with the name or the
+   number (from 0) of the class of the model; in Python, `classes={"hound": "dog"}`:
+
+   ```yaml
+   hound: dog          # class of the protocol: class of the model
+   tabby cat: 281
+   ```
+
+3. A model with more classes than the protocol also needs this file. The scores of its other
+   classes are left out, and the kept ones are not scaled to a sum of 1.
+4. A model without names (many models of `timm`) needs a number for every class, or
+   `--classes same-order`, which says that its classes have the order of the protocol. Nothing can
+   check that, so a line repeats it. It is refused when the names of the model show another order.
+
+`--check` does this matching too. The order is part of the id of the run. `run.json` has two more
+fields in `model`: `source` (the host, the repository, the commit, the SHA-256 of the weights, the
+library and its installed version; for a local folder the files only, never its path) and `classes`
+(`matched`: `name`, `mapping` or `same-order`; `by_number`, the classes told apart by their number;
+`left_out`, the number of classes left out; `mapping`, as given). `leak_check` is `unknown`, since
+the training data of such a model is not recorded.
+
+Limits: binary protocols, and several classes of the model for one class of the protocol, are not
+supported. In a stack, the classes are matched when the stack gives the scores of the classifier
+itself; otherwise a line says that they were not compared. The latency benchmark (section 4) needs
+a model with as many classes as the protocol. A model in a local folder can be evaluated, and is on
+no board ([leaderboards](../reference/leaderboards.md), section 1).
