@@ -1583,6 +1583,7 @@ def test_a_published_model_is_checked_by_the_record_of_its_repository(
     note: dict[str, Any] = {}
     asked: list[str] = []
     failure: list[Exception] = []
+    stores: list[Path] = []
 
     class Host:
         name = "hub"
@@ -1601,8 +1602,8 @@ def test_a_published_model_is_checked_by_the_record_of_its_repository(
 
     def leaks() -> dict[str, Any]:
         model.training_record = None  # a model loaded again, and no stored run
-        store = RunStore(env["tmp"] / f"s{len(asked)}")
-        return run(env, store=store).record["leak_check"]
+        stores.append(env["tmp"] / f"s{len(stores)}")
+        return run(env, store=RunStore(stores[-1])).record["leak_check"]
 
     def checked(train: str, val: str | None = None, **changed: Any) -> dict[str, Any]:
         def split(name: str) -> list[dict[str, Any]]:
@@ -1660,6 +1661,10 @@ def test_a_published_model_is_checked_by_the_record_of_its_repository(
         leaks()
     model.card = SimpleNamespace(name="lab/Toy", version="v1", lineage=used)
     assert leaks() == plain
+    for damaged in ("{", '{"data": [{}]}'):
+        (folder / "training.json").write_text(damaged, encoding="utf-8")
+        found = leaks()["A"]
+        assert found["status"] == "unknown" and "training.json of the model" in found["reasons"][0]
 
 
 @register_node("evaltest.CutReader@1")

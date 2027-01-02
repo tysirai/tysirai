@@ -145,19 +145,19 @@ def load(
         text = (folder / prefix / "generation.json").read_text(encoding="utf-8")
         model.generation = json.loads(text)
     if resolved is not None:
-        if (folder / "training.json").is_file():
-            text = (folder / "training.json").read_text(encoding="utf-8")
-            record = json.loads(text)
-            if "data" in record:  # else the record of `training_cards.py`, read from the host
-                model.training_record = record
+        if (beside := folder / "training.json").is_file():
+            from tysirai.hosts.exporters.huggingface import read_training_file
+
+            of = (resolved.repo, resolved.version)  # None for the record of another version
+            model.training_record = read_training_file(beside, of)
         if hosts is not None and model.training_record is None:
             # only now: the evaluator can ask the configured hosts later, and not these
             from tysirai.hosts.exporters.huggingface import read_training_note
 
             store = next((s for s in hosts if s.name == resolved.host), None)
             if store is not None:  # None for an `hf://` name, which the evaluator can ask
-                beside = read_training_note(store, resolved.repo, resolved.version)
-                model.training_record = beside or {}
+                note = read_training_note(store, resolved.repo, resolved.version)
+                model.training_record = note or {}
         model.provenance = {
             "name": pinned,
             "host": resolved.host,

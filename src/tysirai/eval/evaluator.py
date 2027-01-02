@@ -688,14 +688,11 @@ def _training_record(model: GraphModel) -> dict[str, Any] | None:
     path = Path(name.removeprefix("file://")) / TRAINING_RECORD
     if not path.is_file():
         return None
-    record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    if "data" in record:
-        return record
-    from tysirai.hosts.exporters.huggingface import record_of_note
+    from tysirai.hosts.exporters.huggingface import read_training_file
 
-    # a copy of a repository, with the record of its latest version
+    # a copy of a repository has the record of its latest version
     of = (model.card.name, model.card.version) if model.card is not None else None
-    return record_of_note(record, of)
+    return read_training_file(path, of)
 
 
 def _published_record(model: GraphModel) -> dict[str, Any] | None:
