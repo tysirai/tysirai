@@ -956,7 +956,9 @@ def test_a_wrong_edge_of_a_source_is_refused(edges: dict[str, Any], message: str
         pipeline.run(slow(edges), stream=True, device="cpu")
 
 
-@pytest.mark.parametrize("runtime", [[1], {"edges": [1]}, {"edges": {"cam:images": 3}}])
+@pytest.mark.parametrize(
+    "runtime", [[1], {"edges": [1]}, {"edges": {"cam:images": 3}}, {"edges": {1: {"max": 5}}}]
+)
 def test_malformed_runtime_settings_are_refused_as_in_a_graph(runtime: Any) -> None:
     with pytest.raises(SchemaError, match="runtime"):
         pipeline.run(slow() | {"runtime": runtime}, device="cpu")

@@ -293,7 +293,8 @@ def _source_edges(
     """`runtime.edges` with the port of a source (`cam:images`) as its graph input."""
     found: dict[str, Any] = {}
     for ref, spec in edges.items():
-        producer, _, out = ref.partition(":")
+        # a key that is no text, such as a number in YAML, goes on to the error of the schema
+        producer, _, out = ref.partition(":") if isinstance(ref, str) else ("", "", "")
         key = ref
         if producer in kinds and out:
             kind, key = kinds[producer], pipeline.key(producer, out)
