@@ -303,8 +303,10 @@ def _train(
         dataloader_config=DataLoaderConfiguration(split_batches=True),
         # a node off the path of the loss has weights without gradients, and a wrapped model can
         # skip weights in some steps only (layer drop), which no check before training sees; so
-        # the flag is always set, at the cost of one more walk of the autograd graph per step
-        kwargs_handlers=[DistributedDataParallelKwargs(find_unused_parameters=True)],
+        # the flag is set by default, at the cost of one more walk of the autograd graph per step
+        kwargs_handlers=[
+            DistributedDataParallelKwargs(find_unused_parameters=recipe.find_unused_weights)
+        ],
     )
     fsdp = accelerator.distributed_type == DistributedType.FSDP
     main, world, rank = (
@@ -427,6 +429,12 @@ def _train(
                 "adapter: not with FSDP2 yet; train on one or several GPUs with DDP"
             )
         _adapt(model, recipe.adapter)
+    if recipe.sync_batchnorm and world > 1:
+        if fsdp:  # shortcut: not tested with sharded weights; add it when a pack needs both
+            raise TrainingError("sync_batchnorm: not with FSDP2 yet; train with DDP")
+        if accelerator.device.type == "cpu":
+            raise TrainingError("sync_batchnorm: PyTorch has it on GPUs only, not on the CPU")
+        _sync_batchnorm(model, [n for n in model.executor.order if n not in frozen])
     features: dict[str, np.ndarray] | None = None
     rest: list[str] = []
     if frozen:
@@ -494,6 +502,15 @@ def _train(
     )
     model, optimizer, schedule = accelerator.prepare(wrapped, optimizer, schedule)
     inner: GraphModel = accelerator.unwrap_model(model).model
+    # without the search DDP leaves the average of the gradients unfinished when a weight has none,
+    # and says so at the next step only: this one would be applied, and maybe saved
+    reached: set[str] = set()
+    expected: list[str] = []
+    if world > 1 and not fsdp and not recipe.find_unused_weights:
+        for name, weight_ in inner.named_parameters():
+            if weight_.requires_grad:
+                expected.append(name)
+                weight_.register_post_accumulate_grad_hook(lambda _, name=name: reached.add(name))
     average = None
     if recipe.data.augment is not None:
         draws = "a new draw in every epoch"
@@ -782,6 +799,7 @@ def _train(
                                 loss = loss * (here * world / weight if weight else 0.0)
                         # the second forward pass updates the statistics of a batch norm again
                         buffers = [b.clone() for node in recomputed for b in node.buffers()]
+                        reached.clear()
                         try:
                             accelerator.backward(loss)
                         except RuntimeError as exc:
@@ -799,6 +817,14 @@ def _train(
                         ):
                             b.copy_(once)
                     total_loss += loss.detach()
+                # each process by itself: where another one lacks a gradient, the backward pass
+                # waits for it, and an exchange here would be taken for a part of the average
+                if missed := [name for name in expected if name not in reached]:
+                    more = f" and {len(missed) - 3} more" if len(missed) > 3 else ""
+                    raise TrainingError(
+                        f"step {step + 1}: no gradient for {', '.join(missed[:3])}{more}; set "
+                        "find_unused_weights: true in the recipe"
+                    )
                 # with the loss, whether a process was asked to end, and whether the main one finds
                 # a checkpoint due: all of them stop and save at the same step
                 flag = total_loss.new_tensor(float(bool(asked)))
@@ -1101,6 +1127,7 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
             one.pop("freeze_cache")  # it changes the speed only (#943)
             one.pop("compile")  # so does this, up to the last digits (#1100)
             one.pop("recompute")  # and this (#1098)
+            one.pop("find_unused_weights")  # an error or the same step (#1099)
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
@@ -1421,6 +1448,31 @@ def _freeze(model: GraphModel, names: list[str]) -> list[str]:
             lambda self, mode=True: torch.nn.Module.train(self, False), node
         )
     return built
+
+
+def _sync_batchnorm(model: GraphModel, names: list[str]) -> None:
+    """Let the batch normalizations of the nodes `names` use the rows of all processes. The names
+    of the weights stay; the saved model is a fresh one, with the usual layers."""
+    from torch.nn.modules.batchnorm import _BatchNorm
+
+    convert: Callable[[torch.nn.Module], torch.nn.Module]
+    nn = torch.nn
+    known: list[type] = [nn.BatchNorm1d, nn.BatchNorm2d, nn.BatchNorm3d, nn.SyncBatchNorm]
+    try:  # it knows the batch norms of timm too, which hold an activation
+        from timm.layers import BatchNormAct2d, convert_sync_batchnorm
+
+        convert = convert_sync_batchnorm
+        known.append(BatchNormAct2d)
+    except ImportError:
+        convert = torch.nn.SyncBatchNorm.convert_sync_batchnorm
+    for name in names:
+        node = model.executor.node(name)
+        for module in node.modules():  # another kind would become a plain one
+            if isinstance(module, _BatchNorm) and type(module) not in known:
+                raise TrainingError(
+                    f"sync_batchnorm: {type(module).__name__} of node {name!r} cannot be converted"
+                )
+        convert(node)
 
 
 def _run_nodes(model: GraphModel, names: list[str], field: str) -> list[str]:
@@ -3087,6 +3139,8 @@ def _finish(
         record["compile"] = recipe.compile
     if recipe.recompute:
         record["recompute"] = recipe.recompute
+    if recipe.sync_batchnorm:
+        record["sync_batchnorm"] = True
     if recipe.ema is not None:  # the saved weights are the averaged ones
         record["ema"] = recipe.ema.model_dump()
     if selected is not None:

@@ -657,6 +657,12 @@ class Recipe(_Strict):
     recompute: list[str] = Field(default_factory=list)
     """Graph nodes whose activations are computed again in the backward pass and not kept: less
     memory, more time, the same gradients. So a resume may give another list."""
+    sync_batchnorm: bool = False
+    """On several GPUs, the batch normalizations use the rows of all processes. It changes the
+    result, so a resume cannot change it."""
+    find_unused_weights: bool = True
+    """On several processes, look in every step for weights without a gradient. False leaves the
+    search out, and stops the run when there is one; a resume may change it."""
     adapter: Adapter | None = None
     ema: Ema | None = None
 

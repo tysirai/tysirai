@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import sys
+import uuid
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -89,6 +90,7 @@ def _recipe(
     dropout: float = 0.0,
     recurrent: bool = False,
     normed: bool = False,
+    skips: dict[str, Any] | None = None,
     **changes: Any,
 ) -> Recipe:
     cls = {
@@ -98,6 +100,8 @@ def _recipe(
     }
     if recurrent:
         cls = {"type": "trainpar.Recurrent@1", "inputs": {"images": "images"}}
+    if skips:
+        cls = {"type": "trainpar.Skips@1", "args": skips, "inputs": {"images": "images"}}
     if normed:
         cls = {"type": "trainpar.Normed@1", "inputs": {"images": "images"}}
     graph = {
@@ -230,8 +234,8 @@ two_gpus = pytest.mark.skipif(
 def _spawn(tmp_path: Path, folder: str, changes: dict[str, Any], *runs: dict[str, Any]) -> None:
     import torch.multiprocessing as mp
 
-    for i, run in enumerate(runs):  # a new file store for each group
-        store = "file:///" + (tmp_path / f"store-{folder}-{i}").as_posix().lstrip("/")
+    for run in runs:  # a new file store for each group: one that is left has old addresses
+        store = "file:///" + (tmp_path / f"store-{uuid.uuid4().hex}").as_posix().lstrip("/")
         mp.spawn(_run, args=(2, store, str(tmp_path / folder), changes, run), nprocs=2)
 
 
@@ -632,3 +636,115 @@ def test_an_early_stop_that_cannot_be_is_refused(
 ) -> None:
     with pytest.raises(ValueError, match=said):
         _recipe(tmp_path, **changes)
+
+
+@register_node("trainpar.Skips@1")
+class Skips(Classes):
+    """`Classes` with a layer that gets no gradient in the forward passes `calls`, counted from
+    1, of the processes `ranks`."""
+
+    def __init__(self, calls: list[int], ranks: list[int]) -> None:
+        super().__init__()
+        self.more = torch.nn.Linear(2, 2)
+        self.skipped, self.ranks, self.calls = calls, ranks, 0
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        logits = super().forward(**inputs)["logits"]
+        self.calls += 1
+        skip = self.calls in self.skipped and torch.distributed.get_rank() in self.ranks
+        return {"logits": logits if skip else self.more(logits)}
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_a_run_without_the_search_for_unused_weights_is_the_same(tmp_path: Path) -> None:
+    """#1099"""
+    _gloo()
+    train(_recipe(tmp_path), tmp_path / "one", data=_rows(), device="cpu")
+    _spawn(tmp_path, "off", {"find_unused_weights": False}, {"stop_after": 5})
+    _spawn(tmp_path, "off", {}, {"resume": True})  # the resume may turn it on again
+    _same_run(tmp_path / "one", tmp_path / "off")
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+@pytest.mark.parametrize(
+    ("calls", "ranks", "step", "changes"),
+    [
+        ([1], [0, 1], 1, {"steps": 1}),  # the last step: no later one can find it
+        ([2], [0, 1], 2, {"steps": 4, "checkpoint_every": 2}),
+        ([2], [0, 1], 1, {"steps": 1, "device_batch_size": 1}),  # the first part had a gradient
+        ([1], [1], 1, {"steps": 1}),
+    ],
+)
+def test_a_step_with_a_missing_gradient_is_not_applied(
+    tmp_path: Path, calls: list[int], ranks: list[int], step: int, changes: dict[str, Any]
+) -> None:
+    _gloo()
+    changes = {
+        **changes,
+        "schedule": {"name": "constant"},
+        "skips": {"calls": calls, "ranks": ranks},
+    }
+    _spawn(tmp_path, "found", changes, {})
+    assert (tmp_path / "found" / "model").is_dir()
+    with pytest.raises(
+        Exception, match=rf"step {step}: no gradient for .*more\.weight, .*; set find_"
+    ):
+        _spawn(tmp_path, "missed", {**changes, "find_unused_weights": False}, {})
+    assert len(_losses(tmp_path / "missed")) == step - 1
+    saved = {f.name for f in (tmp_path / "missed").rglob("*.safetensors")}
+    assert not saved and not (tmp_path / "missed" / "model").exists()
+
+
+@pytest.mark.skipif(sys.platform == "darwin", reason="gloo over a file store: Linux and Windows")
+def test_batch_norms_are_not_synchronized_on_the_cpu(tmp_path: Path) -> None:
+    _gloo()
+    with pytest.raises(Exception, match="sync_batchnorm: PyTorch has it on GPUs only"):
+        _spawn(tmp_path, "cpu", {"sync_batchnorm": True}, {})
+    out = tmp_path / "one"  # one process has the whole batch: nothing to do
+    train(_recipe(tmp_path, sync_batchnorm=True), out, data=_rows(), device="cpu", stop_after=2)
+    with pytest.raises(TrainingError, match=r"the recipe differs from the run in \['sync_batch"):
+        train(_recipe(tmp_path), out, data=_rows(), device="cpu", resume=True)
+
+
+NORMED = {
+    "normed": True,
+    "loss": {"type": "mse", "logits": "cls:logits"},
+}
+
+
+@two_gpus
+@pytest.mark.parametrize("more", [{}, {"recompute": ["cls"]}])
+def test_synchronized_batch_norms_give_the_steps_of_one_process(
+    tmp_path: Path, more: dict[str, Any]
+) -> None:
+    """#1099: the statistics are those of the whole batch."""
+    train(_recipe(tmp_path, **NORMED), tmp_path / "one", data=_rows())
+    _spawn(tmp_path, "two", {"gpu": True, "sync_batchnorm": True, **NORMED, **more}, {})
+    _same_run(tmp_path / "one", tmp_path / "two", rtol=1e-4, atol=1e-5)
+    _spawn(tmp_path, "apart", {"gpu": True, **NORMED}, {})
+    assert not np.allclose(_losses(tmp_path / "one"), _losses(tmp_path / "apart"), rtol=1e-3)
+
+
+def test_converted_batch_norms_keep_their_weights_and_their_activation() -> None:
+    """Those of timm hold an activation, which the conversion of PyTorch drops."""
+    timm = pytest.importorskip("timm")
+    from types import SimpleNamespace
+
+    from tysirai.train.trainer import _sync_batchnorm
+
+    torch.manual_seed(0)
+    net = timm.create_model("efficientnet_lite0", num_classes=2).eval()
+    x = torch.rand(1, 3, 64, 64)
+    want, names = net(x), list(net.state_dict())
+    model: Any = SimpleNamespace(executor=SimpleNamespace(node=lambda name: net))
+    _sync_batchnorm(model, ["cls"])
+    norms = [m for m in net.modules() if isinstance(m, torch.nn.modules.batchnorm._BatchNorm)]
+    assert norms and all(isinstance(m, torch.nn.SyncBatchNorm) for m in norms)
+    assert list(net.state_dict()) == names and torch.equal(net(x), want)
+
+    class Own(torch.nn.BatchNorm2d):
+        pass
+
+    net.bn1 = Own(3)
+    with pytest.raises(TrainingError, match="sync_batchnorm: Own of node 'cls' cannot be conv"):
+        _sync_batchnorm(model, ["cls"])
