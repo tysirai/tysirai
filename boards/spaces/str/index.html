@@ -10,23 +10,52 @@
 </head>
 <body>
 <main>
-  <h1><img src="logo.svg" alt="TysirAI" width="32" height="32">Scene Text Recognition Leaderboard</h1>
-  <p>
-    Scene text recognition models evaluated by
-    <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a>
-    on one protocol, <code>str/benchmark@v1</code>: 18 test sets (the classic suite, three
-    harder real-world sets and the Union14M-Benchmark). Every row is a published model at a
-    pinned version, run by us from its model card; every number comes from the
-    <a href="https://huggingface.co/datasets/tysirai/STR-Leaderboard-results" target="_blank" rel="noopener">published results and predictions</a>.
+  <header class="hero">
+    <nav aria-label="TysirAI">
+      <a class="brand" href="https://tysirai.com" target="_blank" rel="noopener"><img src="logo.svg" alt="" width="26" height="26">Tysir<span>AI</span></a>
+      <ul>
+        <li><a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">GitHub</a></li>
+        <li><a href="https://github.com/tysirai/tysirai/issues/new?template=request-model.yml" target="_blank" rel="noopener">Request a model</a></li>
+      </ul>
+    </nav>
+    <h1>Scene Text Recognition Leaderboard</h1>
+  <p class="intro">
+    Models that read the text in photographs, run by <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a> on 18 test sets: the classic
+    suite, three harder sets and the Union14M-Benchmark.
   </p>
+  <details class="more">
+    <summary>The tests and the published results</summary>
+    <p>
+      Scene text recognition models evaluated by
+      <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a>
+      on one protocol, <code>str/benchmark@v1</code>: 18 test sets (the classic suite, three
+      harder real-world sets and the Union14M-Benchmark). Every row is a published model at a
+      pinned version, run by us from its model card; every number comes from the
+      <a href="https://huggingface.co/datasets/tysirai/STR-Leaderboard-results" target="_blank" rel="noopener">published results and predictions</a>.
+    </p>
+  </details>
+    <dl id="stats" class="stats"></dl>
+  </header>
 
-  <div class="controls">
-    <label id="board-control" hidden>Board <select id="board"></select></label>
-    <label>Edition <select id="edition"><option value="live">live</option></select></label>
-    <label id="type-control" hidden>Models <select id="type"></select></label>
-    <label id="family-control" hidden>Prediction <select id="family"></select></label>
-    <label id="regime-control" hidden>Trained on <select id="regime"></select></label>
-    <span id="status" role="status"></span>
+  <div class="filters" role="search" aria-label="Filter the models">
+    <div class="filter-row">
+      <label class="search">Search <input type="search" id="search" placeholder="Model name" autocomplete="off"></label>
+      <label id="board-control" hidden>Board <select id="board"></select></label>
+      <label>Edition <select id="edition"><option value="live">live</option></select></label>
+      <label id="type-control" hidden>Models <select id="type"></select></label>
+    </div>
+    <details id="more-filters">
+      <summary>More filters <span id="active-count"></span></summary>
+      <div class="filter-row">
+        <label id="family-control" hidden>Prediction <select id="family"></select></label>
+        <label id="regime-control" hidden>Trained on <select id="regime"></select></label>
+        <label id="license-control" hidden>License <select id="license"></select></label>
+        <label id="params-control" hidden>Parameters <select id="params"></select></label>
+        <label id="since-control" hidden>Published <select id="since"></select></label>
+        <label id="leaders-control" class="check" hidden><input type="checkbox" id="leaders"> Only the first group</label>
+      </div>
+    </details>
+    <p class="filter-state"><span id="count" role="status"></span><button type="button" id="reset" class="reset" hidden>Clear filters</button><span id="status" role="status"></span></p>
   </div>
 
   <div role="tablist" class="tabs">
@@ -41,72 +70,151 @@
   <section id="tab-board" role="tabpanel">
     <div class="controls">
       <span id="caption"></span>
+      <span class="views" role="radiogroup" aria-label="View">
+        <label><input type="radio" name="view" value="table" checked> Table</label>
+        <label><input type="radio" name="view" value="cards"> Cards</label>
+      </span>
       <label><input type="checkbox" id="every"> Show every test set</label>
     </div>
+    <details class="more reading">
+      <summary>How to read this table</summary>
+      <p id="reading"></p>
+    </details>
     <div id="board-table" class="table-wrap"></div>
+    <div id="board-cards" class="cards" hidden></div>
   </section>
 
   <section id="tab-dataset" role="tabpanel" hidden>
-    <div class="controls">
-      <label>Test set <select id="dataset"></select></label>
-      <a id="dataset-card" target="_blank" rel="noopener" hidden>Dataset card</a>
+    <div class="section-head">
+      <div>
+        <h2>Results per test set</h2>
+        <p>Pick a test set to see what it holds, its terms and the score of each model on it.</p>
+      </div>
+      <div class="controls">
+        <label>Test set <select id="dataset"></select></label>
+        <a id="dataset-card" target="_blank" rel="noopener" hidden>Dataset card</a>
+      </div>
     </div>
-    <div id="dataset-table" class="table-wrap"></div>
+    <div class="panel">
+      <div id="dataset-facts"></div>
+    </div>
+    <div class="panel">
+      <div id="dataset-table" class="table-wrap"></div>
+    </div>
   </section>
 
   <section id="tab-datasets" role="tabpanel" hidden>
-    <p>
-      The test sets of <code>str/benchmark@v1</code>, as their dataset cards describe them: source,
-      paper and the terms of the data. Each name links to its card on Hugging Face. The board
-      publishes no images and no labels: the data stays with its authors.
-    </p>
-    <div id="datasets-table" class="table-wrap"></div>
+    <div class="section-head">
+      <div>
+        <h2>The test sets</h2>
+        <p>
+          The test sets of <code>str/benchmark@v1</code>, as their dataset cards describe them: source,
+          paper and the terms of the data. Each name links to its card on Hugging Face. The board
+          publishes no images and no labels: the data stays with its authors.
+        </p>
+      </div>
+    </div>
+    <div id="sets-filters" class="browse" role="search" aria-label="Filter the test sets" hidden>
+      <div class="filter-row">
+        <label class="search">Find a test set <input type="search" id="sets-search" placeholder="Name, title or paper" autocomplete="off"></label>
+        <label id="sets-group-control" hidden>Group <select id="sets-group"></select></label>
+        <label id="sets-license-control" hidden>License <select id="sets-license"></select></label>
+        <label id="sets-commercial-control" hidden>Commercial use <select id="sets-commercial"></select></label>
+        <label id="sets-size-control" hidden>Samples <select id="sets-size"></select></label>
+        <label>Sort by
+          <select id="sets-order">
+            <option value="">Order of the board</option>
+            <option value="most">Most samples</option>
+            <option value="fewest">Fewest samples</option>
+            <option value="newest">Newest</option>
+            <option value="name">Name</option>
+          </select>
+        </label>
+      </div>
+      <p class="filter-state"><span id="sets-count" role="status"></span><button type="button" id="sets-reset" class="reset" hidden>Clear filters</button></p>
+    </div>
+    <div id="datasets-table" class="datasets"></div>
   </section>
 
   <section id="tab-analysis" role="tabpanel" hidden>
-    <div class="controls">
-      <label>X axis <select id="x-axis"></select></label>
-      <label>Y axis <select id="y-axis"><option>Average</option></select></label>
+    <div class="section-head">
+      <div>
+        <h2>Score against cost</h2>
+        <p class="hint" id="plot-hint"></p>
+      </div>
+      <div class="controls">
+        <label>X axis <select id="x-axis"></select></label>
+        <label>Y axis <select id="y-axis"><option>Average</option></select></label>
+      </div>
     </div>
-    <div id="plot"></div>
+    <div class="panel">
+      <div id="plot"></div>
+    </div>
   </section>
 
   <section id="tab-samples" role="tabpanel" hidden>
     <p id="samples-none">This edition has no per-sample views, or they could not be loaded.</p>
     <div id="samples-body" hidden>
-      <p>
-        Every prediction of the ranked models, scored again against the labels of our local
-        copies of the test sets. Only counts and the published predictions are shown: no label
-        and no image. A reading is right when it equals the label after the normalization of the
-        protocol (lowercase, letters and digits).
-      </p>
-      <div class="controls">
-        <label>Test set <select id="samples-dataset"></select></label>
+      <div class="section-head">
+        <div>
+          <h2>Sample by sample</h2>
+          <p>
+            Every prediction of the ranked models, scored again against the labels of our local
+            copies of the test sets. Only counts and the published predictions are shown: no label
+            and no image. A reading is right when it equals the label after the normalization of the
+            protocol (lowercase, letters and digits).
+          </p>
+        </div>
+        <div class="controls">
+          <label>Test set <select id="samples-dataset"></select></label>
+        </div>
       </div>
-      <h3>How many models read each sample</h3>
-      <div id="samples-read-by" class="table-wrap"></div>
-      <h3>Samples that no model reads right</h3>
-      <p>
-        At most 20 per test set, by sample id. Samples read right by some models are not listed
-        with their readings, since a right reading among them would give the label away.
-      </p>
-      <div id="samples-hardest" class="table-wrap"></div>
-      <div class="controls">
-        <label>Sample <select id="samples-sample"></select></label>
+      <div class="panel">
+        <h3>How many models read each sample</h3>
+        <dl id="samples-summary" class="stats"></dl>
+        <div id="samples-distribution"></div>
+        <details class="more compact">
+          <summary>Show the numbers as a table</summary>
+          <div id="samples-read-by" class="table-wrap"></div>
+        </details>
       </div>
-      <div id="samples-sample-table" class="table-wrap"></div>
-      <h3>Errors by type, over all test sets</h3>
-      <p>
-        From the normalized texts: nothing read; one character wrong (edit distance 1); more
-        than one character wrong with fewer or more characters than the label; other.
-      </p>
-      <div id="samples-errors" class="table-wrap"></div>
+      <div class="panel">
+        <h3>Errors by type, over all test sets</h3>
+        <p>
+          From the normalized texts: nothing read; one character wrong (edit distance 1); more
+          than one character wrong with fewer or more characters than the label; other.
+        </p>
+        <div id="samples-errors" class="table-wrap"></div>
+      </div>
+      <div class="panel">
+        <h3>Samples that no model reads right</h3>
+        <p>
+          At most 20 per test set, by sample id. Samples read right by some models are not listed
+          with their readings, since a right reading among them would give the label away.
+        </p>
+        <div class="split">
+          <div>
+            <div id="samples-hardest" class="table-wrap"></div>
+          </div>
+          <div>
+            <div class="controls">
+              <label>Sample <select id="samples-sample"></select></label>
+            </div>
+            <div id="samples-sample-table" class="table-wrap"></div>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
   <section id="tab-about" role="tabpanel" hidden>
-    <h2>How the board is made</h2>
-    <ol>
+    <div class="section-head">
+      <div>
+        <h2>How the board is made</h2>
+        <p>The rules behind every number on this page.</p>
+      </div>
+    </div>
+    <ol class="steps">
       <li><strong>Protocol.</strong> <code>str/benchmark@v1</code>: word accuracy after lowercasing
         and keeping only <code>a-z0-9</code>, and 1 - NED on the same strings. Images are fed as
         stored and resized by each model.</li>
@@ -133,12 +241,14 @@
         (<code>2026.1</code>, ...) is a tag: it fixes the models, the runs and the predictions, and
         it is what should be cited.</li>
     </ol>
-    <h2>Request a model</h2>
-    <p>
-      Open a <a href="https://github.com/tysirai/tysirai/issues/new?template=request-model.yml" target="_blank" rel="noopener">model request</a>
-      on GitHub. We port the model, check it against the original code, publish it in the
-      organization and evaluate it; there are no self-reported results.
-    </p>
+    <div class="cta">
+      <h2>Request a model</h2>
+      <p>
+        We port the model, check it against the original code, publish it in the
+        organization and evaluate it; there are no self-reported results.
+      </p>
+      <p><a class="button" href="https://github.com/tysirai/tysirai/issues/new?template=request-model.yml" target="_blank" rel="noopener">Open a request on GitHub</a></p>
+    </div>
   </section>
 </main>
 <script src="config.js"></script>

@@ -105,6 +105,18 @@ const c = B.confusionTable(samples, "test", "lab/m1@v1");
 assert.deepStrictEqual(c.headers, ["Label", "a", "b", "c", "d", "No answer"]);
 assert.deepStrictEqual(c.rows[3].map((x) => x.text), ["d", "1", "0", "0", "0", "1"]);
 assert.deepStrictEqual(B.confusionTable(samples, "test", "lab/none@v1").rows, []);
+// the same counts as a chart: none, one or both models right, and where the middle sample is
+const spread = B.distribution(samples, "test");
+assert.deepStrictEqual(spread.bars.map((b) => [b.right, b.count]), [[0, 2], [1, 1], [2, 0]]);
+assert.deepStrictEqual(spread.facts.map((f) => f.value), ["0.00%", "66.67%", "0 of 2"]);
+// the share of samples as a bar, the largest full; the errors and the confusion as shades of a row
+const shares = B.readByTable(samples, "test").rows.map((x) => x[2].bar.at);
+assert.strictEqual(Math.max(...shares), 1);
+assert.deepStrictEqual(e.rows[0].slice(3).map((x) => x.heat), [0, 1]);
+const m0 = { "lab/m0@v1": samples.errors["lab/m0@v1"] };  // errors of one type: no shade
+const alone = B.errorsTable({ ...samples, errors: m0 }, rows);
+assert.deepStrictEqual(alone.rows[0].slice(3).map((x) => x.heat), [undefined, undefined]);
+assert.deepStrictEqual(c.rows[3].slice(1).map((x) => x.heat), [0.5, 0, 0, 0, 0.5]);
 console.log("ok");
 """
 

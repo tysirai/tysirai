@@ -4,8 +4,35 @@
 body { font-size: 15px; line-height: 1.5; }
 
 main { max-width: 1400px; margin: 0 auto; padding: 16px 24px 48px; }
-h1 { margin: 8px 0; display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+/* Text that is less strong than the body text and still easy to read */
+:root { --quiet: color-mix(in srgb, var(--muted) 60%, var(--fg)); }
+
+/* The top of a page: the name of the project, the title, a short text and the numbers of the board */
+.hero { padding: 0 24px 20px; border: 1px solid var(--line); border-radius: 16px; background: linear-gradient(170deg, color-mix(in srgb, var(--accent) 11%, var(--bg)), var(--bg) 65%); }
+.hero nav { min-height: 0; padding: 12px 0; margin-bottom: 16px; border-bottom: 1px solid var(--line); gap: 8px 16px; }
+.hero nav .brand { font-size: 18px; }
+.hero nav a { color: var(--quiet); font-size: 14px; }
+.hero nav a.brand { color: var(--fg); font-size: 18px; }
+h1 { margin: 0 0 6px; font-size: clamp(25px, 4.5vw, 40px); line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance; }
+.stats { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 0; }
+@media (min-width: 960px) {  /* the numbers beside the title, so the table comes sooner */
+  .hero { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 32px; }
+  .hero nav { grid-column: 1 / -1; }
+  .hero > :not(nav, .stats) { grid-column: 1; }
+  .hero .stats { grid-column: 2; grid-row: 2 / span 3; align-self: center; margin: 0; }
+}
+.stats div { min-width: 132px; padding: 10px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.stats dt { color: var(--quiet); font-size: 13px; }
+.stats dd { margin: 0; font-size: 26px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.stats small { display: block; color: var(--quiet); font-size: 13px; font-weight: 400; overflow-wrap: anywhere; }
+.stats:empty { display: none; }
 h2 { font-size: 20px; margin: 24px 0 8px; }
+p, ol, details { max-width: 90ch; }  /* a line of text that the eye can follow */
+.intro { margin: 6px 0; max-width: 68ch; font-size: 17px; line-height: 1.55; text-wrap: pretty; }
+.more { margin: 8px 0; padding: 0; border: none; background: none; color: var(--quiet); font-size: 14px; }
+.more summary { cursor: pointer; width: fit-content; padding: 0; font-weight: normal; }
+.more summary:hover { color: var(--fg); }
+.more > p { margin: 8px 0; }
 code { font-size: 0.92em; }
 
 .controls {
@@ -15,8 +42,28 @@ code { font-size: 0.92em; }
   align-items: center;
   margin: 12px 0;
 }
-.controls #caption, #status { color: var(--muted); }
+.controls #caption { flex: 1 1 320px; max-width: 80ch; font-weight: 600; }
+#status { color: var(--quiet); }
 label { display: inline; font-size: inherit; color: inherit; }
+/* The filters, which hold for every tab: the common ones, then the others in a part that opens */
+.filters { margin: 16px 0; padding: 14px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); }
+.filter-row { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: end; }
+.filter-row label { display: grid; gap: 4px; max-width: 100%; color: var(--quiet); font-size: 13px; font-weight: 600; }
+.filter-row :is(select, input[type="search"]) { min-width: 140px; height: 38px; margin: 0; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; font-weight: 400; }
+.filter-row :is(select, input):focus-visible, .reset:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.filter-row label.search { flex: 1 1 220px; max-width: 360px; }
+.filter-row label.check { display: flex; align-items: center; gap: 8px; height: 38px; color: var(--fg); cursor: pointer; }
+.filter-row label.check input { width: 16px; height: 16px; accent-color: var(--accent); }
+#more-filters { max-width: none; margin: 10px 0 0; padding: 0; border: none; background: none; }
+#more-filters summary { width: fit-content; padding: 2px 0; color: var(--accent); font-size: 14px; font-weight: 600; cursor: pointer; }
+#more-filters .filter-row { margin-top: 10px; }
+.filter-state { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; max-width: none; margin: 8px 0 0; font-size: 14px; font-weight: 600; }
+.filter-state:not(:has(> :not([hidden]):not(:empty))) { margin: 0; }
+.reset { padding: 3px 12px; border: 1px solid var(--accent); border-radius: 99px; background: var(--bg); color: var(--accent); font: inherit; font-size: 13px; cursor: pointer; }
+.empty { padding: 24px 10px; color: var(--quiet); }
+.reading { margin: 0 0 12px; }
+.reading p { max-width: 80ch; color: var(--fg); }
+.reading:has(p:empty) { display: none; }
 [hidden] { display: none !important; }  /* a display rule on a label must not show a hidden control */
 select { padding: 2px 6px; margin-left: 6px; }
 
@@ -26,14 +73,28 @@ select { padding: 2px 6px; margin-left: 6px; }
   background: none;
   border: none;
   border-bottom: 2px solid transparent;
-  color: var(--muted);
-  padding: 8px 14px;
+  color: var(--quiet);
+  padding: 10px 14px;
   cursor: pointer;
 }
-.tabs button[aria-selected="true"] { color: var(--fg); border-bottom-color: var(--accent); }
+.tabs button:hover { color: var(--fg); }
+.tabs button[aria-selected="true"] { color: var(--fg); font-weight: 600; border-bottom-color: var(--accent); }
 
-.table-wrap { overflow-x: auto; }
-table { font-size: inherit; font-variant-numeric: tabular-nums; }
+/* A shadow at the side where a table goes on: the first two backgrounds move with the table and
+   cover the shadows, which stay at the edges. */
+.table-wrap {
+  overflow-x: auto;
+  width: fit-content;
+  max-width: 100%;
+  background:
+    linear-gradient(to right, var(--bg) 60%, transparent) left / 48px 100% no-repeat local,
+    linear-gradient(to left, var(--bg) 60%, transparent) right / 48px 100% no-repeat local,
+    linear-gradient(to right, var(--edge), transparent) left / 14px 100% no-repeat scroll,
+    linear-gradient(to left, var(--edge), transparent) right / 14px 100% no-repeat scroll;
+}
+:root { --edge: color-mix(in srgb, var(--fg) 22%, transparent); }
+/* a small table stays small: its numbers are then close to their names */
+table { width: auto; border-collapse: separate; border-spacing: 0; font-size: inherit; font-variant-numeric: tabular-nums; }
 th, td { padding: 6px 10px; white-space: nowrap; }
 th { background: var(--card); position: sticky; top: 0; padding: 0; }
 th button.sort {
@@ -50,13 +111,215 @@ th button.sort {
 th button.sort:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 th[aria-sort="descending"] button.sort::after { content: " \2193"; }
 th[aria-sort="ascending"] button.sort::after { content: " \2191"; }
-td.num { text-align: right; }
+.num { text-align: right; }
+tbody tr:hover td { background: var(--card); }
+.name { position: sticky; left: 0; z-index: 1; }
+thead th { z-index: 2; }  /* over the names that scroll below it */
+thead th.name { z-index: 3; }
+td.name { background: var(--bg); }
+.score { font-weight: 700; }
+/* the groups of the rank: a line before each, and the first one, the models that lead, marked */
+.next-group td { border-top: 1px solid color-mix(in srgb, var(--muted) 35%, var(--bg)); }
+.leaders td:first-child { box-shadow: inset 3px 0 var(--accent); }
+.leaders td.score { color: var(--accent); }
+/* A score as a bar from zero: full up to the low end of its interval, lighter up to the high end.
+   The first group has the strong color. */
+.bar { --fill: color-mix(in srgb, var(--accent) 50%, var(--bg)); position: relative; display: inline-block; width: 110px; height: 10px; margin-right: 10px; vertical-align: middle; border-radius: 3px; background: var(--code); overflow: hidden; }
+:is(.leaders, .leads) .bar { --fill: var(--accent); }
+.bar span { position: absolute; top: 0; bottom: 0; left: 0; }
+.bar-low { background: var(--fill); }
+.bar-high { background: color-mix(in srgb, var(--fill) 45%, var(--bg)); }
+.bar .bar-at { left: auto; width: 2px; margin-left: -1px; background: var(--fg); }
 
-#plot svg, #curves-plot svg { width: 100%; max-width: 980px; height: auto; }
+/* The types of the models. The three colors are the accent of the shared style, turned
+   to another hue; they differ for color-blind readers, on the light and the dark background, and a type always has its name too. */
+:root {
+  --specialized: oklch(from var(--accent) calc(l + 0.03) calc(c * 1.14) calc(h + 4));
+  --vlm: oklch(from var(--accent) calc(l + 0.148) calc(c * 1.1) calc(h + 138));
+  --foundation: oklch(from var(--accent) calc(l + 0.129) calc(c * 0.64) calc(h + 276));
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --specialized: oklch(from var(--accent) calc(l - 0.058) calc(c * 1.21) calc(h + 4));
+    --vlm: oklch(from var(--accent) calc(l - 0.056) calc(c * 1.22) calc(h + 138));
+    --foundation: oklch(from var(--accent) calc(l - 0.067) calc(c * 0.82) calc(h + 273));
+  }
+}
+.type-specialized { --type: var(--specialized); }
+.type-vlm { --type: var(--vlm); }
+.type-foundation { --type: var(--foundation); }
+.type-other { --type: var(--muted); }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 1px 9px 1px 7px; border-radius: 99px; font-size: 13px; background: color-mix(in srgb, var(--type) 12%, var(--bg)); }
+.chip::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--type); }
+.type-key { display: flex; flex-wrap: wrap; gap: 8px; margin: 4px 0; }
+
+/* The switch between the table and the cards */
+.views { display: inline-flex; padding: 3px; border-radius: var(--radius); background: var(--code); }
+.views label { padding: 4px 14px; border-radius: 6px; color: var(--muted); cursor: pointer; }
+.views label:has(:checked) { background: var(--bg); color: var(--fg); font-weight: 600; box-shadow: 0 1px 3px color-mix(in srgb, var(--fg) 18%, transparent); }
+.views label:has(:focus-visible) { outline: 2px solid var(--accent); }
+.views input { position: absolute; opacity: 0; pointer-events: none; }
+
+/* The cards of the models */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 290px), 1fr)); gap: 16px; align-items: start; }
+.model-card { position: relative; padding: 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg); overflow: hidden; }
+/* The link of the title covers its card, and the links and the details in the card stay over it. The
+ * line at the top, in the color of the card, shows while the card is pointed at, or reached with the keyboard */
+.model-card :is(h3, h4) a::after, .sets .set-card :is(h3, h4) a::after { content: ""; position: absolute; inset: 0; border-radius: 10px; }
+.model-card :is(h3, h4) a:focus-visible, .sets .set-card :is(h3, h4) a:focus-visible { outline: none; }
+.model-card :is(h3, h4) a:focus-visible::after, .sets .set-card :is(h3, h4) a:focus-visible::after { outline: 2px solid var(--accent); outline-offset: -2px; }
+.model-card :is(dd a, summary), .sets .set-card :is(dd a, summary) { position: relative; z-index: 1; }
+.model-card::before, .sets .set-card::before { content: ""; position: absolute; top: 0; left: 0; right: 0; height: 3px; background: var(--type, var(--accent)); transform: scaleX(0); transform-origin: left; }
+.model-card:hover::before, .sets .set-card:hover::before, .model-card:has(a:focus-visible)::before, .sets .set-card:has(a:focus-visible)::before { transform: scaleX(1); }
+.model-card:hover, .sets .set-card:hover { border-color: color-mix(in srgb, var(--type, var(--accent)) 45%, var(--line)); }
+.model-card h3 { margin: 0 0 8px; font-size: 16px; line-height: 1.3; overflow-wrap: anywhere; }
+.card-rank { float: right; margin: -16px -16px 4px 10px; padding: 4px 12px; border-bottom-left-radius: 10px; font-weight: 700; background: var(--code); }
+.leads .card-rank { background: var(--accent); color: var(--accent-fg); }
+.card-score { display: flex; align-items: baseline; gap: 8px; margin: 14px 0 8px; color: var(--quiet); font-size: 14px; }
+.card-score strong { font-size: 28px; line-height: 1.1; color: var(--fg); font-variant-numeric: tabular-nums; }
+.model-card .bar { display: block; width: 100%; margin: 0 0 8px; }
+.card-note { margin: 0; color: var(--quiet); font-size: 13px; }
+.facts { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 8px 12px; margin: 12px 0 0; }
+.facts dt { color: var(--quiet); font-size: 13px; }
+.facts dd { margin: 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.model-card details { margin: 12px 0 0; border: none; background: none; font-size: 14px; }
+.model-card summary { padding: 0; font-weight: normal; color: var(--muted); }
+.model-card details .facts { grid-template-columns: 1fr; margin: 8px 0 0; }
+
+/* An empty table while the results are on their way */
+.table-wrap[aria-busy="true"]:empty { width: 100%; height: 320px; border-radius: var(--radius); background: var(--card); }
+
+@media (prefers-reduced-motion: no-preference) {
+  [role="tabpanel"] { animation: rise 0.25s ease-out; }
+  .cards:not([data-sorted]) .model-card { animation: rise 0.35s ease-out backwards; animation-delay: calc(var(--row) * 30ms); }
+  .model-card, .sets .set-card { transition: transform 0.15s, box-shadow 0.15s, border-color 0.15s; }
+  .model-card::before, .sets .set-card::before { transition: transform 0.2s ease-out; }
+  .model-card:hover, .sets .set-card:hover { transform: translateY(-3px); box-shadow: 0 6px 18px color-mix(in srgb, var(--fg) 14%, transparent); }
+  .table-wrap:not([data-sorted]) .bar span, .cards:not([data-sorted]) .bar span { animation: fill 0.6s ease-out backwards; animation-delay: calc(var(--row) * 20ms); }
+  .views label, .tabs button, tbody td { transition: background-color 0.15s, color 0.15s, border-color 0.15s; }
+  #plot .dot { transition: r 0.15s; }
+  .table-wrap[aria-busy="true"]:empty { background: linear-gradient(100deg, var(--card) 40%, var(--code) 50%, var(--card) 60%) 0 0 / 200% 100%; animation: shimmer 1.2s linear infinite; }
+}
+@keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+@keyframes fill { from { clip-path: inset(0 100% 0 0); } to { clip-path: inset(0); } }
+@keyframes shimmer { from { background-position: 200% 0; } to { background-position: 0 0; } }
+
+/* The top of a tab: what it shows, and what can be chosen in it */
+.section-head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px 32px; margin: 20px 0 16px; }
+.section-head > div:first-child { flex: 1 1 420px; max-width: 78ch; }
+.section-head h2 { margin: 0; font-size: 24px; line-height: 1.25; }
+.section-head p { max-width: none; margin: 4px 0 0; color: var(--quiet); }
+.section-head .controls { margin: 0; }
+
+/* The sections of the tabs, each in a panel */
+.panel, #groups-body, #curves-body { margin: 0 0 16px; padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--bg); }
+.panel > :first-child, #groups-body > :first-child, #curves-body > :first-child { margin-top: 0; }
+.panel > :last-child { margin-bottom: 0; }
+.panel .controls { margin-top: 0; }
+/* :where, so that the title of a card keeps its own style */
+:where([role="tabpanel"]) h2, :where([role="tabpanel"]) h3 { margin: 0 0 8px; letter-spacing: -0.01em; }
+:where([role="tabpanel"]) h3 { font-size: 16px; }
+.hint { margin: 0 0 8px; color: var(--quiet); font-size: 14px; }
+.controls label:has(select) { font-weight: 600; font-size: 14px; color: var(--quiet); }
+.controls select { height: 36px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); color: var(--fg); font: inherit; font-weight: 400; }
+
+/* The test sets: what a card says, above the table of the one chosen and as a card of each */
+.browse { margin: 0 0 18px; }
+.browse select { max-width: 240px; }  /* a license can be a whole sentence */
+.set-card { min-width: 0; }
+.set-card :is(h3, h4) { margin: 0; font-size: 18px; }
+.set-title { margin: 2px 0 0; color: var(--quiet); font-size: 14px; }
+.panel:has(> #dataset-facts:empty) { display: none; }  /* an edition without dataset details */
+#dataset-facts .facts { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.set-group + .set-group { margin-top: 24px; }
+.sets { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 14px; }
+.sets .set-card { position: relative; padding: 16px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.sets .set-card h4 { font-size: 17px; overflow-wrap: anywhere; }
+.set-card .facts > :last-child { grid-column: 1 / -1; }  /* the paper, a whole sentence */
+
+/* The tables of a panel fill it */
+.panel .table-wrap, #groups-body .table-wrap, #curves-body .table-wrap { width: 100%; }
+.panel table, #groups-body table, #curves-body table { width: 100%; }
+.panel th:has(+ th.name), .panel td:has(+ td.name) { width: 1%; }  /* the room goes to the names */
+.panel > .table-wrap :is(th, td).name { width: 40%; }
+tbody td.heat, tbody tr:hover td.heat { background: color-mix(in srgb, var(--accent) calc(var(--heat) * 35%), var(--bg)); }  /* a share, behind its number */
+
+/* Samples: parts side by side, and the chart of the samples */
+#samples-none { max-width: none; margin: 20px 0; padding: 40px 18px; border: 1px dashed var(--line); border-radius: 12px; color: var(--quiet); text-align: center; }
+.split { display: flex; flex-wrap: wrap; gap: 0 16px; align-items: flex-start; }
+.split > div { flex: 1 1 auto; max-width: 100%; }  /* side by side when both tables fit */
+.split > .panel > .table-wrap :is(th, td).name { width: auto; }  /* a share would make the table ask for more room */
+.split p, .split h3 { width: 0; min-width: 100%; }
+#samples-hardest, #samples-sample-table { max-height: 440px; overflow-y: auto; }
+.compact td { padding-top: 2px; padding-bottom: 2px; }
+.compact .bar { height: 8px; }
+
+/* About: a card per step, numbered, and the way to ask for a model */
+.steps { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr)); gap: 14px; max-width: none; margin: 0 0 24px; padding: 0; list-style: none; counter-reset: step; }
+.steps li { padding: 16px 18px; border: 1px solid var(--line); border-radius: 12px; background: var(--card); overflow-wrap: anywhere; counter-increment: step; }
+.steps li::before { content: counter(step); display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-bottom: 8px; border-radius: 50%; background: var(--accent); color: var(--accent-fg); font-size: 14px; font-weight: 700; }
+.steps li > strong:first-child { display: block; font-size: 16px; }
+.cta { padding: 20px 24px; border: 1px solid var(--line); border-radius: 12px; background: linear-gradient(170deg, color-mix(in srgb, var(--accent) 11%, var(--bg)), var(--bg) 70%); }
+.cta p:last-child { margin: 12px 0 0; }
+.cta a.button { display: inline-block; padding: 6px 16px; border-radius: 99px; background: var(--accent); color: var(--accent-fg); font-weight: 600; text-decoration: none; }
+
+[data-mark] { color: var(--muted); font-size: 14px; }
+
+@media (max-width: 600px) {
+  .panel, #groups-body, #curves-body { padding: 12px; }
+  .cta { padding: 16px; }
+  .section-head { margin: 12px 0; }
+  .section-head h2 { font-size: 20px; }
+  .compact .bar { width: 64px; }
+  td:not(.compact td) > .bar { display: none; }  /* the score stays in view next to the name; the cards have the bar */
+  main { padding: 12px 16px 40px; }
+  .hero { padding: 0 12px 10px; }
+  .hero nav { padding: 6px 0; margin-bottom: 8px; }
+  h1 { font-size: 21px; }
+  .intro { margin: 4px 0; font-size: 14px; line-height: 1.45; }
+  .more { margin: 4px 0; font-size: 13px; }
+  .stats { display: grid; grid-template-columns: auto auto minmax(0, 1fr); gap: 6px; margin-top: 8px; }
+  .stats div { min-width: 0; padding: 4px 10px; border-radius: 8px; }
+  .stats dt { font-size: 12px; }
+  .stats dd { font-size: 17px; }
+  .stats small { overflow: hidden; font-size: 11px; white-space: nowrap; text-overflow: ellipsis; }
+  .filters { margin: 10px 0; padding: 10px; }
+  .filter-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .filter-row label:not(.check) { gap: 2px; font-size: 12px; }
+  .filter-row :is(select, input[type="search"]) { width: 100%; min-width: 0; height: 34px; padding: 4px 8px; }
+  .filter-row label.search { grid-column: 1 / -1; max-width: none; }
+  .filter-row label.search { font-size: 0; }  /* the text in the box says what it is for */
+  .filter-row label.search input { font-size: 14px; }
+  .filter-row label.check { grid-column: 1 / -1; }
+  #more-filters { margin-top: 6px; }
+  .tabs { margin-top: 8px; }
+  .controls { gap: 8px 12px; margin: 8px 0; }
+  .controls #caption { flex-basis: 100%; font-size: 13px; font-weight: 400; }
+  .tabs { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .tabs button { flex: none; padding: 10px 12px; }
+  th button.sort, td { padding-left: 8px; padding-right: 8px; }
+  th.score { white-space: normal; max-width: 84px; }  /* a long title must not push the score away */
+  td.name { min-width: 36vw; max-width: 36vw; white-space: normal; overflow-wrap: anywhere; }
+}
+
+#plot svg, #curves-plot svg, #samples-distribution svg { display: block; width: 100%; height: auto; }
+#samples-distribution .grid { stroke: var(--line); }
+#samples-distribution .tick { fill: var(--muted); font-size: 12px; }
+#samples-distribution .value { fill: var(--fg); font-size: 12px; font-weight: 600; }
+#samples-distribution .axis { fill: var(--fg); font-size: 13px; }
+#samples-distribution .column { fill: var(--accent); }
+#samples-distribution .hit { fill: transparent; }
+#samples-distribution .hit:hover { fill: color-mix(in srgb, var(--accent) 12%, transparent); }
+#samples-summary { margin: 0 0 12px; }
+#samples-summary .note { color: var(--quiet); font-size: 13px; font-weight: 400; }
 #plot .grid, #curves-plot .grid { stroke: var(--line); }
 #plot .tick, #plot .label, #curves-plot .tick { fill: var(--muted); font-size: 11px; }
 #plot .axis, #curves-plot .axis { fill: var(--fg); font-size: 13px; }
-#plot .dot { fill: var(--accent); fill-opacity: 0.85; }
+#plot .dot { fill: var(--type); fill-opacity: 0.9; stroke: var(--bg); stroke-width: 1.5; }
+#plot .label { paint-order: stroke; stroke: var(--bg); stroke-width: 3px; pointer-events: none; }
+#plot .label-hidden { visibility: hidden; }
+#plot .dot:hover { fill-opacity: 1; r: 8px; }
+#plot .dot:hover + .label { visibility: visible; fill: var(--fg); font-weight: 600; font-size: 13px; }
 th:has(a.card-link) button.sort { width: auto; padding-right: 2px; }
 th a.card-link { padding-right: 10px; font-weight: normal; text-decoration: none; }
 #dataset-card { align-self: center; }

@@ -90,7 +90,7 @@ assert.deepStrictEqual(t2.rows[1][4], { text: "68.12 to 71.88", value: 68.12 });
 const none = B.table(board2, [row(1, "tysirai/A-STR", 1, 1, { rank_group: 1, ci: null })], false);
 assert.strictEqual(none.headers[4], "95% CI");
 assert.strictEqual(none.rows[0][4].text, "no error seen");
-assert.ok(B.summary(board2, rows2, "live").endsWith("first row of the group (paired bootstrap)."));
+assert.match(B.summary(board2, rows2, "live"), /of the group \(paired bootstrap\): a line/);
 assert.ok(B.ASCENDING.includes("Group"));
 
 const typed = [
@@ -121,8 +121,8 @@ assert.deepStrictEqual(B.filterRows(trainedOn, B.ALL, B.ALL, "real").map((r) => 
 assert.deepStrictEqual(B.filterRows(trainedOn, B.ALL, B.ALL, "unknown").map((r) => r.rank), [2]);
 assert.strictEqual(B.filterRows(trainedOn, B.ALL).length, 3);
 const tt = B.table(board, typed, false);
-assert.deepStrictEqual(tt.headers.slice(0, 4), ["Rank", "Model", "Type", "Average"]);
-assert.strictEqual(tt.rows[1][2].text, "VLM");
+assert.deepStrictEqual(tt.headers.slice(0, 4), ["Rank", "Model", "Average", "Type"]);
+assert.strictEqual(tt.rows[1][3].text, "VLM");
 
 const made = { tysirai: ["0.1.8"], torch: ["2.9.1"], device: ["cuda"], precision: ["float32"],
   commit: ["c7693ae1234"] };

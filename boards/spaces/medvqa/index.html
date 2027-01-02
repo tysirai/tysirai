@@ -10,27 +10,56 @@
 </head>
 <body>
 <main>
-  <h1><img src="logo.svg" alt="TysirAI" width="32" height="32">Medical VQA Leaderboard</h1>
-  <p>
-    Vision-language models answering questions on medical images, evaluated by
-    <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a>
-    on two boards, chosen with the Board selector: <code>medvqa/vqa-rad@v1</code> (the official
-    test split of VQA-RAD) and <code>medvqa/slake@v1</code> (the English test questions of
-    SLAKE), both ranked by exact match. Every row is a published model at a pinned version, run
-    by us from its model card; every number comes from the published results and predictions of
-    the board
-    (<a href="https://huggingface.co/datasets/tysirai/Medical-VQA-RAD-Leaderboard-results" target="_blank" rel="noopener">VQA-RAD</a>,
-    <a href="https://huggingface.co/datasets/tysirai/Medical-VQA-SLAKE-Leaderboard-results" target="_blank" rel="noopener">SLAKE</a>).
-    The models are research models, not medical devices.
+  <header class="hero">
+    <nav aria-label="TysirAI">
+      <a class="brand" href="https://tysirai.com" target="_blank" rel="noopener"><img src="logo.svg" alt="" width="26" height="26">Tysir<span>AI</span></a>
+      <ul>
+        <li><a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">GitHub</a></li>
+        <li><a href="https://github.com/tysirai/tysirai/issues/new?template=request-model.yml" target="_blank" rel="noopener">Request a model</a></li>
+      </ul>
+    </nav>
+    <h1>Medical VQA Leaderboard</h1>
+  <p class="intro">
+    Vision-language models that answer questions on medical images, run by <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a> on two
+    boards: VQA-RAD and SLAKE.
+    Research models, not medical devices.
   </p>
+  <details class="more">
+    <summary>The tests and the published results</summary>
+    <p>
+      Vision-language models answering questions on medical images, evaluated by
+      <a href="https://github.com/tysirai/tysirai" target="_blank" rel="noopener">TysirAI</a>
+      on two boards, chosen with the Board selector: <code>medvqa/vqa-rad@v1</code> (the official
+      test split of VQA-RAD) and <code>medvqa/slake@v1</code> (the English test questions of
+      SLAKE), both ranked by exact match. Every row is a published model at a pinned version, run
+      by us from its model card; every number comes from the published results and predictions of
+      the board
+      (<a href="https://huggingface.co/datasets/tysirai/Medical-VQA-RAD-Leaderboard-results" target="_blank" rel="noopener">VQA-RAD</a>,
+      <a href="https://huggingface.co/datasets/tysirai/Medical-VQA-SLAKE-Leaderboard-results" target="_blank" rel="noopener">SLAKE</a>).
+    </p>
+  </details>
+    <dl id="stats" class="stats"></dl>
+  </header>
 
-  <div class="controls">
-    <label id="board-control" hidden>Board <select id="board"></select></label>
-    <label>Edition <select id="edition"><option value="live">live</option></select></label>
-    <label id="type-control" hidden>Models <select id="type"></select></label>
-    <label id="family-control" hidden>Prediction <select id="family"></select></label>
-    <label id="regime-control" hidden>Trained on <select id="regime"></select></label>
-    <span id="status" role="status"></span>
+  <div class="filters" role="search" aria-label="Filter the models">
+    <div class="filter-row">
+      <label class="search">Search <input type="search" id="search" placeholder="Model name" autocomplete="off"></label>
+      <label id="board-control" hidden>Board <select id="board"></select></label>
+      <label>Edition <select id="edition"><option value="live">live</option></select></label>
+      <label id="type-control" hidden>Models <select id="type"></select></label>
+    </div>
+    <details id="more-filters">
+      <summary>More filters <span id="active-count"></span></summary>
+      <div class="filter-row">
+        <label id="family-control" hidden>Prediction <select id="family"></select></label>
+        <label id="regime-control" hidden>Trained on <select id="regime"></select></label>
+        <label id="license-control" hidden>License <select id="license"></select></label>
+        <label id="params-control" hidden>Parameters <select id="params"></select></label>
+        <label id="since-control" hidden>Published <select id="since"></select></label>
+        <label id="leaders-control" class="check" hidden><input type="checkbox" id="leaders"> Only the first group</label>
+      </div>
+    </details>
+    <p class="filter-state"><span id="count" role="status"></span><button type="button" id="reset" class="reset" hidden>Clear filters</button><span id="status" role="status"></span></p>
   </div>
 
   <div role="tablist" class="tabs">
@@ -45,70 +74,149 @@
   <section id="tab-board" role="tabpanel">
     <div class="controls">
       <span id="caption"></span>
+      <span class="views" role="radiogroup" aria-label="View">
+        <label><input type="radio" name="view" value="table" checked> Table</label>
+        <label><input type="radio" name="view" value="cards"> Cards</label>
+      </span>
       <label hidden><input type="checkbox" id="every"> Show every test set</label>
     </div>
+    <details class="more reading">
+      <summary>How to read this table</summary>
+      <p id="reading"></p>
+    </details>
     <div id="board-table" class="table-wrap"></div>
-    <p>&dagger; The training data of the model may include images of the test set (see About).
+    <div id="board-cards" class="cards" hidden></div>
+    <p data-mark="&dagger;">&dagger; The training data of the model may include images of the test set (see About).
       Such a row is shown without a rank in the snapshots built since this rule.</p>
   </section>
 
   <section id="tab-dataset" role="tabpanel" hidden>
-    <div class="controls">
-      <label>Test set <select id="dataset"></select></label>
-      <a id="dataset-card" target="_blank" rel="noopener" hidden>Dataset card</a>
+    <div class="section-head">
+      <div>
+        <h2>Results per test set</h2>
+        <p>Pick a test set to see what it holds, its terms and the score of each model on it.</p>
+      </div>
+      <div class="controls">
+        <label>Test set <select id="dataset"></select></label>
+        <a id="dataset-card" target="_blank" rel="noopener" hidden>Dataset card</a>
+      </div>
     </div>
-    <div id="dataset-table" class="table-wrap"></div>
+    <div class="panel">
+      <div id="dataset-facts"></div>
+    </div>
+    <div class="panel">
+      <div id="dataset-table" class="table-wrap"></div>
+    </div>
   </section>
 
   <section id="tab-datasets" role="tabpanel" hidden>
-    <p>
-      The test set of the selected board, as its dataset card describes it: source, paper and
-      the terms of the data. The name links to its card in the TysirAI catalog.
-    </p>
-    <div id="datasets-table" class="table-wrap"></div>
+    <div class="section-head">
+      <div>
+        <h2>The test sets</h2>
+        <p>
+          The test set of the selected board, as its dataset card describes it: source, paper and
+          the terms of the data. The name links to its card in the TysirAI catalog.
+        </p>
+      </div>
+    </div>
+    <div id="sets-filters" class="browse" role="search" aria-label="Filter the test sets" hidden>
+      <div class="filter-row">
+        <label class="search">Find a test set <input type="search" id="sets-search" placeholder="Name, title or paper" autocomplete="off"></label>
+        <label id="sets-group-control" hidden>Group <select id="sets-group"></select></label>
+        <label id="sets-license-control" hidden>License <select id="sets-license"></select></label>
+        <label id="sets-commercial-control" hidden>Commercial use <select id="sets-commercial"></select></label>
+        <label id="sets-size-control" hidden>Samples <select id="sets-size"></select></label>
+        <label>Sort by
+          <select id="sets-order">
+            <option value="">Order of the board</option>
+            <option value="most">Most samples</option>
+            <option value="fewest">Fewest samples</option>
+            <option value="newest">Newest</option>
+            <option value="name">Name</option>
+          </select>
+        </label>
+      </div>
+      <p class="filter-state"><span id="sets-count" role="status"></span><button type="button" id="sets-reset" class="reset" hidden>Clear filters</button></p>
+    </div>
+    <div id="datasets-table" class="datasets"></div>
   </section>
 
   <section id="tab-analysis" role="tabpanel" hidden>
-    <div class="controls">
-      <label>X axis <select id="x-axis"></select></label>
-      <label>Y axis <select id="y-axis"></select></label>
+    <div class="section-head">
+      <div>
+        <h2>Score against cost</h2>
+        <p class="hint" id="plot-hint"></p>
+      </div>
+      <div class="controls">
+        <label>X axis <select id="x-axis"></select></label>
+        <label>Y axis <select id="y-axis"></select></label>
+      </div>
     </div>
-    <div id="plot"></div>
+    <div class="panel">
+      <div id="plot"></div>
+    </div>
   </section>
 
   <section id="tab-samples" role="tabpanel" hidden>
     <p id="samples-none">This edition has no per-sample views, or they could not be loaded.</p>
     <div id="samples-body" hidden>
-      <p>
-        Every prediction of the ranked models, scored against the labels of the run records.
-        Only counts and the published predictions are shown: no label and no image. An answer is right when it equals
-        the label after the normalization of the protocol.
-      </p>
-      <div class="controls">
-        <label>Test set <select id="samples-dataset"></select></label>
+      <div class="section-head">
+        <div>
+          <h2>Sample by sample</h2>
+          <p>
+            Every prediction of the ranked models, scored against the labels of the run records.
+            Only counts and the published predictions are shown: no label and no image. An answer is right when it equals
+            the label after the normalization of the protocol.
+          </p>
+        </div>
+        <div class="controls">
+          <label>Test set <select id="samples-dataset"></select></label>
+        </div>
       </div>
-      <h3>How many models answer each sample right</h3>
-      <div id="samples-read-by" class="table-wrap"></div>
-      <h3>Samples that no model answers right</h3>
-      <p>
-        At most 50 per test set, by sample id. A sample is listed only when its answers cannot
-        give the label away: no model is right, and the question is
-        open. Closed questions (yes or no) are never listed.
-      </p>
-      <div id="samples-hardest" class="table-wrap"></div>
-      <div class="controls">
-        <label>Sample <select id="samples-sample"></select></label>
+      <div class="panel">
+        <h3>How many models answer each sample right</h3>
+        <dl id="samples-summary" class="stats"></dl>
+        <div id="samples-distribution"></div>
+        <details class="more compact">
+          <summary>Show the numbers as a table</summary>
+          <div id="samples-read-by" class="table-wrap"></div>
+        </details>
       </div>
-      <div id="samples-sample-table" class="table-wrap"></div>
-      <h3>Errors by type, over all test sets</h3>
-      <p>No answer; a wrong answer to a closed question; a wrong answer to an open question.</p>
-      <div id="samples-errors" class="table-wrap"></div>
+      <div class="panel">
+        <h3>Errors by type, over all test sets</h3>
+        <p>No answer; a wrong answer to a closed question; a wrong answer to an open question.</p>
+        <div id="samples-errors" class="table-wrap"></div>
+      </div>
+      <div class="panel">
+        <h3>Samples that no model answers right</h3>
+        <p>
+          At most 50 per test set, by sample id. A sample is listed only when its answers cannot
+          give the label away: no model is right, and the question is
+          open. Closed questions (yes or no) are never listed.
+        </p>
+        <div class="split">
+          <div>
+            <div id="samples-hardest" class="table-wrap"></div>
+          </div>
+          <div>
+            <div class="controls">
+              <label>Sample <select id="samples-sample"></select></label>
+            </div>
+            <div id="samples-sample-table" class="table-wrap"></div>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
   <section id="tab-about" role="tabpanel" hidden>
-    <h2>How the boards are made</h2>
-    <ol>
+    <div class="section-head">
+      <div>
+        <h2>How the boards are made</h2>
+        <p>The rules behind every number on this page.</p>
+      </div>
+    </div>
+    <ol class="steps">
       <li><strong>Protocols.</strong> <code>medvqa/vqa-rad@v1</code>: the official test split of
         VQA-RAD, 451 questions on radiology images (251 closed, 200 open).
         <code>medvqa/slake@v1</code>: the English test questions of SLAKE, 1,061 questions
@@ -142,12 +250,14 @@
         A snapshot (<code>2026.1</code>, ...) is a tag: it fixes the models, the runs and the
         predictions, and it is what should be cited.</li>
     </ol>
-    <h2>Request a model</h2>
-    <p>
-      Open a <a href="https://github.com/tysirai/tysirai/issues/new?template=request-model.yml" target="_blank" rel="noopener">model request</a>
-      on GitHub. We port the model, check it against the original code, publish it in the
-      organization and evaluate it; there are no self-reported results.
-    </p>
+    <div class="cta">
+      <h2>Request a model</h2>
+      <p>
+        We port the model, check it against the original code, publish it in the
+        organization and evaluate it; there are no self-reported results.
+      </p>
+      <p><a class="button" href="https://github.com/tysirai/tysirai/issues/new?template=request-model.yml" target="_blank" rel="noopener">Open a request on GitHub</a></p>
+    </div>
   </section>
 </main>
 <script src="config.js"></script>
