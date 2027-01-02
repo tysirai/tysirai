@@ -432,7 +432,6 @@ def test_a_vision_language_model_needs_safe_weights(hub: FakeHub) -> None:
             None,
             "neither",
         ),
-        ({"model_type": "siglip", "architectures": ["SiglipModel"]}, None, "neither"),
         ({"model_type": "segformer"}, "features", "neither"),
         ({"model_type": "vit"}, "classification", "does not fit this model"),
         ({"model_type": "smolvlm"}, None, "no chat template"),
@@ -465,6 +464,8 @@ def test_an_unsupported_model_is_refused_before_its_weights(
         ("siglip_vision_model", False, ["features"]),
         ("segformer", True, ["classification"]),
         ("siglip", True, ["classification"]),
+        ("siglip", False, ["features"]),
+        ("clip", False, ["features"]),
     ],
 )
 def test_what_a_model_can_do_is_read_from_its_class(

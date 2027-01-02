@@ -76,6 +76,10 @@ Node classes declare their ports; the document only binds them.
   mark is part of the node class, so `graph/1` and the hash of a graph do not change. An
   evaluation checks each item, and warns about a list on a port without the mark; this is an
   error from v0.3.0. A network with such a value inside is not exported.
+- An input port with `optional=True` need not be bound. In eager mode, an input of the graph may
+  also be left out of a call when everything that reads it ends at such ports: the nodes before
+  the port are skipped, and an optional output that the node then does not give is left out. Any
+  other missing input is an error.
 - `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`, and the
   units that a package adds with `tysirai.core.types.register_unit(name)`, before the node
   classes and input types that use them. Units must match on every binding; only `split` and `merge` nodes change them. A node that declares
@@ -313,7 +317,8 @@ graph that you trust.
 
 A node class can keep files of its own in the folder with two methods: `save_files(folder)`
 writes them and returns their names, and `load_files(folder)` reads them after the weights. A
-name is a path inside the folder (`params/weights.npz`): an absolute path, `..`, a backslash, a
+node that `fetches` writes the files that it needs beside its weights with `save_all_files(folder)`,
+which `save_pretrained(full=True)` calls. A name is a path inside the folder (`params/weights.npz`): an absolute path, `..`, a backslash, a
 link that leads outside and the names of our own files (the table above, `tysirai_card.yaml`,
 `training.json`, `generation.json`, `layers.json`, `manifest.json`, `README.md`, `LICENSE`) are
 refused, and so is a file that two nodes write. A stack and a probe copy these files with the weights. A recipe cannot train a model

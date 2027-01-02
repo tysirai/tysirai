@@ -123,6 +123,10 @@ class Node(nn.Module):
         folder, and its state with them. A node that cannot do it is an error."""
         raise ValueError("this node reads its files from their repository: save without full=True")
 
+    def save_all_files(self, folder: Path) -> list[str]:
+        """As `save_files`, for a model that is saved with the weights of `with_weights`."""
+        return self.save_files(folder)
+
     def forward(self, **inputs: Any) -> dict[str, Any]:  # pragma: no cover - abstract
         raise NotImplementedError
 

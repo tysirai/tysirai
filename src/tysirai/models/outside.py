@@ -86,11 +86,19 @@ def load_outside(
 ) -> GraphModel:
     """The model in `folder`. `source` is what its network node records about where it comes from;
     with `inside` the weights become weights of the graph. `texts` has the SHA-256 of the settings
-    files, which a vision-language model reads beside its weights."""
+    files, which a model that reads texts needs beside its weights."""
+    from tysirai.hosts.outside import INDEX
+    from tysirai.nodes.library import IMAGE_TEXT
+
     library, task, settings, images = plan(folder, task, source["files"])
     if task == "generation":
         return _generation(folder, source, settings, images, texts or {})
-    args: dict[str, Any] = {"library": library, "settings": settings, "source": dict(source)}
+    if task == "features" and settings.get("model_type") in IMAGE_TEXT:
+        read = {k: v for k, v in (texts or {}).items() if k not in (IMAGES, INDEX)}
+        source = {**source, "files": {**read, **source["files"]}}
+        args = {"library": library, "settings": settings, "source": source}
+        return _built("cls.LibraryImageText@1", args, images, folder, inside)
+    args = {"library": library, "settings": settings, "source": dict(source)}
     if task == "classification":
         return _built("cls.LibraryClassifier@1", args, images, folder, inside)
     for pool in ("pooler",) if library == "timm" else ("pooler", "token"):
@@ -197,19 +205,23 @@ def _built(
     from tysirai.models.safety import UnsafeCheckpointError
     from tysirai.nodes.library import LibraryEncoder, MissingWeightsError
 
+    inputs, reads = {"images": "image"}, {"pixels": "prepare:pixels"}
     outputs = {"features": "model:features"}
-    if kind != "cls.LibraryEncoder@1":
+    if kind == "cls.LibraryImageText@1":
+        inputs["texts"], reads["texts"] = "text", "texts"
+        outputs = {"images": "model:images", "texts": "model:texts"}
+    elif kind != "cls.LibraryEncoder@1":
         outputs = {f"cls:{name}": f"model:{name}" for name in ("logits", "probs", "label")}
     made = GraphModel(
         {
             "schema": "graph/1",
-            "inputs": {"images": "image"},
+            "inputs": inputs,
             "nodes": {
                 "prepare": {"inputs": {"images": "images"}, **images},
                 "model": {
                     "type": kind,
                     "args": {**args, "weights": "inside" if inside else "source"},
-                    "inputs": {"pixels": "prepare:pixels"},
+                    "inputs": reads,
                 },
             },
             "outputs": outputs,
@@ -228,7 +240,8 @@ def _built(
     if isinstance(node, LibraryEncoder) and not node.has_pool():
         raise _Pooler
     with torch.inference_mode():  # one image that is not square, as most are
-        made(images=torch.randint(0, 256, (1, 3, 120, 160), dtype=torch.uint8))
+        image = torch.randint(0, 256, (1, 3, 120, 160), dtype=torch.uint8)
+        made(images=image, **({"texts": ["a", "a b"]} if "texts" in inputs else {}))
     return made
 
 
@@ -272,6 +285,8 @@ def _tasks(library: str, settings: Mapping[str, Any]) -> list[str]:
         MODEL_MAPPING,
     )
 
+    from tysirai.nodes.library import IMAGE_TEXT
+
     kind = str(settings.get("model_type"))
     if kind not in CONFIG_MAPPING:
         own = " It needs the code of its repository, which is never run." * ("auto_map" in settings)
@@ -280,10 +295,12 @@ def _tasks(library: str, settings: Mapping[str, Any]) -> list[str]:
             f"{kind!r}.{own}"
         )
     config = CONFIG_MAPPING[kind]
+    named = [str(a) for a in settings.get("architectures") or ()]
+    if kind in IMAGE_TEXT and not any("ForImageClassification" in name for name in named):
+        return ["features"]
     if config in MODEL_FOR_IMAGE_TEXT_TO_TEXT_MAPPING:
         return ["generation"]
     fits = ["features"] if config in MODEL_MAPPING and _encodes(MODEL_MAPPING[config]) else []
-    named = [str(a) for a in settings.get("architectures") or ()]
     if config in MODEL_FOR_IMAGE_CLASSIFICATION_MAPPING and any(
         "ForImageClassification" in name for name in named
     ):

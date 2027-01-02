@@ -133,7 +133,8 @@ print(names[label] if names else label)
    command line, `tysirai evaluate` has `--task`.
 4. Supported are the image classifiers and image encoders that the installed `transformers` or
    `timm` knows, and vision-language models with weights in `safetensors` (see
-   [Vision-language models](../guides/vlm.md), Section 1.1). Refused, with the reason: a model that
+   [Vision-language models](../guides/vlm.md), Section 1.1). CLIP and SigLIP give the embeddings of
+   images and texts ([Other libraries](../guides/other-libraries.md), Section 1.1). Refused, with the reason: a model that
    needs the code of its repository, a quantized model, a model that gives neither classes nor one
    vector for an image (a detector, for example), a folder with an adapter, and a file without some
    of the weights.
