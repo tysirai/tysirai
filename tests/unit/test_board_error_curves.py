@@ -80,9 +80,11 @@ c = B.errorCurves(all, all.slice(3, 5), "X");
 assert.deepStrictEqual(c.map((x) => [x.model, x.slot]), [["m3", 3], ["m4", 4]]);
 assert.deepStrictEqual(B.errorCurves(all, all, "Y"), []);
 const t = B.curveTable(c);
-assert.deepStrictEqual(t.headers.slice(0, 3), ["Model", "10%", "20%"]);
-assert.strictEqual(t.headers.length, 11);
-assert.deepStrictEqual([t.rows[0][0].text, t.rows[0][10].text], ["m3", "20.00"]);
+assert.deepStrictEqual(t.headers, ["Model", ...c[0].points.map((p) => `${p.x}%`)]);  // every step
+assert.deepStrictEqual([t.headers[1], t.headers[2], t.headers[20]], ["5%", "10%", "100%"]);
+const shown = [0, 1, 2, 20].map((i) => t.rows[0][i].text);
+assert.deepStrictEqual(shown, ["m3", "1.00", "2.00", "20.00"]);
+assert.deepStrictEqual(B.curveTable([]), { headers: ["Model"], rows: [] });
 assert.deepStrictEqual([0, 0.4, 1.9, 7, 23, 60, 100].map(B.tickStep), [1, 1, 1, 2, 5, 20, 20]);
 console.log("ok");
 """

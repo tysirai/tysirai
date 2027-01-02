@@ -99,5 +99,13 @@ th a.card-link { padding-right: 10px; font-weight: normal; text-decoration: none
 .curve { fill: none; stroke: var(--own); stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; }
 .curve:hover { stroke-width: 4; }
 .pointer { stroke: var(--muted); pointer-events: none; }
+/* the table is wider than the page: the name of the model stays in view */
+#curves-table :is(th, td):first-child { position: sticky; left: 0; z-index: 1; background: var(--card); }
+/* and a header that gets the focus is not under it */
+#curves-table { scroll-padding-left: 260px; }
+@media (max-width: 480px) {
+  #curves-table { scroll-padding-left: 42vw; }
+  #curves-table td:first-child { min-width: 40vw; max-width: 40vw; white-space: normal; overflow-wrap: anywhere; }
+}
 #curves-legend { display: flex; flex-wrap: wrap; gap: 4px 18px; font-variant-numeric: tabular-nums; }
 .key::before { content: ""; display: inline-block; width: 16px; height: 3px; margin-right: 6px; vertical-align: middle; background: var(--own); }

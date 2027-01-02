@@ -449,12 +449,11 @@ function errorCurves(all, rows, dataset) {
   }));
 }
 
-/** Every second value of the curves (10%, 20%, ...), a row per model. */
+/** Every value of the curves (5%, 10%, ...), a row per model. */
 function curveTable(curves) {
-  const kept = (c) => c.points.filter((_, i) => i % 2 === 1);
   return {
-    headers: ["Model", ...(curves.length ? kept(curves[0]).map((p) => `${p.x}%`) : [])],
-    rows: curves.map((c) => [c.cell, ...kept(c).map((p) => num(p.y))]),
+    headers: ["Model", ...(curves.length ? curves[0].points.map((p) => `${p.x}%`) : [])],
+    rows: curves.map((c) => [c.cell, ...c.points.map((p) => num(p.y))]),
   };
 }
 
