@@ -479,6 +479,13 @@ recompute: [backbone]               # graph nodes whose activations are not kept
 4. **With other fields.** It works on several GPUs (DDP), with `adapter`, `ema` and `compile`, also on the same node. A node in
    `freeze`, a name that is not in the graph, a node that no output reads, and FSDP2 are refused.
 
+Measured on one NVIDIA L4, with random images of 224 x 224 and without mixed precision (PyTorch 2.14.1, timm 1.0.32):
+
+| Model | Batch | Peak memory without | Peak memory with | Time of a step without | Time of a step with |
+|---|---|---|---|---|---|
+| ResNet-50 | 64 | 5.29 GB | 2.22 GB | 295 ms | 391 ms |
+| ViT-Base | 32 | 3.97 GB | 1.04 GB | 395 ms | 496 ms |
+
 ## 2. Output folder
 
 | File | Content |
