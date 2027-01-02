@@ -113,7 +113,7 @@ The datasets `ylecun/mnist`, `openai/gsm8k` (both subsets) and `scikit-learn/iri
 
 ## 7. Limits
 
-1. Only `safetensors` weights are read. Many older repositories have only `pytorch_model.bin` and are refused.
+1. An image model whose only weights are one `pytorch_model.bin` loads too. This is a pickle file, which can hold code: it is scanned and read without running it. Refused are a file that does not pass, a file above 4 GiB, and weights in several pickle files. A vision-language model needs `safetensors`.
 2. A model or a dataset that needs the code of its repository is refused, and so is a quantized model and a folder with an adapter.
 3. Detection and segmentation models, and CLIP and SigLIP, do not load by name.
 4. Most models of `timm` do not give the names of their classes, so they are evaluated with `--classes same-order` or a file.
