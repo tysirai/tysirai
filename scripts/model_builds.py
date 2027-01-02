@@ -1,13 +1,16 @@
-"""Add an ONNX or TensorFlow Lite build to a model folder, in a new folder with one build each
-under `backends/` (`model-card/4`).
+"""Make the folder of a new version of a model, with one build each under `backends/`
+(`model-card/4`): its PyTorch build, and an ONNX or TensorFlow Lite build when asked for.
 
-    python scripts/model_builds.py SOURCE OUT --to onnx [--to tflite] --version v2
+    python scripts/model_builds.py SOURCE OUT [--to onnx] [--to tflite] --version v2
 
 SOURCE is the folder of a model with its weights and its fidelity set, in either layout. Its
 PyTorch files are copied as they are. Each other build is the exported network (`tysirai export`)
 in the graph of the PyTorch build, and must pass the same fidelity set, within the tolerances of
 the card, when it is loaded from OUT. When one does not, OUT is deleted and the script says which
 output differs. Nothing is published.
+
+The PyTorch build also gets the list of its layers, `layers.json`. When the list cannot be made,
+the card says why, and the folder is made all the same.
 
 For maintainers: a user exports a model with `tysirai export`.
 
@@ -28,14 +31,17 @@ from typing import Any
 import tysirai
 from tysirai.core.model import GraphModel
 from tysirai.core.node import copy_node
+from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import (
     BACKENDS,
     ModelCard,
+    NoLayers,
     check_card,
     make_card,
 )
-from tysirai.models.export import ExportResult, export
+from tysirai.models.export import ExportError, ExportResult, export
 from tysirai.models.fidelity import check_model
+from tysirai.models.layers import CONSTANTS, FILE
 
 NODES = {"onnx": "onnx.Network@1", "tflite": "tflite.Network@1"}
 
@@ -120,6 +126,8 @@ def _write(source: Path, out: Path, kinds: Sequence[str], version: str, card: Mo
     for rel in card.all_files():
         shared = rel.startswith((f"{BACKENDS}/", f"{card.fidelity.set}/", "LICENSE", "NOTICE"))
         target = out / rel if shared else out / BACKENDS / "torch" / rel
+        if target.parent == out / BACKENDS / "torch" and target.name in (FILE, CONSTANTS):
+            continue  # of the earlier version: the list names its model
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source / rel, target)
     builds: dict[str, dict[str, Any]] = {
@@ -144,19 +152,41 @@ def _write(source: Path, out: Path, kinds: Sequence[str], version: str, card: Mo
         if not report.ok:
             wrong = "; ".join(f"{r.name}: {r.detail}" for r in report.failures)
             raise ValueError(f"the build {name} does not pass the fidelity set: {wrong}")
+    _add_layers(out)
+
+
+def _add_layers(out: Path) -> None:
+    """Write the list of the layers into the PyTorch build of `out`, or the reason into its card."""
+    card = ModelCard.load(out)
+    assert card.backends is not None
+    files, reason = dict(card.backends["torch"].files), None
+    with tempfile.TemporaryDirectory() as tmp:
+        try:
+            made = export(f"file://{out.resolve()}", Path(tmp) / "layers", to="layers", say=print)
+        except ExportError as exc:
+            reason = NoLayers(reason=str(exc).strip().splitlines()[0].strip())
+        else:
+            for file in sorted(made.folder.iterdir()):
+                shutil.copyfile(file, out / BACKENDS / "torch" / file.name)
+                files[file.name] = sha256_file(file)
+    build = card.backends["torch"].model_copy(update={"files": files, "layers": reason})
+    card.model_copy(update={"backends": {**card.backends, "torch": build}}).save(out)
+    check_card(out)
 
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("source", type=Path)
     parser.add_argument("out", type=Path)
-    parser.add_argument("--to", action="append", required=True, choices=sorted(NODES))
+    parser.add_argument("--to", action="append", default=[], choices=sorted(NODES))
     parser.add_argument("--version", required=True)
     args = parser.parse_args(argv)
     card = add_builds(args.source.resolve(), args.out, args.to, args.version)
     for name, build in (card.backends or {}).items():
         size = sum((args.out / BACKENDS / name / f).stat().st_size for f in build.files)
         print(f"{name}: {size / 1e6:.1f} MB, differences {build.max_abs_diff or '-'}")
+        if build.layers is not None:
+            print(f"{name}: no {FILE}: {build.layers.reason}")
     return 0
 
 

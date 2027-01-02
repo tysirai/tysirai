@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import json
 import os
 import shutil
 from pathlib import Path
@@ -17,7 +18,7 @@ from tysirai.core.model import GraphModel, IntegrityError
 from tysirai.hosts.exporters.huggingface import check_readme, export_readme
 from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import check_card, make_card
-from tysirai.models.export import export
+from tysirai.models.export import ExportError, export
 from tysirai.models.fidelity import (
     FidelityReport,
     OutputResult,
@@ -110,6 +111,30 @@ def test_a_build_of_a_model_with_a_serving_profile_and_another_default(
     card.model_copy(update={"default_backend": "onnx"}).save(out)
     made = export(name, tmp_path / "again", to="onnx")  # the PyTorch build is exported
     assert made.manifest["network"] == ["proj", "act", "head"]
+
+
+def test_a_new_version_has_the_list_of_its_layers(
+    script: ModuleType,
+    classifier_doc: dict[str, Any],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source, out = _source(tmp_path / "toy", classifier_doc), tmp_path / "new"
+    build = script.add_builds(source, out, [], "v2").build("torch")
+    assert "layers.json" in build.files and build.layers is None
+    document = json.loads((out / "backends/torch/layers.json").read_text(encoding="utf-8"))
+    assert document["model"] == "lab/Toy@v2" and document["operations"]
+    assert (out / "backends/torch" / document["weights"]["main"]["file"]).is_file()
+    assert check_model(str(out))[1].ok
+
+    def fails(*args: Any, **kwargs: Any) -> None:
+        raise ExportError("the decoder stops at a step of the image\n\nFor more help")
+
+    monkeypatch.setattr(script, "export", fails)
+    card = script.add_builds(out, tmp_path / "third", [], "v3")  # without the list of v2
+    assert card.build("torch").layers.reason == "the decoder stops at a step of the image"
+    assert "layers.json" not in card.build("torch").files
+    assert not (tmp_path / "third/backends/torch/layers.json").exists()
 
 
 @pytest.mark.parametrize("file", ["../outside.onnx", "/outside.onnx", "a/../../b.onnx"])
