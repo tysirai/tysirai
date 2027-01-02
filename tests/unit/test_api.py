@@ -189,6 +189,9 @@ def test_hf_address(
         model = load("hf://lab/toy")
     assert model.loaded_from == "hf://lab/toy@v1"
     assert (tmp_path / "cache" / "addresses" / "hf" / "lab" / "toy" / "v1").is_dir()
+    other = FilesystemHost("lab", str(tmp_path / "other"), cache=tmp_path / "c3")
+    # not one of these hosts: the evaluator asks the Hub for its training record (#1181)
+    assert load("hf://lab/toy@v1", hosts=[other]).training_record is None
 
 
 @pytest.fixture

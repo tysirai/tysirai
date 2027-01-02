@@ -155,8 +155,9 @@ def load(
             from tysirai.hosts.exporters.huggingface import read_training_note
 
             store = next((s for s in hosts if s.name == resolved.host), None)
-            beside = read_training_note(store, resolved.repo, resolved.version)
-            model.training_record = beside or {}
+            if store is not None:  # None for an `hf://` name, which the evaluator can ask
+                beside = read_training_note(store, resolved.repo, resolved.version)
+                model.training_record = beside or {}
         model.provenance = {
             "name": pinned,
             "host": resolved.host,
