@@ -267,8 +267,8 @@ class Grouped:
 
 def groups_problem(protocol: Protocol, layers: Collection[str], data: Any) -> str | None:
     """Why the samples of `data` cannot be split into the groups of the protocol: a layer that
-    the card (its `layers`) or the copy does not have, or a value that names no group. Asked
-    before a model runs."""
+    `layers` (those of the card, and the fields that the protocol makes) or the copy does not
+    have, or a value that names no group. Asked before a model runs."""
     for layer in protocol.group_layers:
         if layer not in layers or layer not in data.column_names:
             return f"the dataset has no layer {layer!r} (groups_by)"

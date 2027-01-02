@@ -1467,8 +1467,18 @@ def protocol_of(source: ProtocolSource) -> Protocol:
 _ENTRY_FIELDS = {
     "title", "task", "status", "old_names", "data", "inputs", "target", "target_std", "prediction",
     "preprocessing", "clip", "classes", "detection", "metrics", "primary", "score", "notes",
-    "allow_sensitive",
+    "allow_sensitive", "groups_by", "min_group",
 }  # fmt: skip
+
+
+def entry_groups(entry: Mapping[str, Any]) -> list[str]:
+    """The layers in `groups_by` of an entry, whose form is not checked yet."""
+    named = entry.get("groups_by")
+    found: list[Any] = []
+    for group in named if isinstance(named, list) else []:
+        layers = group.get("layer") if isinstance(group, dict) else None
+        found += layers if isinstance(layers, list) else [layers]
+    return [layer for layer in found if isinstance(layer, str)]
 
 
 def _of_dataset(source: ProtocolSource) -> Protocol:
@@ -1515,7 +1525,7 @@ def _of_dataset(source: ProtocolSource) -> Protocol:
     else:
         if found:
             entry["sensitive_inputs"] = found
-    labels = [entry.get("target"), entry.get("target_std"), *by]
+    labels = [entry.get("target"), entry.get("target_std"), *by, *entry_groups(entry)]
     used = [n for n in labels if isinstance(n, str)] + [
         n for k, n in inputs.items() if k not in made
     ]

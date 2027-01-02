@@ -234,7 +234,7 @@ def score_file(
         counts: dict[str, dict[str, int]] = {}
         for entry, srcs in sources:
             data = _read_all(srcs, registry)
-            problem = groups_problem(protocol, srcs[0].card.layers, data)
+            problem = groups_problem(protocol, {*srcs[0].card.layers, *entry.fields}, data)
             if problem is not None:
                 raise FileScoringError([f"{entry.name}: {problem}"])
             data = data.select_columns(

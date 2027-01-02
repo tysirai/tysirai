@@ -42,7 +42,14 @@ from tysirai.catalog.protocols import (
     read_benchmark,
 )
 from tysirai.catalog.tiers import CatalogError, find_card, imports_folder
-from tysirai.eval.protocol import Protocol, ProtocolError, find_source, protocol_of, split_fields
+from tysirai.eval.protocol import (
+    Protocol,
+    ProtocolError,
+    entry_groups,
+    find_source,
+    protocol_of,
+    split_fields,
+)
 from tysirai.files import replace
 from tysirai.hosts.integrity import IntegrityError, check_relative
 from tysirai.runs.plugins import plugins
@@ -194,7 +201,7 @@ def _used(source: ProtocolSource) -> list[str]:
         return list(dict.fromkeys(n for one in label_sources(source) for n in _used(one)))
     entry = source.entry
     by = (entry.get("score") or {}).get("by") or []
-    labels = [entry.get("target"), entry.get("target_std"), *by]
+    labels = [entry.get("target"), entry.get("target_std"), *by, *entry_groups(entry)]
     where = (entry.get("data") or {}).get("where") or {}
     return [str(n) for n in [*(entry.get("inputs") or {}).values(), *labels, *where] if n]
 

@@ -166,6 +166,55 @@ def test_one_run_with_a_score_per_dataset(ages: dict[str, Any]) -> None:
     assert alone.data()["sample_id"] == p.data("test", dataset="A")["sample_id"]
 
 
+def test_the_groups_of_an_entry_and_of_several_datasets(ages: dict[str, Any]) -> None:
+    """`groups_by` in `protocol/3`, in an entry of one dataset, and in `protocol/2` (#1211)."""
+    for block in ages.values():
+        block["fields"] = {"adult": {"from": "age", "bins": {"young": [0, 44], "old": [45, 99]}}}
+    groups = [{"layer": "race"}, {"layer": "adult"}]  # a layer, and a field made from one
+    p = age(ages, groups_by=groups, min_group=2)
+    assert p.check() == []
+    found = evaluate(model(), p, device="cpu").metrics["datasets"]  # type: ignore[arg-type, union-attr]
+    assert found["A"]["groups_by"]["race"]["groups"]["White"]["samples"] == 3
+    assert {*found["B"]["groups_by"]["race"]["groups"]} == {"w", "b"}
+    made = {k: g["samples"] for k, g in found["A"]["groups_by"]["adult"]["groups"].items()}
+    assert made == {"young": 5, "old": 5}
+
+    def alone(**more: Any) -> Protocol:
+        return (
+            tysirai.open_dataset("me/a@v1")
+            .new_protocol(
+                "x@v1", split="test", inputs={"images": "image"}, target="age", **AGE | more
+            )
+            .protocol
+        )
+
+    entry = alone(groups_by=groups[:1], min_group=2)
+    plain = alone()
+    assert "groups_by" not in plain.identity() and "min_group" not in plain.identity()
+    data = plain.model_dump(mode="json", by_alias=True, exclude_unset=True)
+    file = Protocol.parse(data | {"groups_by": groups[:1], "min_group": 2})
+    scores = [evaluate(model(), one, device="cpu") for one in (entry, file)]
+    by = [s.metrics["datasets"]["test"]["groups_by"] for s in scores if s is not None]
+    assert by[0] == by[1] == {"race": found["A"]["groups_by"]["race"]}
+
+    ages["B"]["groups_by"] = [{"layer": "race"}]
+    assert "differ in ['groups_by']" in " ".join(age(ages, groups_by=groups).check())
+
+
+def test_wrong_groups_of_an_entry(ages: dict[str, Any]) -> None:
+    for wrong, message in (
+        ({"groups_by": [{"layer": "sex"}]}, "no layer 'sex'"),
+        ({"min_group": 5}, "min_group: needs groups_by"),
+        ({"groups_by": "race"}, "groups_by"),
+        ({"groups_by": [{"colour": "red"}]}, "groups_by"),
+    ):
+        assert message in " ".join(age(ages, **wrong).check()), wrong
+    for block in ages.values():
+        block["fields"] = {"face": {"from": "image", "model": "lab/face@v1", "output": "faces"}}
+    made = " ".join(age(ages, groups_by=[{"layer": "face"}]).check())
+    assert "a model makes it" in made
+
+
 def test_a_local_protocol_does_not_need_the_core_catalog(
     both: SeveralProtocol, monkeypatch: pytest.MonkeyPatch
 ) -> None:

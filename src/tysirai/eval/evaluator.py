@@ -1709,7 +1709,9 @@ def _evaluate_into(
     caches: dict[str, str] = {}
     if protocol.groups_by:  # refused before any entry is scored
         for entry, srcs in sources:
-            problem = groups_problem(protocol, srcs[0].card.layers, _read_all(srcs, registry))
+            problem = groups_problem(
+                protocol, {*srcs[0].card.layers, *entry.fields}, _read_all(srcs, registry)
+            )
             if problem is not None:
                 raise EvaluationError(f"{entry.name}: {problem}")
     if oracle.oracles(model):  # refused before any entry is scored

@@ -543,6 +543,11 @@ another, a model that only recognises the hospital gets a high AUROC on all the 
 one inside each hospital. The gap also grows by chance with the number of groups and with small
 groups, so read the intervals before you call a group worse.
 
+An entry of a `protocols.yaml` ([dataset cards](dataset-cards.md), Section 16) and a `protocol/3`
+file (Section 1.1) take the same two fields. There, a layer can also be a field that the file makes
+from others, such as `age_group`; a field that a model makes is refused. In a `protocol/3` file the
+two fields are at the top, for all its datasets.
+
 Every dataset must have the layers. They are checked before the model runs. The predictions of the
 run keep the values of each sample (`layers`), which can be personal data (sex, age, race): they
 stay in the run store. A board publishes the scores per group, not the values of the samples.

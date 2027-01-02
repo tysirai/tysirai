@@ -834,6 +834,10 @@ train.column_names  # ["sample_id", "image", "age"]
    label is a list of 0 and 1 in the order of `classes`, and `metrics` are `auroc_mean` and
    `auroc_<class>` (Section 12 there).
    A sample without one of these labels stops the evaluation; `where` leaves it out.
+
+   `groups_by: [{layer: hospital}]` gives also the scores of each hospital, and `min_group` the
+   size from which the groups are compared ([protocols](protocols.md), Section 17). The layer can
+   be a field made from others (Section 16.1).
 7. `target` can have several labels: a sample then has all of them. As a list, `[age, gender]`, they
    are only loaded. With a mapping, each label also says how it is measured:
 

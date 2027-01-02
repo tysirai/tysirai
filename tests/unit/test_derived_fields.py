@@ -225,6 +225,20 @@ def test_several_labels_in_one_command(
         load_protocol(file)
 
 
+def test_an_export_has_the_field_that_only_the_groups_use(
+    photos: Path, tmp_path: Path  # noqa: F811
+) -> None:  # fmt: skip
+    fields = {"adult": {"from": "age", "bins": {"young": [0, 30], "old": [31, 99]}}}
+    groups = {"groups_by": [{"layer": ["adult", "gender"]}]}
+    target = {"task": "facial-age-estimation", "prediction": "age:years", "metrics": ["mae"]}
+    file = own(tmp_path, {"mine@v1": entry("age") | target | groups}, fields)
+    out = tmp_path / "my.zip"
+    service.protocol_export(file, out, yes=True)
+    identity = load_protocol(file).identity()
+    service.protocol_import(out)
+    assert load_protocol("lab/Toy/mine@v1").identity() == identity
+
+
 def test_an_export_names_the_file_with_the_function(
     photos: Path, tmp_path: Path  # noqa: F811
 ) -> None:  # fmt: skip
