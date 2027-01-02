@@ -192,6 +192,7 @@ def _hub_license(name: str) -> dict[str, str]:
 HUB_TASKS = {
     "str/recognition": "image-to-text",
     "face/detection": "object-detection",
+    "face-detection": "object-detection",  # the name in tasks.yaml, which the new cards use
     "face/age/group": "image-classification",
     "image-classification": "image-classification",
     "medical/classification/multiclass": "image-classification",

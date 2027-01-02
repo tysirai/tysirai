@@ -559,7 +559,7 @@ def test_dataset_readme_is_the_card_without_data() -> None:
     meta = DatasetCard(export_dataset_readme(other)).data.to_dict()
     assert meta["license"] == "other" and meta["license_name"] == "vgg-terms-of-access"
     age = DatasetCard(export_dataset_readme(cards["tysirai/AgeDB"])).data.to_dict()
-    assert "task_categories" not in age and "face/age/real" in age["tags"]  # no Hub task
+    assert "task_categories" not in age and "facial-age-estimation" in age["tags"]  # no Hub task
     wider = DatasetCard(export_dataset_readme(cards["tysirai/WIDER-FACE"])).data
     assert wider.to_dict()["task_categories"] == ["object-detection"]
 

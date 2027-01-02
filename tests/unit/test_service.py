@@ -162,7 +162,7 @@ def test_a_dataset_is_listed_with_its_protocols_and_their_boards() -> None:
         "splits": ["test"],
         "boards": ["retina-rfmid-risk"],
     }
-    folds = {p["name"]: p for p in items["tysirai/UTKFace@v1"]["protocols"]}["age/utkface@v2"]
+    folds = {p["name"]: p for p in items["tysirai/UTKFace@v2"]["protocols"]}["age/utkface@v2"]
     assert folds["boards"] == ["age"] and len(folds["splits"]) == len(set(folds["splits"]))
     assert items["tysirai/FACES@v1"]["protocols"] == []  # no protocol yet
     age = items["age/utkface@v2"]
