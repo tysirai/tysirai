@@ -471,6 +471,11 @@ def _train(
     if fsdp and recipe.ema is not None:
         # shortcut: an average of sharded weights is not tested; add it when a pack needs both
         raise TrainingError("ema: not with FSDP2 yet; train with DDP")
+    if fsdp and recipe.compile:
+        # shortcut: not tested with sharded weights; add it when a pack needs both
+        raise TrainingError("compile: not with FSDP2 yet; train with DDP")
+    if compiled := _compile(model, recipe.compile):
+        say(f"compile: {', '.join(compiled)}; the first step takes longer")
     optimizer, groups = _optimizer(recipe, model)
     lr_factor = _lr_factor(recipe, total)
     schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lr_factor)
@@ -987,6 +992,7 @@ def _test_recipe(recipe: Recipe, overfit: int | None, steps: int | None) -> Reci
     seeds = recipe.seeds or [recipe.seed]
     changed: dict[str, Any] = {
         "seed": seeds[0], "seeds": None, "select": None, "stop_early": None, "freeze_cache": "off",
+        "compile": [],  # a compiled node would hide the operation that gave a NaN
     }  # fmt: skip
     data: dict[str, Any] = {"val": []}
     if overfit is not None:
@@ -1083,6 +1089,7 @@ def check_folder(out: Path, recipe: Recipe, resume: bool) -> None:
             one.pop("checkpoint_minutes")  # it changes when the run is saved
             one.pop("checkpoint_keep")  # no step either: a full disk may ask for it (#938)
             one.pop("freeze_cache")  # it changes the speed only (#943)
+            one.pop("compile")  # so does this, up to the last digits (#1100)
         changed = sorted(k for k in was.keys() | now.keys() if was.get(k) != now.get(k))
         if changed:
             raise TrainingError(f"resume: the recipe differs from the run in {changed}")
@@ -1402,6 +1409,19 @@ def _freeze(model: GraphModel, names: list[str]) -> list[str]:
         node.train = types.MethodType(  # type: ignore[method-assign]
             lambda self, mode=True: torch.nn.Module.train(self, False), node
         )
+    return built
+
+
+def _compile(model: GraphModel, names: list[str]) -> list[str]:
+    """Compile the nodes `names` in place, which keeps the names of their weights. The work is
+    done at the first batch; a copy of the model (`ema`, the saved one) is not compiled."""
+    unknown = sorted(set(names) - set(model.graph.nodes))
+    if unknown:
+        raise TrainingError(f"compile: the graph has no node {unknown}")
+    built = [n for n in model.executor.order if n in names]
+    for name in built:
+        # the random numbers of a run without it: else another dropout, and no exact resume
+        model.executor.node(name).compile(options={"fallback_random": True})
     return built
 
 
@@ -3010,6 +3030,8 @@ def _finish(
         record["param_groups"] = groups
     if recipe.epochs is not None:
         record["epochs"] = recipe.epochs
+    if recipe.compile:  # the version of PyTorch is in `environment`
+        record["compile"] = recipe.compile
     if recipe.ema is not None:  # the saved weights are the averaged ones
         record["ema"] = recipe.ema.model_dump()
     if selected is not None:

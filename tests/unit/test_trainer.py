@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 import math
+import os
+import shutil
 from pathlib import Path
 from typing import Any, ClassVar
 
@@ -725,6 +727,82 @@ def test_a_nan_loss_names_the_node_and_the_rows(tmp_path: Path) -> None:
     assert message.startswith("step 1: the loss is nan") and "node 'cols' (traintest." in message
     rows = message.split("its rows: ")[1].split(", ")
     assert len(rows) == 4 and all(0 <= int(r) < 16 for r in rows)  # the batch, by row number
+
+
+@pytest.fixture
+def compiled(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """`Module.compile` with a backend that runs the graphs as they are and counts the calls: no
+    C++ compiler is needed."""
+    made: list[int] = []
+
+    def backend(graph: Any, examples: Any) -> Any:
+        def run(*args: Any) -> Any:
+            made.append(1)
+            return graph(*args)
+
+        return run
+
+    real = torch.nn.Module.compile
+    monkeypatch.setattr(torch.nn.Module, "compile", lambda self, **_: real(self, backend=backend))
+    return made
+
+
+def test_a_compiled_run_goes_on_without_it_and_the_other_way_round(
+    tmp_path: Path, compiled: list[int]
+) -> None:
+    """#1100: the names and the values of the weights are those of a run without `compile`."""
+    fields = {"steps": 12, "checkpoint_every": 100, "ema": {"decay": 0.9}}
+    plain = _recipe(tmp_path, **fields)
+    fast = _recipe(tmp_path, **fields, compile=["cols"])
+    want = GraphModel.from_pretrained(train(plain, tmp_path / "whole", data=_data(), device="cpu"))
+    assert not compiled
+    for name, first, then in (("a", fast, plain), ("b", plain, fast)):
+        out = tmp_path / name
+        train(first, out, data=_data(), device="cpu", stop_after=5)
+        before = len(compiled)
+        folder = train(then, out, data=_data(), device="cpu", resume=True)
+        assert (len(compiled) > before) == (then is fast)
+        assert _losses(out) == pytest.approx(_losses(tmp_path / "whole"), rel=1e-5)
+        got = GraphModel.from_pretrained(folder).state_dict()
+        assert list(got) == list(want.state_dict())
+        for key, value in want.state_dict().items():
+            torch.testing.assert_close(got[key], value, rtol=1e-4, atol=1e-5)
+        record = json.loads((out / "train.json").read_text(encoding="utf-8"))
+        assert record.get("compile") == (["cols"] if then is fast else None)
+        assert record["environment"]["libraries"]["torch"] == torch.__version__
+
+
+@pytest.mark.skipif(
+    shutil.which("cl" if os.name == "nt" else "g++") is None, reason="needs a C++ compiler"
+)
+def test_the_real_compiler_gives_the_same_model(tmp_path: Path) -> None:
+    """The dropout of the node too: the default of the compiler draws other random numbers."""
+    models = []
+    for name, nodes in (("plain", []), ("compiled", ["cols"])):
+        recipe = _recipe(tmp_path, steps=12, checkpoint_every=100, compile=nodes)
+        models.append(train(recipe, tmp_path / name, data=_data(), device="cpu"))
+    assert _losses(tmp_path / "compiled") == pytest.approx(_losses(tmp_path / "plain"), rel=1e-5)
+    plain, compiled = (GraphModel.from_pretrained(m).state_dict() for m in models)
+    for key, value in plain.items():
+        torch.testing.assert_close(compiled[key], value, rtol=1e-4, atol=1e-5)
+
+
+def test_a_node_that_cannot_be_compiled_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with pytest.raises(TrainingError, match=r"compile: the graph has no node \['none'\]"):
+        train(_recipe(tmp_path, compile=["none"]), tmp_path / "a", data=_data(), device="cpu")
+
+    def broken(graph: Any, examples: Any) -> Any:
+        raise RuntimeError("no compiler")
+
+    real = torch.nn.Module.compile
+    monkeypatch.setattr(torch.nn.Module, "compile", lambda self, **_: real(self, backend=broken))
+    recipe = _recipe(tmp_path, compile=["cols"], ema={"decay": 0.9})
+    with pytest.raises(RuntimeError, match=r"(?s)node 'cols' .* failed: .*no compiler"):
+        train(recipe, tmp_path / "b", data=_data(), device="cpu")
+    # a test of the recipe does not compile
+    train(recipe, tmp_path / "c", data=_data(), device="cpu", overfit=1, stop_after=2)
 
 
 @register_node("traintest.NanGrad@1")

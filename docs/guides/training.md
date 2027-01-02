@@ -439,6 +439,29 @@ schedule: {name: cosine, restarts: 3, warmup_steps: 500}
 3. **`cosine` with `restarts`.** The steps after the warmup are divided into `restarts + 1` equal parts; in each the rate falls from `lr` towards zero, and the next one starts again at `lr`, as in `CosineAnnealingWarmRestarts`.
 4. **Resume.** The rate depends only on the step and the length of the recipe, so a run that was stopped and continued gives the same weights. A field of another schedule is an error.
 
+### 1.14 Compiled nodes
+
+```yaml
+compile: [backbone]                 # graph nodes that torch.compile compiles; default: none
+```
+
+1. **What it does.** Each node in the list is compiled with `torch.compile`, with its default settings and the
+   option `fallback_random`, so a dropout draws the same numbers as without compilation. The work is
+   done at the first step, which takes longer; a batch of another size can start it again.
+2. **The model stays the same.** The names of the weights do not change, and `model/` is a normal saved
+   model that runs without compilation. `train.json` has the list (`compile`), and the version of PyTorch in
+   `environment`.
+3. **Results.** The losses can differ in the last digits from a run without it, since the compiled code may
+   order its operations in another way.
+4. **Resume.** A run can be resumed with another list, also an empty one.
+5. **Errors.** A name that is not a node of the graph stops the run, and so does a node that cannot be
+   compiled: the error names it. PyTorch needs a C++ compiler for the CPU (on Windows `cl`, in the
+   command prompt of Visual Studio) and Triton for a GPU. `--check` trains one step, so it finds both.
+   It is refused with FSDP2, and `--overfit` and `--detect-anomaly` leave it out.
+
+Measure before you use it. Compiling is meant for a long training on a GPU; on a busy CPU, compiling a ResNet-18 took
+about two minutes at the first step and the next steps were not faster.
+
 ## 2. Output folder
 
 | File | Content |

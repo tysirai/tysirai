@@ -650,6 +650,10 @@ class Recipe(_Strict):
     never, and a size such as `20GB` when they also need no more than that. The size is a limit
     for new files: those of an earlier run are read, since they take no more space. The field
     changes the speed and not the steps, so a resume may give another value."""
+    compile: list[str] = Field(default_factory=list)
+    """Graph nodes that `torch.compile` compiles for the training. The checkpoints and the saved
+    model are those of a run without it, so a resume may give another list; the last digits of the
+    losses can differ."""
     adapter: Adapter | None = None
     ema: Ema | None = None
 
