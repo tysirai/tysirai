@@ -98,6 +98,10 @@ class GraphModel(nn.Module):
         self.checkpoint: dict[str, Any] | None = None
         """For the model of a training checkpoint: its `step`, and the `training` splits for the
         leak check (`tysirai.train.progress`)."""
+        self.training_record: dict[str, Any] | None = None
+        """For a published model: the splits that trained and chose it (`training.json`), for the
+        leak check. Set by `tysirai.load` from a file of the version, else by the first
+        evaluation from the host; empty when there is none."""
         self.export: dict[str, str] | None = None
         """For a model whose network runs from an exported file (`models.export.load_export`):
         the `format`, the `sha256` of the file and the `engine` that runs it."""

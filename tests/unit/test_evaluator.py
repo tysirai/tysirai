@@ -1575,6 +1575,56 @@ def test_a_trained_folder_is_checked_by_its_training_record(env: dict[str, Any])
         run(env, store=RunStore(env["tmp"] / "s3"))
 
 
+def test_a_published_model_is_checked_by_the_record_of_its_repository(
+    env: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1181: `training.json` beside the versions, as `scripts/training_cards.py` writes it."""
+    note: dict[str, Any] = {}
+    asked: list[str] = []
+
+    class Host:
+        name = "hub"
+
+        def read_note(self, repo: str, rel: str) -> bytes | None:
+            asked.append(f"{repo}/{rel}")
+            return json.dumps(note).encode() if note else None
+
+    monkeypatch.setattr("tysirai.hosts.resolver.open_hosts", lambda: [Host()])
+    model = env["model"]
+    model.loaded_from = "lab/Toy@v2"
+    model.provenance = {"name": "lab/Toy@v2", "host": "hub", "revision": "r", "files": {}}
+    model.card = model_card("lab/Web@v1")
+
+    def leaks() -> dict[str, Any]:
+        model.training_record = None  # a model loaded again, and no stored run
+        store = RunStore(env["tmp"] / f"s{len(asked)}")
+        return run(env, store=store).record["leak_check"]
+
+    def checked(train: str, val: str | None = None, **changed: Any) -> dict[str, Any]:
+        def split(name: str) -> list[dict[str, Any]]:
+            return [{"dataset": "lab/Toy-STR@v1", "split": name, "ids": None}]
+
+        data = {"train": split(train), "val": split(val) if val else []}
+        recipe = {"recipe": "probe/1", "data": data, "select": "accuracy"} | changed
+        note.update(schema="training-record/1", model="lab/Toy", version="v2", recipe=recipe)
+        return leaks()
+
+    plain = leaks()  # no record: as the card says
+    assert plain["A"]["status"] == "unknown" and asked == ["lab/Toy/training.json"]
+    assert checked("train") == plain  # the card names the data of the encoder
+    found = checked("train", val="a")
+    assert found["A"]["status"] == "selected" and found["B"] == plain["B"]
+    assert "selected on split a" in found["A"]["reasons"][0]
+    assert checked("train", val="a", init="scratch", select=None) == plain  # it chose nothing
+    with pytest.raises(EvaluationError, match="split a is the training data of the model"):
+        checked("a")
+    note["version"] = "v1"  # the record of another version
+    assert leaks() == plain
+    note.update(version="v2", recipe={})
+    with pytest.raises(EvaluationError, match=r"lab/Toy@v2: the training.json of its repository"):
+        leaks()
+
+
 @register_node("evaltest.CutReader@1")
 class CutReader(Reader):
     """The reader, with the answers DOG cut by a token limit."""

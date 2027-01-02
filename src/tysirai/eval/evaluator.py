@@ -673,19 +673,66 @@ and those that chose it (`tysirai.train.recipe.training_data`)."""
 
 
 def _training_record(model: GraphModel) -> dict[str, Any] | None:
-    """The record written beside a model read from a folder, for a model without a card: `init`
+    """The record written beside a model read from a folder, or that of a published model: `init`
     and `data`, the training splits by `dataset`, `split` and `ids` (the hash of an ids file,
     or None for the whole split). None when there is no record."""
     if (point := getattr(model, "checkpoint", None)) is not None:
         return dict(point["training"]) if point["training"] else None
     name = getattr(model, "loaded_from", None)
-    if getattr(model, "card", None) is not None or not name or not name.startswith("file://"):
+    if not name:
         return None
+    if not name.startswith("file://"):
+        if model.training_record is None:  # asked once per model
+            model.training_record = _published_record(model) or {}
+        return model.training_record or None
     path = Path(name.removeprefix("file://")) / TRAINING_RECORD
     if not path.is_file():
         return None
     record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
     return record
+
+
+def _published_record(model: GraphModel) -> dict[str, Any] | None:
+    """The record (`training-record/1`) that the host of a published model keeps beside its
+    versions, in the form of `tysirai.train.recipe.training_data`. None when the host has none,
+    offline, and for a record of another version: it says nothing about this one."""
+    from tysirai.hosts.base import NoteReader
+    from tysirai.hosts.exporters.huggingface import TRAINING_SCHEMA
+    from tysirai.hosts.names import parse_ref
+    from tysirai.hosts.resolver import open_hosts
+
+    source = model.provenance or {}
+    if "host" not in source or model.outside is not None:
+        return None
+    ref = parse_ref(source["name"])
+    if ref.kind == "hf":
+        from tysirai.api import resolve_ref
+
+        store: Any = resolve_ref(ref)[0]
+    else:
+        store = next((s for s in open_hosts() if s.name == source["host"]), None)
+    data = store.read_note(ref.repo, TRAINING_RECORD) if isinstance(store, NoteReader) else None
+    if data is None:
+        return None
+    try:
+        note = json.loads(data)
+        if note.get("schema") != TRAINING_SCHEMA:
+            return None
+        if (note["model"], note["version"]) != (ref.repo, ref.version):
+            return None
+        recipe = note["recipe"]
+        init = recipe.get("init", "pretrained")  # a probe is fitted on a trained encoder
+        # a probe always chooses `C` on its validation; a training only with `select`
+        chosen = recipe["data"].get("val", []) if recipe.get("select") is not None else []
+        return {
+            "init": init if isinstance(init, str) else "pretrained",
+            "data": [{"ids": None, **split} for split in recipe["data"]["train"]],
+            "selected_on": [{"ids": None, **split} for split in chosen],
+        }
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise EvaluationError(
+            f"{source['name']}: the {TRAINING_RECORD} of its repository cannot be read ({exc!r})"
+        ) from exc
 
 
 def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:
@@ -909,9 +956,14 @@ def _leak_check(
         for s in record.get("selected_on", [])
         if _same_data(s, tested, names) and shares(s)
     ]
-    if local is not None and record.get("init", "scratch") != "scratch":
+    listed = used if isinstance(used, list) else []  # the card names the data of the start too
+    if local is not None and not listed and record.get("init", "scratch") != "scratch":
         reasons.append("the training started from other weights, whose data is not recorded")
     for split in local or []:
+        if not names.same(split["dataset"], ref) and any(
+            names.same(item.dataset, split["dataset"]) for item in listed
+        ):
+            continue  # the reason is given below, for the entry of the card
         if "@" not in split["dataset"]:  # the version that was read is not in the record
             same = names.same(split["dataset"], ref)
             what = f"trained on {split['dataset']}" if same else other(split["dataset"])

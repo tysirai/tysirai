@@ -109,6 +109,12 @@ the `val` splits of a probe), `leak_check` is `selected`: the score is not a tes
 board shows the overlap of such a run as unknown. A record written by v0.1.7 or earlier does not
 name these splits.
 
+A published model is checked in the same way by the `training.json` of its repository, in addition
+to its card: the file of the loaded version, or the record beside the versions
+([training](training.md)) when it is of the loaded version. What the training started from is then
+taken from the card. Without such a record, and offline for a record beside the versions, only the
+card is used. The record beside the versions does not have the units of arrays.
+
 For a model trained on numeric arrays, `training.json` also has `arrays`: the unit and the missing
 value of the training data, or the unit of each field of a lidar scan, and the sensor when the model
 converts scans to range images. A test set with another unit, missing value or sensor is refused

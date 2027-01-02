@@ -77,6 +77,16 @@ def test_load_by_name_matches_a_local_load(
     assert partial.provenance is not None and "weights" not in partial.provenance
 
 
+def test_the_training_record_of_a_version_is_read(store: FilesystemHost, saved: Path) -> None:
+    assert load("tysirai/toy@v1", hosts=[store]).training_record is None
+    (saved / "training.json").write_text('{"data": []}', encoding="utf-8")
+    store.publish(saved, "tysirai/toy", "v2")
+    assert load("tysirai/toy@v2", hosts=[store]).training_record == {"data": []}
+    (saved / "training.json").write_text('{"schema": "training-record/1"}', encoding="utf-8")
+    store.publish(saved, "tysirai/toy", "v3")
+    assert load("tysirai/toy@v3", hosts=[store]).training_record is None  # asked at the host
+
+
 def test_package_level_functions() -> None:
     assert tysirai.load is load and tysirai.fetch is fetch
     with pytest.raises(AttributeError):

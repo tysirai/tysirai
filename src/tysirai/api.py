@@ -145,6 +145,11 @@ def load(
         text = (folder / prefix / "generation.json").read_text(encoding="utf-8")
         model.generation = json.loads(text)
     if resolved is not None:
+        if (folder / "training.json").is_file():
+            text = (folder / "training.json").read_text(encoding="utf-8")
+            record = json.loads(text)
+            if "data" in record:  # else the record of `training_cards.py`, read from the host
+                model.training_record = record
         model.provenance = {
             "name": pinned,
             "host": resolved.host,
