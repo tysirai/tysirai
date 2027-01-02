@@ -1718,6 +1718,12 @@ def test_the_components_of_a_stack_are_checked(
     model = tysirai.load(nested)
     model.component_records["read"].changed = True
     assert "weights were changed" in leaks(model)["A"]["reasons"][1]
+    trained("train", [])
+    model = tysirai.build(stack(source))  # trained further in memory: nothing was written
+    with torch.no_grad():
+        model.executor.node("read__reader").shift.add_(0.01)
+    (why,) = leaks(model)["A"]["reasons"]
+    assert why.startswith("component read: its weights were changed")
 
     def published() -> Any:
         model = tysirai.load(nested)

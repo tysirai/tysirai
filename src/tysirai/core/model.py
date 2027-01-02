@@ -244,10 +244,19 @@ class GraphModel(nn.Module):
                 h.update(t.reshape(-1).view(torch.uint8).numpy())
         return {name: h.hexdigest() for name, h in hashes.items()}
 
+    def changed_components(self) -> set[str]:
+        """The components whose weights are not those that they came with."""
+        now, found = self.component_weights(), self.component_records
+        return {
+            name
+            for name, record in found.items()
+            if record.changed or record.weights not in (None, now.get(name))
+        }
+
     def _component_entries(self) -> dict[str, dict[str, Any]]:
         """The `components` of `tysirai.json`. The path of a local folder is not written, since
         the file is made to be published."""
-        now = self.component_weights()
+        changed = self.changed_components()
         entries = {}
         for name, model in self.components.items():
             record = self.component_records.get(name, ComponentRecord())
@@ -260,7 +269,7 @@ class GraphModel(nn.Module):
                 entry["provenance"] = provenance
             if record.files:
                 entry["files"] = record.files
-            if record.changed or record.weights not in (None, now[name]):
+            if name in changed:
                 entry["changed"] = True
             entries[name] = entry
         return entries

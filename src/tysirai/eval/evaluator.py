@@ -739,12 +739,15 @@ class _Part:
     keys: Sequence[str] | None = None
     """Its nodes in the graph of a stack, without those of its own components; else None."""
     changed: bool = False
+    """The record of a saved stack says that its weights were changed."""
+    name: str = ""
+    """`det`, or `det.inner` for a component inside a component."""
 
 
 def _parts(model: GraphModel) -> Iterator[_Part]:
     """The model, then the components it was built from, also those inside a component."""
 
-    def walk(part: _Part, name: str, start: str) -> Iterator[_Part]:
+    def walk(part: _Part, start: str) -> Iterator[_Part]:
         inner = {
             n: f"{start}{n}{SEP}"
             for n, ref in (getattr(part.origin, "components", None) or {}).items()
@@ -752,18 +755,19 @@ def _parts(model: GraphModel) -> Iterator[_Part]:
         }
         nodes = part.keys or ()
         own = [k for k in nodes if not k.startswith(tuple(inner.values()))]
-        yield _Part(part.label, part.origin, own, part.changed)
+        yield _Part(part.label, part.origin, own, part.changed, part.name)
         for n, begin in inner.items():
             keys = [k for k in nodes if k.startswith(begin)]
             record = part.origin.component_records.setdefault(n, ComponentRecord())
             if record.origin is None:
                 given = part.origin.component_provenance.get(n)
                 record.origin = _read_origin(given, source_of(model, keys) is not None)
-            label = f"component {name}{n}: "
-            yield from walk(_Part(label, record.origin, keys, record.changed), f"{name}{n}.", begin)
+            name = f"{part.name}.{n}" if part.name else n
+            inside = _Part(f"component {name}: ", record.origin, keys, record.changed, name)
+            yield from walk(inside, begin)
 
     if getattr(model, "components", None):
-        yield from walk(_Part("", model, list(model.executor.keys)), "", "")
+        yield from walk(_Part("", model, list(model.executor.keys)), "")
     else:
         yield _Part("", model)
 
@@ -1010,9 +1014,11 @@ def _leak_check(
     top, *components = _parts(model)
     card = getattr(model, "card", None)
     whole = card is not None and isinstance(card.lineage.training_data, list)
+    trained = components and _trained_on(model) is None  # with a record, that says how
+    changed = model.changed_components() if trained else set()
     for part in (top, *components):
         selected, unknown = _part_reasons(model, part, srcs, names, compared)
-        if part.changed and _trained_on(model) is None:
+        if trained and (part.changed or part.name in changed):
             unknown.append("its weights were changed in the stack; that training is not recorded")
         chosen += [f"{part.label}{reason}" for reason in selected]
         if part is top or not whole:
