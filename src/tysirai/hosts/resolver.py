@@ -1,12 +1,13 @@
 """Open the configured hosts and resolve names through them, in order.
 
 A backend is a factory from a `HostConfig` to a `Store` (and, if it can, a `Publisher`).
-Backends register by kind; `filesystem` and `huggingface` are built in.
+`filesystem` and `huggingface` are built in; other kinds come from installed packages
+(`tysirai.hosts.kinds`), or from `register_backend` in the same process.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, Store
 from tysirai.hosts.config import HostConfig, UserConfig, cache_dir, check_publisher, load_config
@@ -37,22 +38,48 @@ def register_backend(kind: str, factory: Factory) -> None:
 
 
 def open_host(config: HostConfig) -> Store:
-    """The backend of one configured host."""
-    factory = BACKENDS.get(config.kind)
-    if factory is None:
-        raise HostError(f"host {config.name!r}: no backend for kind {config.kind!r} yet")
-    return factory(config)
+    """The backend of one configured host: one of `BACKENDS`, else of an installed package."""
+    if (factory := BACKENDS.get(config.kind)) is not None:
+        return factory(config)
+    from tysirai.hosts.kinds import open_package_host
+
+    return open_package_host(config)
 
 
 def open_hosts(config: UserConfig | None = None) -> list[Store]:
-    """Backends of the configured hosts, in order. Hosts without a backend are skipped."""
+    """Backends of the configured hosts, in order. A kind that is not installed is an error."""
     config = config if config is not None else load_config()
-    return [open_host(h) for h in config.hosts if h.kind in BACKENDS]
+    stores = [open_host(h) for h in config.hosts]
+    schemes: dict[str, str] = {}
+    for store in stores:
+        scheme, kind = getattr(store, "scheme", None), getattr(store, "kind", "")
+        if scheme is not None and schemes.setdefault(scheme, kind) != kind:
+            raise HostError(
+                f"the kinds of hosts {schemes[scheme]!r} and {kind!r} both have addresses with "
+                f"{scheme}://; keep one of them in config.yaml"
+            )
+    return stores
 
 
-def address_host(ref: Ref) -> Store:
-    """The host of an explicit `hf://` address. It has its own cache, apart from the configured
-    hosts."""
+def address_host(ref: Ref, stores: Sequence[Store] | None = None) -> Store:
+    """The host of an explicit address: for `hf://` one with its own cache, apart from the
+    configured hosts; for the scheme of a package the first of `stores` (default: the
+    configured hosts) that has it and serves the organization."""
+    if ref.kind == "package":
+        check_publisher(ref.org or "", str(ref))
+        own = [
+            store for store in (open_hosts() if stores is None else stores)
+            if getattr(store, "scheme", None) == ref.scheme
+        ]  # fmt: skip
+        for store in own:
+            if served_by(store, ref.org or ""):
+                return store
+        missing = (
+            f"add {ref.org!r} to `organizations` of the host {own[0].name!r}"
+            if own
+            else "add a host whose kind has this scheme to `hosts`"
+        )
+        raise HostError(f"{ref}: no configured host reads this address; {missing} in config.yaml")
     from tysirai.hosts.huggingface import HuggingFaceHost
 
     if ref.version is not None and ref.version != LATEST:
@@ -78,9 +105,12 @@ def dataset_host(org: str) -> Store:
 def served(org: str, stores: list[Store]) -> bool:
     """Whether the names of `org` belong to TysirAI or to one of the hosts, so that a missing one
     is an error and never looked for elsewhere. A host that cannot tell counts as serving it."""
-    return org.casefold() == "tysirai" or any(
-        not hasattr(store, "serves") or store.serves(org) for store in stores
-    )
+    return org.casefold() == "tysirai" or any(served_by(store, org) for store in stores)
+
+
+def served_by(store: Store, org: str) -> bool:
+    """Whether the names of `org` belong to the host; True when it cannot tell."""
+    return not hasattr(store, "serves") or bool(store.serves(org))
 
 
 def resolve(repo: str, version: str | None, stores: list[Store]) -> tuple[Store, Resolved]:

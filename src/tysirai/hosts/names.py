@@ -6,7 +6,9 @@ addresses:
 - `tysirai/CRNN-STR@v1`: organization, name and a frozen version;
 - `tysirai/CRNN-STR@latest` or `tysirai/CRNN-STR`: the latest version (resolved, then recorded);
 - `google/vit-base-patch16-224@<full commit>`: a repository of another library;
-- `hf://org/repo[@revision]` and `file:///path`: explicit addresses, for one-off use.
+- `hf://org/repo[@revision]` and `file:///path`: explicit addresses, for one-off use;
+- `<scheme>://org/name[@v1]`: an address of a configured host whose kind comes from a package
+  (`tysirai.hosts.kinds`), for one's own computer.
 
 Built on: re (standard library).
 """
@@ -16,7 +18,7 @@ from __future__ import annotations
 import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 _PART = r"[A-Za-z0-9](?:[A-Za-z0-9._-]{0,94}[A-Za-z0-9])?"
@@ -27,9 +29,17 @@ COMMIT = re.compile(r"[0-9a-f]{40}")
 _PATH = re.compile(r"[/.~\\]|[A-Za-z]:[/\\]|[^/\\]*[/\\][^/\\]*[/\\]")  # what a path starts with
 _HF = re.compile(rf"hf://(?P<org>{_PART})/(?P<name>{_PART})(?:@(?P<rev>[^@\s]+))?")
 
+_OTHER = re.compile(
+    rf"(?P<scheme>[a-z][a-z0-9+.-]*)://(?P<org>{_PART})/(?P<name>{_PART})(?:@(?P<rev>[^@/\s]+))?"
+)
+URL_SCHEMES = frozenset(
+    {"file", "ftp", "git", "gs", "hf", "http", "https", "rtsp", "s3", "sftp", "ssh"}
+)
+"""Schemes with a meaning of their own, which a package cannot take for its addresses."""
+
 LATEST = "latest"
 
-Kind = Literal["logical", "hf", "file"]
+Kind = Literal["logical", "hf", "file", "package"]
 
 
 class RefError(ValueError):
@@ -42,7 +52,8 @@ class Ref:
 
     For `logical` and `hf` references, `org` and `name` are set; `version` is a tag such as
     `v1`, `latest`, or `None` when no version was written. For `hf`, `version` is the raw
-    revision after `@`. For `file`, `path` is set.
+    revision after `@`. For `file`, `path` is set. `package` is an address with the `scheme` of
+    a kind of host from a package, with an `org`, a `name` and a version tag.
     """
 
     kind: Kind
@@ -50,6 +61,7 @@ class Ref:
     name: str | None = None
     version: str | None = None
     path: str | None = None
+    scheme: str | None = None
 
     @property
     def repo(self) -> str:
@@ -60,12 +72,12 @@ class Ref:
 
     def with_version(self, version: str) -> Ref:
         """The same reference with another version."""
-        return Ref(self.kind, self.org, self.name, version, self.path)
+        return replace(self, version=version)
 
     def __str__(self) -> str:
         if self.kind == "file":
             return f"file://{self.path}"
-        prefix = "hf://" if self.kind == "hf" else ""
+        prefix = {"hf": "hf://", "package": f"{self.scheme}://"}.get(self.kind, "")
         suffix = f"@{self.version}" if self.version else ""
         return f"{prefix}{self.org}/{self.name}{suffix}"
 
@@ -119,6 +131,10 @@ def parse_ref(text: str) -> Ref:
         if not m:
             raise RefError(f"{shown!r}: expected hf://org/repo or hf://org/repo@revision")
         return Ref("hf", m["org"], m["name"], m["rev"])
+    if (m := _OTHER.fullmatch(text)) and m["scheme"] not in URL_SCHEMES:
+        if m["rev"] not in (None, LATEST):
+            check_version(m["rev"])
+        return Ref("package", m["org"], m["name"], m["rev"], scheme=m["scheme"])
     if "://" in text:
         raise RefError(f"{shown!r}: unknown address scheme; use hf:// or file://")
     m = _LOGICAL.fullmatch(text)

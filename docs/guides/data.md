@@ -205,7 +205,8 @@ with it (`tysirai/catalog@v14` for this one), so a newer catalog with fields the
 read never breaks it; `catalog: tysirai/catalog` follows the latest version instead. `catalog: file:///path/to/catalog` (or `TYSIRAI_CATALOG`)
 uses a local folder instead, for example a clone of
 [github.com/tysirai/catalog](https://github.com/tysirai/catalog). A file without `hosts` uses the
-default hosts (a local store, then Hugging Face); `hosts: []` uses none.
+default hosts (a local store, then Hugging Face); `hosts: []` uses none. A package can add
+another kind of host ([Your own host](own-host.md)).
 
 `publishers` limits the organizations that a model may come from by an `hf://` address, or by the name of a model of another library, for a shared server or for the HTTP API and the MCP server, which load models by name for other programs. Without it, any organization is allowed. `TYSIRAI_PUBLISHERS` (names separated by commas) replaces it, so a server can set it without a file. Names are compared without case, as on the Hub. The list does not cover the hosts of `hosts`, which are yours, nor the repositories that a graph names for its weights (pinned to a commit).
 

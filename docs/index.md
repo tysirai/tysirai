@@ -31,6 +31,7 @@ answering, histopathology, retina and brain MRI, with voice, skin lesion segment
 - [Video nodes](guides/video.md): clips of a dataset for a video backbone, and their classification.
 - [Exporting a model](guides/export.md): `tysirai export` to ONNX or TensorFlow Lite, checked on the fidelity set.
 - [The list of layers](reference/layers.md): `layers.json`, every operation of a network, to build it again in another framework.
+- [Your own host](guides/own-host.md): load models from another kind of host, which a package adds.
 - [GitHub Action](guides/github-action.md): evaluate a model on a protocol in a GitHub workflow.
 
 ## Reference

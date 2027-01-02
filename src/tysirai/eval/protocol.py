@@ -405,6 +405,9 @@ class Features(_Strict):
             ref = parse_ref(self.model)
         except RefError as exc:
             raise ValueError(f"model: {exc}") from None
+        if ref.kind == "package":
+            raise ValueError(f"model: {self.model!r} is an address of your own host: nobody else "
+                             "can load it")  # fmt: skip
         if ref.kind == "file" or ref.version in (None, LATEST):
             raise ValueError(f"model: pin a version, for example {self.model}@v1")
         return self
