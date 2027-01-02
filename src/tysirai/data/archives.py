@@ -245,7 +245,7 @@ class _Name(_Strict):
 
 def _card(name: str) -> tuple[Path, dict[str, Any]]:
     ref = parse_ref(name)
-    if ref.kind == "hf":
+    if ref.kind not in ("logical", "file"):
         raise CatalogError(f"{name!r}: expected 'org/name@v1' or a card folder (file://PATH)")
     known = []
     folders = [Path(ref.path or "")] if ref.kind == "file" else _folders(ref.repo)

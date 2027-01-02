@@ -49,6 +49,8 @@ class Resolved:
     """Revision of the host (for example a git commit), kept as extra information."""
     files: dict[str, str] = field(default_factory=dict)
     """SHA-256 of every file, when the host records them."""
+    kind: str | None = None
+    """Kind of the host, when it comes from a package (`tysirai.hosts.kinds`)."""
 
 
 @runtime_checkable

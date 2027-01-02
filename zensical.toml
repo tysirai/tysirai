@@ -43,6 +43,7 @@ nav = [
     "guides/lidar.md",
     "guides/mcp.md",
     "guides/github-action.md",
+    "guides/own-host.md",
   ] },
   { "Reference" = [
     "reference/cli.md",
@@ -139,6 +140,7 @@ nav = [
 "vlm.md" = "guides/vlm.md"
 "mcp.md" = "guides/mcp.md"
 "github-action.md" = "guides/github-action.md"
+"own-host.md" = "guides/own-host.md"
 "video-nodes.md" = "guides/video.md"
 "cli.md" = "reference/cli.md"
 "graph-format.md" = "reference/graph-format.md"

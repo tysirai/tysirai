@@ -6,6 +6,11 @@ Logical names are resolved through the hosts of `~/.tysirai/config.yaml`, in ord
       - {name: local, kind: filesystem, root: ~/.tysirai/store}
       - {name: hf, kind: huggingface, namespace: tysirai}
 
+An installed package can add other kinds (`tysirai.hosts.kinds`). Such a host needs
+`organizations`, the names it may answer for, and has the settings of its kind:
+
+      - {name: lab, kind: labstore, organizations: [my-lab], server: "https://store.example.org"}
+
 The same file names the core catalog (`tysirai.catalog.source`; by default the
 `tysirai/catalog` version this release was built for), lists the dataset catalogs searched
 before it, and the folders where local copies of datasets are looked for:
@@ -36,7 +41,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
-from typing import Literal
+from typing import Any
 
 import yaml
 from platformdirs import user_cache_dir
@@ -52,22 +57,51 @@ class ConfigError(ValueError):
     """The user configuration is invalid."""
 
 
+BUILT_IN = ("filesystem", "huggingface")
+"""The kinds of hosts of TysirAI itself."""
+
+
 class HostConfig(BaseModel):
     """One host: a name, a backend kind and its settings."""
 
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="allow")  # the settings of a kind from a package
 
     name: str = Field(min_length=1, pattern=r"^[A-Za-z0-9_-]+$")
-    kind: Literal["filesystem", "huggingface"]
+    kind: str = Field(min_length=1)
+    """`filesystem`, `huggingface`, or a kind of an installed package."""
     root: str | None = None
     """Root folder or fsspec URL, for `filesystem` hosts."""
     namespace: str | None = None
     """Organization on the host, for `huggingface` hosts."""
     token_env: str | None = None
     """Name of the environment variable that holds a token; never the token itself."""
+    organizations: list[str] | None = None
+    """The organizations whose names the host may answer, for a kind from a package."""
+
+    @property
+    def settings(self) -> dict[str, Any]:
+        """What the configuration gives to a kind from a package: all but the name, the kind and
+        the organizations."""
+        ours = {"name", "kind", "organizations"}
+        given = {k: getattr(self, k) for k in self.model_fields_set - ours}
+        return {**given, **(self.model_extra or {})}
 
     @model_validator(mode="after")
     def _check_settings(self) -> HostConfig:
+        if self.kind not in BUILT_IN:
+            if not self.organizations:
+                raise ValueError(
+                    f"host {self.name!r}: a host of the kind {self.kind!r} needs 'organizations', "
+                    "the names it may answer for"
+                )
+            if "tysirai" in {o.casefold() for o in self.organizations}:
+                raise ValueError(
+                    f"host {self.name!r}: the names of 'tysirai' come only from the kinds "
+                    f"{list(BUILT_IN)}"
+                )
+            return self
+        if extra := sorted({*(self.model_extra or {})} | self.model_fields_set & {"organizations"}):
+            raise ValueError(f"host {self.name!r}: {extra} are not settings of {self.kind!r}")
         if self.kind == "filesystem" and not self.root:
             raise ValueError(f"host {self.name!r}: a filesystem host needs 'root'")
         if self.kind == "huggingface" and self.root:

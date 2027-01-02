@@ -161,6 +161,7 @@ def load(
         model.provenance = {
             "name": pinned,
             "host": resolved.host,
+            **({"host_kind": resolved.kind} if resolved.kind else {}),
             "revision": resolved.revision,
             "files": dict(resolved.files),
         }
@@ -215,6 +216,8 @@ def find_outside(
         read = [*settings_files(about), *weight_files(about, folder)]
         digests = {rel: sha256_file(folder / rel) for rel in read}
         return OutsideModel(folder, replace(about, sha256=digests), f"file://{folder}")
+    if ref.kind == "package":
+        return None  # such a host serves versions of TysirAI models only
     commit = ref.version if COMMIT.fullmatch(ref.version or "") else None
     if ref.version is not None and commit is None:
         return None
@@ -502,8 +505,8 @@ def check_model_files(
 def resolve_ref(ref: Ref, hosts: Sequence[Store] | None = None) -> tuple[Store, Resolved]:
     """The store and version of a hosted reference: an explicit `hf://` address has its own
     host, a logical name is looked up in the configured hosts."""
-    if ref.kind == "hf":
-        store = resolver.address_host(ref)
+    if ref.kind in ("hf", "package"):
+        store = resolver.address_host(ref, hosts)
         return store, store.resolve(ref.repo, ref.version)
     stores = list(hosts) if hosts is not None else resolver.open_hosts()
     return resolver.resolve(ref.repo, ref.version, stores)

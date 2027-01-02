@@ -995,6 +995,8 @@ def open_dataset(
         ref = parse_ref(name)
         commit = ref.version if COMMIT.fullmatch(ref.version or "") else None
         newest = ref.version in (None, LATEST)
+        # the address of a configured host is never looked for elsewhere
+        newest = newest and ref.kind == "logical"
         if source is None and (commit or newest) and not served(ref.org or "", open_hosts()):
             address = f"hf://datasets/{ref.repo}" + (f"@{commit}" if commit else "")
             made = from_hub(address, download=True, to=folder, inputs=inputs, subset=subset)
