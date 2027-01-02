@@ -1419,6 +1419,8 @@ def _compile(model: GraphModel, names: list[str]) -> list[str]:
     if unknown:
         raise TrainingError(f"compile: the graph has no node {unknown}")
     built = [n for n in model.executor.order if n in names]
+    if unread := sorted(set(names) - set(built)):
+        raise TrainingError(f"compile: no output reads the nodes {unread}")
     for name in built:
         # the random numbers of a run without it: else another dropout, and no exact resume
         model.executor.node(name).compile(options={"fallback_random": True})

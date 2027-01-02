@@ -454,7 +454,7 @@ compile: [backbone]                 # graph nodes that torch.compile compiles; d
 3. **Results.** The losses can differ in the last digits from a run without it, since the compiled code may
    order its operations in another way.
 4. **Resume.** A run can be resumed with another list, also an empty one.
-5. **Errors.** A name that is not a node of the graph stops the run, and so does a node that cannot be
+5. **Errors.** A name that is not a node of the graph, or a node that no output reads, stops the run, and so does a node that cannot be
    compiled: the error names it. PyTorch needs a C++ compiler for the CPU (on Windows `cl`, in the
    command prompt of Visual Studio) and Triton for a GPU. `--check` trains one step, so it finds both.
    It is refused with FSDP2, and `--overfit` and `--detect-anomaly` leave it out.

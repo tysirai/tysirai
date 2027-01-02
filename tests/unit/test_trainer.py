@@ -792,6 +792,11 @@ def test_a_node_that_cannot_be_compiled_is_named(
 ) -> None:
     with pytest.raises(TrainingError, match=r"compile: the graph has no node \['none'\]"):
         train(_recipe(tmp_path, compile=["none"]), tmp_path / "a", data=_data(), device="cpu")
+    spare = {**GRAPH, "nodes": {**GRAPH["nodes"], "spare": GRAPH["nodes"]["cols"]}}
+    (tmp_path / "spare.json").write_text(json.dumps(spare), encoding="utf-8")
+    unread = _recipe(tmp_path, model=str(tmp_path / "spare.json"), compile=["cols", "spare"])
+    with pytest.raises(TrainingError, match=r"no output reads the nodes \['spare'\]"):
+        train(unread, tmp_path / "d", data=_data(), device="cpu")
 
     def broken(graph: Any, examples: Any) -> Any:
         raise RuntimeError("no compiler")
