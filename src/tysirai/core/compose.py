@@ -27,13 +27,15 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import (
     CONFIG_NAME,
+    ORIGIN,
     SEP,
     ComponentRecord,
     GraphModel,
@@ -126,6 +128,13 @@ def compose(
         record = ComponentRecord(stack.slots.get(name), weights=weights[name])
         if name in components and components[name].provenance is None:
             record.files = components[name].saved_files
+        if name in components:
+            part = components[name]
+            record.origin = SimpleNamespace(**{k: getattr(part, k) for k in ORIGIN})
+            changed = part.changed_components() if part.components else set()
+            record.origin.component_records = {  # the hashes above are of the weights of now
+                n: replace(r, changed=n in changed) for n, r in part.component_records.items()
+            }
         model.component_records[name] = record
     return model.eval() if components else model  # trained weights: ready to predict
 

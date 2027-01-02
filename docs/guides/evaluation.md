@@ -133,6 +133,17 @@ taken from the card. Without such a record, and offline for a record beside the 
 card is used. When the host cannot be reached, the evaluation goes on and `leak_check` is
 `unknown` with this reason. The record beside the versions does not have the units of arrays.
 
+The components of a stack are checked in the same way, each by its own card and record, and a
+message starts with the name of the component (`component det: ...`). Four points:
+
+1. A stack without a card is `checked` when each component is, and all its weights are in them.
+2. When the card of the stack names its training data, what is not known of a component is not
+   listed. A component that was trained on the test samples is refused all the same.
+3. A saved stack does not have the records of its components. Those of a published component are
+   read from its host; a component from a local folder is `unknown`.
+4. An oracle has no training data, so it is not checked. The units of arrays are not compared for
+   a component.
+
 For a model trained on numeric arrays, `training.json` also has `arrays`: the unit and the missing
 value of the training data, or the unit of each field of a lidar scan, and the sensor when the model
 converts scans to range images. A test set with another unit, missing value or sensor is refused

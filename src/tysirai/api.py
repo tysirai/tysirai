@@ -321,11 +321,17 @@ def read_config(store: FileReader, resolved: Resolved, backend: str | None = Non
     nested = any(f.startswith(f"{BACKENDS}/") for f in resolved.files)
     if CONFIG_NAME in resolved.files and not nested and backend in (None, "torch"):
         return store.read_file(resolved, CONFIG_NAME)
-    card = None
-    if CARD_NAME in resolved.files:
-        text = store.read_file(resolved, CARD_NAME).decode("utf-8")
-        card = ModelCard.parse(load_yaml(text, CARD_NAME, strict=False), resolved.repo)
-    return store.read_file(resolved, build_prefix(card, backend) + CONFIG_NAME)
+    return store.read_file(
+        resolved, build_prefix(read_card(store, resolved), backend) + CONFIG_NAME
+    )
+
+
+def read_card(store: FileReader, resolved: Resolved) -> ModelCard | None:
+    """The card of a published version, if it has one, read without its weights."""
+    if CARD_NAME not in resolved.files:
+        return None
+    text = store.read_file(resolved, CARD_NAME).decode("utf-8")
+    return ModelCard.parse(load_yaml(text, CARD_NAME, strict=False), resolved.repo)
 
 
 def _published_weights(model: GraphModel, files: Mapping[str, str]) -> str:
