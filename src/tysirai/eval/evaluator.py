@@ -695,8 +695,9 @@ def _training_record(model: GraphModel) -> dict[str, Any] | None:
 def _published_record(model: GraphModel) -> dict[str, Any] | None:
     """The record (`training-record/1`) that the host of a published model keeps beside its
     versions, in the form of `tysirai.train.recipe.training_data`. None when the host has none,
-    offline, and for a record of another version: it says nothing about this one."""
-    from tysirai.hosts.base import NoteReader
+    offline, and for a record of another version: it says nothing about this one. Only `unread`,
+    the reason, when the host cannot be asked: a model in the cache is evaluated without it."""
+    from tysirai.hosts.base import HostError, NoteReader
     from tysirai.hosts.exporters.huggingface import TRAINING_SCHEMA
     from tysirai.hosts.names import parse_ref
     from tysirai.hosts.resolver import open_hosts
@@ -705,13 +706,17 @@ def _published_record(model: GraphModel) -> dict[str, Any] | None:
     if "host" not in source or model.outside is not None:
         return None
     ref = parse_ref(source["name"])
-    if ref.kind == "hf":
-        from tysirai.api import resolve_ref
+    try:
+        if ref.kind == "hf":
+            from tysirai.api import resolve_ref
 
-        store: Any = resolve_ref(ref)[0]
-    else:
-        store = next((s for s in open_hosts() if s.name == source["host"]), None)
-    data = store.read_note(ref.repo, TRAINING_RECORD) if isinstance(store, NoteReader) else None
+            store: Any = resolve_ref(ref)[0]
+        else:
+            store = next((s for s in open_hosts() if s.name == source["host"]), None)
+        data = store.read_note(ref.repo, TRAINING_RECORD) if isinstance(store, NoteReader) else None
+    except (HostError, OSError) as exc:  # the other HTTP errors of the Hub are an OSError
+        why = str(exc).partition("\n")[0]
+        return {"unread": f"the record of its training could not be read from the host ({why})"}
     if data is None:
         return None
     try:
@@ -721,9 +726,12 @@ def _published_record(model: GraphModel) -> dict[str, Any] | None:
         if (note["model"], note["version"]) != (ref.repo, ref.version):
             return None
         recipe = note["recipe"]
-        init = recipe.get("init", "pretrained")  # a probe is fitted on a trained encoder
-        # a probe always chooses `C` on its validation; a training only with `select`
-        chosen = recipe["data"].get("val", []) if recipe.get("select") is not None else []
+        # a field that the recipe file leaves out is not in the record. A probe is fitted on a
+        # trained encoder, and always chooses `C` on its validation; a training only with `select`
+        probe = recipe.get("recipe") == "probe/1"
+        init = "pretrained" if probe else recipe.get("init", "scratch")
+        selects = probe or recipe.get("select") is not None
+        chosen = recipe["data"].get("val", []) if selects else []
         return {
             "init": init if isinstance(init, str) else "pretrained",
             "data": [{"ids": None, **split} for split in recipe["data"]["train"]],
@@ -738,7 +746,7 @@ def _published_record(model: GraphModel) -> dict[str, Any] | None:
 def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:
     """The training splits of the record of `model`, or None without a record."""
     record = _training_record(model)
-    return None if record is None else list(record["data"])
+    return None if record is None or "unread" in record else list(record["data"])
 
 
 def _trained_meaning(model: GraphModel, media: str) -> dict[str, Any] | None:
@@ -956,6 +964,8 @@ def _leak_check(
         for s in record.get("selected_on", [])
         if _same_data(s, tested, names) and shares(s)
     ]
+    if "unread" in record:
+        reasons.append(record["unread"])
     listed = used if isinstance(used, list) else []  # the card names the data of the start too
     if local is not None and not listed and record.get("init", "scratch") != "scratch":
         reasons.append("the training started from other weights, whose data is not recorded")

@@ -31,6 +31,7 @@ from tysirai.core.types import Port, Tensor, Text
 from tysirai.eval import evaluator
 from tysirai.eval.evaluator import EvaluationError, evaluate, model_identity
 from tysirai.eval.protocol import Protocol, ProtocolError
+from tysirai.hosts.base import HostError
 from tysirai.hosts.integrity import sha256_file
 from tysirai.models.cards import TrainingData
 from tysirai.runs.store import RunError, RunStore, check_run, merge_runs
@@ -1581,12 +1582,15 @@ def test_a_published_model_is_checked_by_the_record_of_its_repository(
     """#1181: `training.json` beside the versions, as `scripts/training_cards.py` writes it."""
     note: dict[str, Any] = {}
     asked: list[str] = []
+    failure: list[Exception] = []
 
     class Host:
         name = "hub"
 
         def read_note(self, repo: str, rel: str) -> bytes | None:
             asked.append(f"{repo}/{rel}")
+            if failure:
+                raise failure[0]
             return json.dumps(note).encode() if note else None
 
     monkeypatch.setattr("tysirai.hosts.resolver.open_hosts", lambda: [Host()])
@@ -1615,7 +1619,24 @@ def test_a_published_model_is_checked_by_the_record_of_its_repository(
     found = checked("train", val="a")
     assert found["A"]["status"] == "selected" and found["B"] == plain["B"]
     assert "selected on split a" in found["A"]["reasons"][0]
-    assert checked("train", val="a", init="scratch", select=None) == plain  # it chose nothing
+    training = {"recipe": "recipe/1", "select": None}
+    assert checked("train", val="a", **training) == plain  # it chose nothing
+    del note["recipe"]["select"]  # the record has the recipe as it is in its file
+    model.card = None
+    assert leaks()["A"] == {"status": "checked"}  # `init` is scratch by default
+    note["recipe"]["recipe"] = "probe/1"  # `select` has a default: `C` was chosen on split a
+    assert leaks()["A"]["status"] == "selected"
+    model.card = SimpleNamespace(lineage=SimpleNamespace(training_data=[]))
+    said: list[str] = []
+    for error in (HostError("lab/Toy: the host cannot be reached"), OSError("403 Forbidden")):
+        failure[:] = [error]
+        model.training_record = None
+        made = run(env, store=RunStore(env["tmp"] / f"f{len(asked)}"), progress=said.append)
+        found = made.record["leak_check"]["A"]
+        assert found["status"] == "unknown" and str(error) in found["reasons"][0]
+        assert sum(str(error) in line for line in said) == 2  # one line per dataset
+    failure.clear()
+    model.card = model_card("lab/Web@v1")
     with pytest.raises(EvaluationError, match="split a is the training data of the model"):
         checked("a")
     note["version"] = "v1"  # the record of another version
