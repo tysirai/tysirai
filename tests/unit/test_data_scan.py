@@ -572,6 +572,28 @@ def test_a_card_of_a_configured_catalog_needs_no_core_catalog(
         find_card("tysirai/IIIT5K-STR@v1")
 
 
+def test_a_command_says_once_that_it_waits_for_the_registry(
+    env: dict[str, Path], monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setattr(scanner, "SILENT_WAIT", 0.1)
+    with Registry.locked():
+        pass
+    assert not caplog.records  # nobody else uses it
+
+    def wait() -> None:
+        with Registry.locked():
+            pass
+
+    with ThreadPoolExecutor(1) as pool:
+        with Registry.locked():
+            waiting = pool.submit(wait)
+            with pytest.raises(TimeoutError):  # it waits on after the message
+                waiting.result(timeout=1)
+        waiting.result(timeout=30)
+    (record,) = caplog.records
+    assert "waiting for it" in record.getMessage() and "registry.sqlite" in record.getMessage()
+
+
 def test_threads_give_the_same_copy(env: dict[str, Path], monkeypatch) -> None:
     """A copy of many files is read by several threads, with the same result."""
     (env["copy"] / TRAIN).unlink()

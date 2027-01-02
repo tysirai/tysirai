@@ -22,6 +22,7 @@ Built on: hashlib (through `tysirai.hosts.integrity`), os.walk, sqlite3.
 from __future__ import annotations
 
 import json
+import logging
 import os
 import sqlite3
 import uuid
@@ -36,7 +37,7 @@ from pathlib import Path, PurePosixPath
 from stat import S_ISREG
 from typing import Any
 
-from filelock import FileLock
+from filelock import FileLock, Timeout
 
 from tysirai.catalog.cards import DatasetCard, Variant
 from tysirai.catalog.listed import Listed, card_name, disk_name, file_code
@@ -53,11 +54,15 @@ __all__ = [
     "verify_split",
 ]
 
+logger = logging.getLogger(__name__)
+
 REGISTRY_FILE = "registry.sqlite"
 OLD_FILE = "data.json"
 LISTED = "files"
 """The variant name of a copy of a card of the format 3, which has no variants."""
 REGISTRY_SCHEMA = "data-registry/2"
+SILENT_WAIT = 3.0
+"""Seconds that a command waits for the registry before it says so."""
 MANY_FILES = 1000
 """From this number of files, a copy is read by `READERS` threads: opening a small file costs more
 than hashing it. A copy of a few large files is read one file at a time."""
@@ -242,9 +247,23 @@ def _old_copies(path: Path) -> list[Copy]:
     ]
 
 
-def _lock(path: Path) -> FileLock:
+@contextmanager
+def _lock(path: Path) -> Iterator[None]:
+    """The registry for this process alone. It waits for another one without a limit, since the
+    scan of a large folder takes hours, and says so once."""
     path.parent.mkdir(parents=True, exist_ok=True)
-    return FileLock(str(path.with_name(path.name + ".lock")))
+    lock = FileLock(str(path.with_name(path.name + ".lock")))
+    try:
+        lock.acquire(timeout=SILENT_WAIT)
+    except Timeout:
+        logger.warning(
+            "another tysirai process, such as a scan, uses the registry %s: waiting for it", path
+        )
+        lock.acquire()
+    try:
+        yield
+    finally:
+        lock.release()
 
 
 def _move_old(path: Path) -> None:
