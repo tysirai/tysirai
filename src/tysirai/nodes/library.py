@@ -297,6 +297,7 @@ class _Library(Node):
             local_files_only=True,
             use_safetensors=True,
             trust_remote_code=False,
+            use_kernels=False,  # layers from other repositories of the Hub (#1230)
             output_loading_info=True,
             **self._options(),
         )

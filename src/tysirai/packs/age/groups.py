@@ -71,7 +71,7 @@ class ImageClassifier(Node):
             processor = AutoImageProcessor.from_pretrained(self.model_id, revision=self.revision)
             with torch.inference_mode(False):
                 net = AutoModelForImageClassification.from_pretrained(
-                    self.model_id, revision=self.revision
+                    self.model_id, revision=self.revision, use_kernels=False
                 )
             names = [net.config.id2label[i] for i in range(net.config.num_labels)]
             if names != self.labels:

@@ -151,6 +151,7 @@ class External(Node):
                     dtype=DTYPES[self.dtype],
                     use_safetensors=True,
                     trust_remote_code=False,
+                    use_kernels=False,  # layers from other repositories of the Hub (#1230)
                     **({} if self.device_map is None else {"device_map": self.device_map}),
                 )
             tokenizer = getattr(processor, "tokenizer", None)
@@ -360,6 +361,7 @@ class External3(External2):
                 local_files_only=True,
                 use_safetensors=True,
                 trust_remote_code=False,
+                use_kernels=False,
                 output_loading_info=True,
                 **({} if self.device_map is None else {"device_map": self.device_map}),
             )

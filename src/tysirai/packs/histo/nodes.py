@@ -213,7 +213,10 @@ class HubDINOv2(HubEncoder):
 
                 shutil.copyfile(source, target)
             loaded: Any = Dinov2WithRegistersModel.from_pretrained(
-                folder, config=Dinov2WithRegistersConfig(**self.config), output_loading_info=True
+                folder,
+                config=Dinov2WithRegistersConfig(**self.config),
+                use_kernels=False,
+                output_loading_info=True,
             )
         net, info = loaded
         if any(info.get(k) for k in ("missing_keys", "unexpected_keys", "mismatched_keys")):
