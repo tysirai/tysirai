@@ -536,8 +536,13 @@ the READMEs that would change; every changed README passes the Hub's metadata ch
 the README at the head of the model repository changes, in a commit whose parent is the head
 the script read: the tags, and so the published versions, stay the same, and a concurrent
 commit makes the upload fail. A model is skipped when its head is not the version on the
-board, when the manifest of its head differs from the one of the version tag, when that tag is
+board (except for the case below), when the manifest of its head differs from the one of the version tag, when that tag is
 not the revision the runs of its row read (`revision`), or when a file at the head does not
 have the SHA-256 its manifest records. A board built from another host, a
 filesystem mirror for example, records no revision; its results are written only after the
 board is built from Hugging Face.
+
+A later version can have the same network, for example `v2` with an ONNX build added to the
+PyTorch one of `v1`. When every file of its default build has the SHA-256 that it has in the
+version on the board, its page gets the scores too, and the source of each one says "measured with
+v1, which has the same files". The board still has the row of `v1`.

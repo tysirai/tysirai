@@ -17,7 +17,9 @@ README is generated again from the boards of that run only.
 Every model is read at one commit, the head of its repository: the version of that commit
 (its `manifest.json`), the card and the current README. A model is skipped when its head is
 not the board's version (the head README describes the head version, and a publish commits
-the head before it tags the version, so the tags alone could be late), when its head manifest
+the head before it tags the version, so the tags alone could be late), unless the head is a later
+version whose default build has the same files, each with the same SHA-256: then every result
+says with which version it was measured. A model is also skipped when its head manifest
 (the hashes of its files) differs from the one at the version tag, when that tag is not the
 revision the row's runs read (`revision`), or when a file at the head does not have the
 SHA-256 its manifest records (the Hub's hash of a large file, the hash of the downloaded bytes
@@ -66,7 +68,7 @@ from tysirai.hosts.exporters.huggingface import (
     keep_output,
 )
 from tysirai.hosts.integrity import HOST_MANIFEST, sha256_file
-from tysirai.models.cards import CARD_NAME, ModelCard
+from tysirai.models.cards import CARD_NAME, ModelCard, build_prefix
 from tysirai.runs.store import canonical_hash
 
 
@@ -92,6 +94,34 @@ def _tagged_matches(
         return text is not None and json.loads(text) == record
     except ValueError:  # UnicodeDecodeError and JSONDecodeError
         return False
+
+
+def _same_build(
+    model: str, tagged: str | None, row: dict[str, Any], card: ModelCard, record: dict[str, Any]
+) -> bool:
+    """Whether the default build of `card`, a later version with the manifest `record`, has the
+    files that the board evaluated: those of the default build at the tag `tagged`, which must be
+    the revision of the row. The license and the fidelity set may differ."""
+    if tagged is None or tagged != row.get("revision"):
+        return False
+    try:
+        was = json.loads(_text(model, HOST_MANIFEST, tagged) or "{}")
+        old = ModelCard.parse(yaml.safe_load(_text(model, CARD_NAME, tagged) or ""), source=model)
+    except (ValueError, yaml.YAMLError):
+        return False
+    shared = card.files if card.backends else {}
+
+    def files(of: ModelCard, manifest: dict[str, Any]) -> dict[str, Any]:
+        found, prefix = manifest.get("files", {}), build_prefix(of)
+        return {r: found.get(f"{prefix}{r}") for r in of.build().files if r not in shared}
+
+    before, now = files(old, was), files(card, record)
+    return (
+        (old.version, was.get("version")) == (row["version"], row["version"])
+        and bool(now)
+        and None not in now.values()
+        and before == now
+    )
 
 
 def _head_holds(api: HfApi, model: str, head: str, files: dict[str, str]) -> bool:
@@ -163,15 +193,13 @@ def main() -> None:
             return "skipped"
         head = str(api.model_info(model).sha)
         record = json.loads(_text(model, HOST_MANIFEST, head) or "{}")
-        if record.get("version") != row["version"]:
-            print(
-                f"skip {model}: the board has {row['version']}, the head is {record.get('version')}"
-            )
-            return "skipped"
+        version = record.get("version")
+        later = version != row["version"]
         tags = {t.name: t.target_commit for t in api.list_repo_refs(model).tags}
-        if not _tagged_matches(model, tags.get(row["version"]), record, row.get("revision")):
+        evaluated = tags.get(version) if later else row.get("revision")
+        if not _tagged_matches(model, tags.get(version), record, evaluated):
             # the files at the head must be those of the version tag, which the board evaluated
-            print(f"skip {model}: the tag {row['version']} is not the evaluated files at the head")
+            print(f"skip {model}: the tag {version} is not the evaluated files at the head")
             return "skipped"
         if not _head_holds(api, model, head, record.get("files", {})):
             print(f"skip {model}: a file at the head differs from its manifest")
@@ -180,15 +208,22 @@ def main() -> None:
         if card_text is None:
             sys.exit(f"{model}: no {CARD_NAME} at {head}")
         card = ModelCard.parse(yaml.safe_load(card_text), source=f"{model}@{head}")
-        if (card.name, card.version) != (model, row["version"]):
+        if (card.name, card.version) != (model, version):
             sys.exit(f"{model}: the card at {head} is {card.name}@{card.version}")
+        if later and not _same_build(model, tags.get(row["version"]), row, card, record):
+            print(
+                f"skip {model}: the board has {row['version']}, the head is {version} with other "
+                "files"
+            )
+            return "skipped"
         results = []
         for index, entry in entries:
             repo, name, built, protocols = boards[index]
             averaged = [p["ref"] for p in built if p.get("average", True)]
             results += board_results(
-                entry, protocols, board=name, repo=repo, snapshot=args.snapshot, averaged=averaged
-            )
+                entry, protocols, board=name, repo=repo, snapshot=args.snapshot, averaged=averaged,
+                measured=row["version"] if later else None,
+            )  # fmt: skip
         try:  # kept: the record of a trained model; a bad one skips this model only
             owned = TRAINING_NAME in record.get("files", {})  # a file of the version, not a record
             training_text = None if owned else _text(model, TRAINING_NAME, head)

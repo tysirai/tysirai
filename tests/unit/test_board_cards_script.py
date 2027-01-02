@@ -162,3 +162,42 @@ def test_a_model_on_two_boards_gets_both_in_one_readme(
     [upload] = uploads
     assert upload["repo_id"] == "org/a" and upload["path_or_fileobj"] == b"org/rad=1 org/slake=2"
     assert upload["commit_message"] == "Results of the rad and slake boards s1"
+
+
+def test_a_later_version_with_the_same_files_keeps_the_scores(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """`v2` has the PyTorch files of `v1`, now in `backends/torch/`, and an ONNX build."""
+    a, b = "a" * 64, "b" * 64
+    about = {
+        "name": "org/a", "task": "cls/toy",
+        "interface": {"inputs": {}, "outputs": {}, "params": {}},
+        "lineage": {"paper": "x", "training_data": "undisclosed"},
+        "licenses": {"code": "MIT", "weights": "MIT", "training_data": "unknown"},
+        "taxonomy": {"task": "cls/toy", "roles": {}},
+    }  # fmt: skip
+    root = {"config.json": a, "model.safetensors": b}
+    v1 = about | {"card": "model-card/3", "version": "v1", "kind": "hosted"}
+    v1["files"] = root | {"LICENSE": a}
+    builds = {"torch": {"kind": "hosted", "files": root}}
+    builds["onnx"] = {"kind": "hosted", "made_from": "torch", "files": {"model.onnx": a}}
+    v2 = about | {"card": "model-card/4", "version": "v2", "default_backend": "torch"}
+    v2 |= {"backends": builds, "files": {"LICENSE": b}}
+    card = board_cards.ModelCard.parse(v2, source="v2")
+    at_tag = {
+        board_cards.HOST_MANIFEST: json.dumps({"version": "v1", "files": v1["files"]}),
+        board_cards.CARD_NAME: json.dumps(v1),
+    }
+    monkeypatch.setattr(board_cards, "_text", lambda repo, name, revision: at_tag.get(name))
+    row = {"version": "v1", "revision": "c1"}
+    head = {"version": "v2", "files": {f"backends/torch/{k}": v for k, v in root.items()}}
+
+    def same(tagged: str | None = "c1", **files: str) -> bool:
+        record = {"version": "v2", "files": head["files"] | files}
+        return board_cards._same_build("org/a", tagged, row, card, record)
+
+    assert same()
+    assert not same(**{"backends/torch/model.safetensors": a})  # other weights
+    assert not same("c2") and not same(None)  # not the revision that the board evaluated
+    del head["files"]["backends/torch/config.json"]
+    assert not same()

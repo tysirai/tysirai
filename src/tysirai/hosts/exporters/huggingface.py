@@ -261,6 +261,7 @@ def board_results(
     repo: str,
     snapshot: str,
     averaged: list[str] | None = None,
+    measured: str | None = None,
 ) -> list[EvalResult]:
     """The `model-index` results of one row of a built board.
 
@@ -272,6 +273,8 @@ def board_results(
     snapshot and the run of its protocol (a board on several protocols has one run each); the
     average cites the runs of the `averaged` protocol refs (default: all). A score the row does
     not have (a test set where the model scored no sample) is left out, not invented.
+    `measured` is the version that the board evaluated, when the page is of a later version with
+    the same files: every result says so.
     """
     from tysirai.eval.metrics.card import cards_named, unit_symbol
 
@@ -285,10 +288,12 @@ def board_results(
         unit = unit_symbol(metric)
         return METRIC_NAMES.get(metric, metric) + (f" ({unit})" if unit else "")
 
+    same = f", measured with {measured}, which has the same files" if measured else ""
+
     def common(run: str) -> dict[str, Any]:
         return {
             "task_type": HUB_TASKS.get(row["task"], row["task"]),
-            "source_name": f"TysirAI {board} board {snapshot}, run {run}",
+            "source_name": f"TysirAI {board} board {snapshot}, run {run}{same}",
             "source_url": f"https://huggingface.co/datasets/{repo}/tree/{snapshot}",
         }
 
