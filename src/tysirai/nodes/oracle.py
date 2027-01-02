@@ -30,7 +30,8 @@ from tysirai.core.types import Port, Tensor
 @register_node("eval.Oracle@1")
 class Oracle(Node):
     """The fields of the evaluation samples as outputs (see the module docstring). `outputs`
-    maps each output to its field and its port type (`field`, `dims`, `dtype`, `semantic`)."""
+    maps each output to its field and its port type (`field`, `dims`, `dtype`, `semantic`, and
+    `ragged` for items of different sizes)."""
 
     inputs: ClassVar[dict[str, Port]] = {}
     outputs: ClassVar[dict[str, Port]] = {}
@@ -39,8 +40,9 @@ class Oracle(Node):
         super().__init__()
         self.fields = {name: spec["field"] for name, spec in outputs.items()}
         self.dtypes = {name: spec.get("dtype") or "float32" for name, spec in outputs.items()}
+        self.lists = {name for name, spec in outputs.items() if spec.get("ragged")}
         self.rows: dict[str, Sequence[Any]] | None = None
-        self.values: dict[str, torch.Tensor] | None = None
+        self.values: dict[str, Any] | None = None
         self.owner: int | None = None
         """The thread that selected `values`."""
 
@@ -50,7 +52,12 @@ class Oracle(Node):
         if not isinstance(outputs, Mapping) or not outputs:
             raise ValueError("eval.Oracle@1 needs `outputs`: {name: {field, dims, ...}}")
         return {
-            name: Tensor(*spec["dims"], dtype=spec.get("dtype"), semantic=spec.get("semantic"))
+            name: Tensor(
+                *spec["dims"],
+                dtype=spec.get("dtype"),
+                semantic=spec.get("semantic"),
+                ragged=spec.get("ragged", False),
+            )
             for name, spec in outputs.items()
         }
 
@@ -85,10 +92,11 @@ def select(model: torch.nn.Module, indices: Sequence[int], device: torch.device)
     for node in oracles(model):
         if node.rows is None:
             continue
-        node.values = {
-            name: torch.as_tensor(
-                [column[i] for i in indices], dtype=getattr(torch, node.dtypes[name])
-            ).to(device)
-            for name, column in node.rows.items()
-        }
+        node.values = {}
+        for name, column in node.rows.items():
+            dtype, rows = getattr(torch, node.dtypes[name]), [column[i] for i in indices]
+            if name in node.lists:
+                node.values[name] = [torch.as_tensor(r, dtype=dtype).to(device) for r in rows]
+            else:
+                node.values[name] = torch.as_tensor(rows, dtype=dtype).to(device)
         node.owner = threading.get_ident()

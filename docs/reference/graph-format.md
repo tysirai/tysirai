@@ -67,6 +67,15 @@ Node classes declare their ports; the document only binds them.
 - Two ports can be bound when the kinds match, the ranks match (`...` matches any rank),
   dimensions known on both sides are equal, dtypes agree, and the tag required by the consumer
   is the tag of the producer.
+- An output whose items have different sizes (the points of each scan) is marked on its port,
+  `Tensor("B", "N", "F", ragged=True)`. Its value is a list with one tensor per item, each with
+  the shape of the port without `B`. It can be bound only to an input that the node class names
+  in `ragged`, or be an output of the graph; every other binding is refused when the graph is
+  checked, also inside a stack. `ragged="maybe"` is for a node that gives one tensor when the
+  items have one size, and a list otherwise (`array.Prepare@1`): the binding is accepted. The
+  mark is part of the node class, so `graph/1` and the hash of a graph do not change. An
+  evaluation checks each item, and warns about a list on a port without the mark; this is an
+  error from v0.3.0. A network with such a value inside is not exported.
 - `B` counts units of work: `sample`, `face`, `patch`, `tile`, `frame`, `step`, `token`, and the
   units that a package adds with `tysirai.core.types.register_unit(name)`, before the node
   classes and input types that use them. Units must match on every binding; only `split` and `merge` nodes change them. A node that declares

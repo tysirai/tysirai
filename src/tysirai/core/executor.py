@@ -226,7 +226,9 @@ class Executor(nn.Module):
             if device is not None:
                 kwargs = {port: _moved(value, device) for port, value in kwargs.items()}
         if self.check_ports:
-            _check_values(name, bound.node_type.name, "input", bound.cls.inputs, kwargs)
+            _check_values(
+                name, bound.node_type.name, "input", bound.cls.inputs, kwargs, bound.cls.ragged
+            )
         try:
             result = node(**kwargs)
         except Exception as exc:
@@ -265,23 +267,62 @@ def _family(dtype: torch.dtype | str) -> str:
 
 
 def _check_values(
-    name: str, kind: str, side: str, ports: Mapping[str, Port], values: Mapping[str, Any]
+    name: str,
+    kind: str,
+    side: str,
+    ports: Mapping[str, Port],
+    values: Mapping[str, Any],
+    lists: frozenset[str] = frozenset(),
 ) -> None:
-    """Raise `ExecutionError` for a tensor whose rank or dtype does not fit its declared port;
-    other values (lists of clips, texts) are not checked."""
+    """Raise `ExecutionError` for a tensor whose rank or dtype does not fit its declared port, also
+    for each item of a `ragged` output. An input in `Node.ragged` may have a list, which is not
+    checked; other values (texts) are not checked either."""
     for port, value in values.items():
         spec = ports.get(port)
-        if not isinstance(spec, Tensor) or not isinstance(value, torch.Tensor):
+        if not isinstance(spec, Tensor):
             continue
-        rank = len(spec.dims) - (ELLIPSIS in spec.dims)
-        if (ELLIPSIS in spec.dims and value.dim() >= rank) or value.dim() == rank:
-            wrong = spec.dtype is not None and _family(spec.dtype) != _family(value.dtype)
-            if not wrong:
-                continue
-        got = f"shape {tuple(value.shape)}, {str(value.dtype).removeprefix('torch.')}"
-        raise ExecutionError(
-            f"node {name!r} ({kind}): {side} {port!r} is declared {spec.describe()}, got {got}"
-        )
+        where = f"node {name!r} ({kind}): {side} {port!r}"
+        if isinstance(value, torch.Tensor):
+            if not _fits(spec, value):
+                raise ExecutionError(f"{where} is declared {spec.describe()}, got {_got(value)}")
+        elif not isinstance(value, (list, tuple)) or port in lists:
+            continue
+        elif spec.ragged:
+            for i, item in enumerate(value):
+                if not isinstance(item, torch.Tensor):
+                    got = type(item).__name__
+                elif _fits(spec, item, item=True):
+                    continue
+                else:
+                    got = _got(item)
+                raise ExecutionError(
+                    f"{where} is declared {spec.describe()}, got {got} for item {i}"
+                )
+        elif value and all(isinstance(item, torch.Tensor) for item in value):
+            warnings.warn(
+                f"{where} is a list of tensors, and its port is declared for one tensor. An output "
+                "with items of different sizes needs `ragged=True` on its port, and an input that "
+                "takes them needs `Node.ragged`. This is an error from v0.3.0",
+                UserWarning,
+                stacklevel=1,  # of this line: once per node and port
+            )
+
+
+def _fits(spec: Tensor, value: torch.Tensor, *, item: bool = False) -> bool:
+    """Whether the rank and the dtype of `value` are those of the port; for an `item` of a ragged
+    output, whose shape is that of the port without `B`, its dimensions with a number too."""
+    dims = spec.dims[1:] if item else spec.dims
+    if ELLIPSIS in dims:
+        fits = value.dim() >= len(dims) - 1
+    else:
+        fits = value.dim() == len(dims)
+        if fits and item:
+            fits = all(d == n for d, n in zip(dims, value.shape, strict=True) if isinstance(d, int))
+    return fits and (spec.dtype is None or _family(spec.dtype) == _family(value.dtype))
+
+
+def _got(value: torch.Tensor) -> str:
+    return f"shape {tuple(value.shape)}, {str(value.dtype).removeprefix('torch.')}"
 
 
 def _moved(value: Any, device: torch.device) -> Any:

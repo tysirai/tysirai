@@ -41,8 +41,8 @@ class Prepare(Node):
 
     inputs: ClassVar[dict[str, Port]] = {"values": Tensor("B", "C", ELLIPSIS, dtype="float32")}
     outputs: ClassVar[dict[str, Port]] = {
-        "values": Tensor("B", "D", ELLIPSIS, dtype="float32"),
-        "mask": Tensor("B", "C", ELLIPSIS, dtype="bool"),
+        "values": Tensor("B", "D", ELLIPSIS, dtype="float32", ragged="maybe"),
+        "mask": Tensor("B", "C", ELLIPSIS, dtype="bool", ragged="maybe"),
     }
     ragged: ClassVar[frozenset[str]] = frozenset({"values"})
 

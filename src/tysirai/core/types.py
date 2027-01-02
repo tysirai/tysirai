@@ -8,6 +8,7 @@ the evaluator to select metrics. `B` is always the batch dimension and counts un
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Literal
 
 ELLIPSIS = "..."
 """A dimension written `...` matches any number of dimensions."""
@@ -97,14 +98,21 @@ class Port:
             text += f" [{self.semantic}]"
         if self.optional:
             text += " optional"
+        if ragged := getattr(self, "ragged", False):
+            text += " maybe ragged" if ragged == "maybe" else " ragged"
         return text
 
 
 @dataclass(frozen=True, init=False)
 class Tensor(Port):
-    """A tensor port: `Tensor("B", "D", dtype="float32", semantic="features")`."""
+    """A tensor port: `Tensor("B", "D", dtype="float32", semantic="features")`.
+
+    `ragged`, for outputs: the items have different sizes, so the value is a list with one tensor
+    per item, each with the shape of the port without `B`. `"maybe"`: a list only when the sizes
+    differ, else one tensor. An input that takes such a list is named in `Node.ragged`."""
 
     dtype: str | None = None
+    ragged: bool | Literal["maybe"] = False
 
     def __init__(
         self,
@@ -112,9 +120,13 @@ class Tensor(Port):
         dtype: str | None = None,
         semantic: str | None = None,
         optional: bool = False,
+        ragged: bool | Literal["maybe"] = False,
     ) -> None:
+        if ragged not in (True, False, "maybe"):
+            raise ValueError(f"ragged must be True, False or 'maybe', not {ragged!r}")
         object.__setattr__(self, "dims", tuple(dims) if dims else ("B",))
         object.__setattr__(self, "dtype", dtype)
+        object.__setattr__(self, "ragged", ragged)
         object.__setattr__(self, "semantic", semantic)
         object.__setattr__(self, "optional", optional)
         object.__setattr__(self, "kind", "tensor")

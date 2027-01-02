@@ -24,6 +24,7 @@ from tysirai.data.loaders import register_labels
 from tysirai.eval.evaluator import EvaluationError, evaluate
 from tysirai.eval.protocol import Protocol
 from tysirai.hosts.integrity import sha256_file
+from tysirai.nodes.oracle import Oracle, feed, select
 from tysirai.runs.store import RunStore
 
 pytest.importorskip("datasets")
@@ -292,3 +293,12 @@ def test_the_values_go_to_the_thread_that_selected_them() -> None:
     thread.join()
     assert len(errors) == 1  # another thread gets no truth, and leaves it for the owner
     assert node()["face:boxes"].tolist() == [[0.0, 0.0, 1.0, 1.0]]
+
+
+def test_the_truth_of_items_of_different_sizes_is_a_list() -> None:
+    spec = {"field": "points", "dims": ["B", "N"], "dtype": "float32", "ragged": True}
+    node = Oracle(outputs={"found": spec})
+    assert Oracle.outputs_for({"outputs": {"found": spec}})["found"].ragged is True
+    feed(node, {"points": [[1.0], [1.0, 2.0], [3.0]]})
+    select(node, [1, 2], torch.device("cpu"))
+    assert [row.tolist() for row in node()["found"]] == [[1.0, 2.0], [3.0]]

@@ -30,7 +30,8 @@ class Node(nn.Module):
     - `sizes`: symbolic dimension to the constructor argument that gives its size,
       for example `{"D": "in_features"}`;
     - `ragged`: input ports that also accept a list of per-item tensors of different shapes
-      (a batch of images of different sizes), because the node handles each item on its own;
+      (a batch of images of different sizes), because the node handles each item on its own. An
+      output of such a list is marked on its port, `Tensor("B", "N", ragged=True)`;
     - `keeps_frames`: input port of clips to the constructor argument N of the frames it keeps
       of each clip of T: those at `linspace(0, T - 1, N)` rounded down, or all when T < N. The
       reader of a dataset may then leave the other frames out (`Graph.frames_kept`). Not inherited;
@@ -79,6 +80,11 @@ class Node(nn.Module):
             raise ValueError(f"{cls.__name__}: a split node declares the unit of its outputs")
         if cls.kind == "merge" and cls.parent not in cls.inputs:
             raise ValueError(f"{cls.__name__}: a merge node names its input `parent`")
+        if marked := [k for k, p in cls.inputs.items() if getattr(p, "ragged", False)]:
+            raise ValueError(
+                f"{cls.__name__}: name the inputs {marked} in `ragged`; the mark on a port is for "
+                "outputs"
+            )
         if not cls.item_inputs <= set(cls.inputs):
             raise ValueError(f"{cls.__name__}: `item_inputs` are not all inputs")
 

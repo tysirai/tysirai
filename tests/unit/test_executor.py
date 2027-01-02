@@ -14,7 +14,7 @@ import torch
 from tysirai.core import executor
 from tysirai.core.compat.dtr import weight_map
 from tysirai.core.executor import RESERVED, ExecutionError, Executor, _check_values
-from tysirai.core.graph import Graph
+from tysirai.core.graph import Graph, GraphError
 from tysirai.core.model import GraphModel
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
@@ -280,6 +280,72 @@ def test_the_port_check_names_the_node_and_the_port() -> None:
     model.executor.check_ports = True
     with pytest.raises(ExecutionError, match=r"node 's' \(test.Scale@1\): input 'x'"):
         model(x=torch.zeros(2, 4, 4))
+
+
+@register_node("test.Cut@1")
+class Cut(Node):
+    """Row i without its last i values."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "N")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "rows": Tensor("B", "N", dtype="float32", semantic="features", ragged=True)
+    }
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"rows": [row[: len(row) - i] for i, row in enumerate(inputs["x"])]}
+
+
+@register_node("test.Sums@1")
+class Sums(Node):
+    """The sum of each item, from one tensor or a list."""
+
+    inputs: ClassVar[dict[str, Port]] = {"rows": Tensor("B", "N")}
+    outputs: ClassVar[dict[str, Port]] = {"sum": Tensor("B", semantic="features")}
+    ragged: ClassVar[frozenset[str]] = frozenset({"rows"})
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"sum": torch.stack([row.sum() for row in inputs["rows"]])}
+
+
+def ragged_doc(reader: dict[str, Any], out: str) -> dict[str, Any]:
+    cut = {"type": "test.Cut@1", "inputs": {"x": "x"}}
+    return {
+        "schema": "graph/1", "inputs": {"x": "features"},
+        "nodes": {"cut": cut, "read": reader}, "outputs": {"features": out},
+    }  # fmt: skip
+
+
+def test_an_output_with_items_of_different_sizes_needs_a_reader_of_lists() -> None:
+    reader = {"type": "test.Sums@1", "inputs": {"rows": "cut:rows"}}
+    model = GraphModel(ragged_doc(reader, "read:sum"))
+    model.executor.check_ports = True
+    assert model(x=torch.ones(3, 4))["features"].tolist() == [4, 3, 2]
+    whole = GraphModel(ragged_doc(reader, "cut:rows"))(x=torch.ones(3, 4))  # a public output
+    assert [len(row) for row in whole["features"]] == [4, 3, 2]
+    plain = {"type": "torch.nn.ReLU", "inputs": {"x": "cut:rows"}}
+    with pytest.raises(GraphError, match=r"cut:rows gives a list of items .* torch.nn.ReLU"):
+        GraphModel(ragged_doc(plain, "read:out"))
+    with pytest.raises(ValueError, match="in `ragged`"):
+        type("Bad", (Node,), {"inputs": {"x": Tensor("B", "N", ragged=True)}})
+
+
+def test_the_items_of_a_list_are_checked() -> None:
+    ports = {
+        "rows": Tensor("B", "N", 3, dtype="float32", ragged=True),
+        "maybe": Tensor("B", "N", ragged="maybe"),
+        "one": Tensor("B", "N"),
+    }
+
+    def check(**values: Any) -> None:
+        _check_values("n", "t@1", "output", ports, values)
+
+    check(rows=[torch.zeros(2, 3), torch.zeros(5, 3)], maybe=torch.zeros(2, 4))
+    check(rows=[], maybe=[torch.zeros(2), torch.zeros(3)])
+    for wrong in (torch.zeros(2, 4), torch.zeros(3), torch.zeros(2, 3, dtype=torch.int64), "a"):
+        with pytest.raises(ExecutionError, match=r"'rows' is declared .* ragged, got .* item 1"):
+            check(rows=[torch.zeros(2, 3), wrong])
+    with pytest.warns(UserWarning, match=r"'one' is a list of tensors.*error from v0.3.0"):
+        check(one=[torch.zeros(2), torch.zeros(3)])
 
 
 def test_the_inputs_go_to_the_device_of_what_a_node_holds() -> None:

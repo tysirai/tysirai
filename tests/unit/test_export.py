@@ -151,6 +151,34 @@ def test_a_wrong_cut_is_refused(start: str | None, ends: tuple, message: str) ->
         find_cut(model.graph, model.executor, start, ends)
 
 
+@register_node("exporttest.Cut@1")
+class Cut(Node):
+    """Items of different sizes."""
+
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "N")}
+    outputs: ClassVar[dict[str, Port]] = {
+        "rows": Tensor("B", "N", semantic="features", ragged=True)
+    }
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"rows": [row[i:] for i, row in enumerate(inputs["x"])]}
+
+
+def test_a_list_of_items_of_different_sizes_is_not_exported() -> None:
+    nodes = {
+        "proj": {
+            "type": "torch.nn.Linear",
+            "args": {"in_features": 16, "out_features": 8},
+            "inputs": {"x": "x"},
+        },
+        "cut": {"type": "exporttest.Cut@1", "inputs": {"x": "proj:out"}},
+    }
+    model = GraphModel(document(nodes, {"cls:features": "cut:rows"}))
+    with pytest.raises(ExportError, match=r"\['cut:rows'\] are lists of items"):
+        find_cut(model.graph, model.executor)
+    assert find_cut(model.graph, model.executor, ends=["proj:out"]).nodes == ["proj"]
+
+
 def test_a_graph_without_torch_weights_has_no_network() -> None:
     nodes = {
         "pre": {"type": "exporttest.Scale@1", "inputs": {"x": "x"}},

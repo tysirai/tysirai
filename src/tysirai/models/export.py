@@ -157,6 +157,13 @@ def find_cut(
     unbuilt = [n for n in nodes if n not in executor.keys]
     if unbuilt:
         raise ExportError(f"{unbuilt} feed no output of the graph, so they are not built")
+    read = {*wanted, *(r for n in graph.nodes.values() for r in n.inputs.values())}
+    inside = {r for r in read if r.split(":", 1)[0] in nodes}
+    if lists := sorted(r for r in inside if getattr(graph.output_port(r), "ragged", False) is True):
+        raise ExportError(
+            f"{lists} are lists of items of different sizes, which an exported network cannot "
+            "give: choose a start or an end that leaves their node in Python"
+        )
     ahead = _ancestors(graph, start)
     rest = [n for n in order if n not in set(nodes)]
     return Cut(

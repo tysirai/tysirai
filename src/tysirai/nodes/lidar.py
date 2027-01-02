@@ -397,7 +397,7 @@ class ToRangeImage(Node):
         "image": Tensor("B", "C", "H", "W", dtype="float32", semantic="image"),
         "mask": Tensor("B", 1, "H", "W", dtype="bool"),
         "index": Tensor("B", "H", "W", dtype="int64"),
-        "pixels": Tensor("B", "N", dtype="int64"),
+        "pixels": Tensor("B", "N", dtype="int64", ragged=True),
         "left_out": Tensor("B", dtype="int64"),
     }
     ragged: ClassVar[frozenset[str]] = frozenset({"scans"})
@@ -453,8 +453,8 @@ class FromRangeImage(Node):
         "sensors": Text("B", optional=True),
     }
     outputs: ClassVar[dict[str, Port]] = {
-        "scans": Tensor("B", "N", "F", dtype="float32", semantic=SCANS),
-        "pixels": Tensor("B", "N", dtype="int64"),
+        "scans": Tensor("B", "N", "F", dtype="float32", semantic=SCANS, ragged=True),
+        "pixels": Tensor("B", "N", dtype="int64", ragged=True),
         "left_out": Tensor("B", dtype="int64"),
     }
 

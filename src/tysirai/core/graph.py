@@ -459,6 +459,11 @@ class _Builder:
                         producer_sizes=ssizes,
                         consumer_sizes=node.sizes,
                     )
+                    if getattr(sport, "ragged", False) is True and port not in node.cls.ragged:
+                        raise PortTypeError(
+                            f"{ref} -> {name}.{port}: {ref} gives a list of items of different "
+                            f"sizes, and {node.node_type.name} takes one tensor"
+                        )
                 except PortTypeError as exc:
                     self.err(f"{where}: {exc}")
             if kind == "merge":

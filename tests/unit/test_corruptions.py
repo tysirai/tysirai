@@ -347,6 +347,7 @@ class Same(Node):
     outputs: ClassVar[dict[str, Port]] = {
         "faces": Tensor("B", 3, "H", "W", dtype="uint8", semantic="face")
     }
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         return {"faces": torch.stack(list(inputs["images"]))}
@@ -400,6 +401,7 @@ class Find(Node):
         "faces": Tensor("B", 3, "H", "W", dtype="uint8", semantic="face"),
         "found": Tensor("B", dtype="bool", semantic=FOUND),
     }
+    ragged: ClassVar[frozenset[str]] = frozenset({"images"})
 
     def forward(self, **inputs: Any) -> dict[str, Any]:
         images = torch.stack(list(inputs["images"]))

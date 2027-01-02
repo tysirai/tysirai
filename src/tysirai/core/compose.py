@@ -320,6 +320,7 @@ def _oracle(value: str, component: Graph) -> NodeSpec:
             "dims": [sizes.get(d, d) if isinstance(d, str) else d for d in port.dims],
             "dtype": port.dtype,
             "semantic": port.semantic,
+            **({"ragged": port.ragged} if port.ragged else {}),
         }
     return NodeSpec(type="eval.Oracle@1", args={"outputs": outputs})
 
