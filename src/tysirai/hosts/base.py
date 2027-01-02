@@ -90,6 +90,13 @@ class NoteReader(Protocol):
         ...
 
 
+def unread_note(exc: Exception) -> dict[str, str]:
+    """What the leak check says when a host cannot be asked for the training record. The run is
+    published: the text of an `OSError` may have a local path, with the user name."""
+    why = str(exc).partition("\n")[0] if isinstance(exc, HostError) else type(exc).__name__
+    return {"unread": f"the record of its training could not be read from the host ({why})"}
+
+
 @dataclass(frozen=True)
 class Outside:
     """A repository of another library at one commit, as its host describes it."""

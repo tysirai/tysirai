@@ -444,6 +444,52 @@ def _schedule(schedule: Schedule) -> str:
     return ", ".join(parts)
 
 
+def record_of_note(note: Any, of: tuple[str, str] | None) -> dict[str, Any] | None:
+    """A published training record (`TRAINING_SCHEMA`) in the form of the one that a trainer writes
+    (`tysirai.train.recipe.training_data`), without the units of arrays. None for a record that is
+    not `of` this model and version: it says nothing about it. Only `unread`, the reason, for a
+    record that is not complete."""
+    try:
+        if note.get("schema") != TRAINING_SCHEMA:
+            return None
+        # the Hub ignores the case of a name
+        if of is not None and (note["model"].casefold(), note["version"]) != (
+            of[0].casefold(),
+            of[1],
+        ):
+            return None
+        recipe = note["recipe"]
+        # a field that the recipe file leaves out is not in the record. A probe is fitted on a
+        # trained encoder, and always chooses `C` on its validation; a training only with `select`
+        probe = recipe.get("recipe") == "probe/1"
+        init = "pretrained" if probe else recipe.get("init", "scratch")
+        selects = probe or recipe.get("select") is not None
+        chosen = recipe["data"].get("val", []) if selects else []
+        return {
+            "init": init if isinstance(init, str) else "pretrained",
+            "data": [{"ids": None, **split} for split in recipe["data"]["train"]],
+            "selected_on": [{"ids": None, **split} for split in chosen],
+        }
+    except (KeyError, TypeError, AttributeError):
+        return {"unread": f"the {TRAINING_NAME} of its repository is not complete"}
+
+
+def read_training_note(store: Any, repo: str, version: str) -> dict[str, Any] | None:
+    """The record that `store` keeps beside the versions of `repo`, as `record_of_note` gives it.
+    None when it has none, and offline."""
+    from tysirai.hosts.base import HostError, NoteReader, unread_note
+
+    if not isinstance(store, NoteReader):
+        return None
+    try:
+        data = store.read_note(repo, TRAINING_NAME)
+        return None if data is None else record_of_note(json.loads(data), (repo, version))
+    except ValueError:
+        return {"unread": f"the {TRAINING_NAME} of its repository is not JSON"}
+    except (HostError, OSError) as exc:  # the other HTTP errors of the Hub are an OSError
+        return unread_note(exc)
+
+
 def training_section(record: dict[str, Any], card: ModelCard) -> str:
     """The Training section of a README from a training record (`TRAINING_SCHEMA`): the recipe
     as it was run, the code commit, the hardware and the final loss, or for a `probe/1` recipe

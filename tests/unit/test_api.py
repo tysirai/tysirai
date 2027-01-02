@@ -78,13 +78,27 @@ def test_load_by_name_matches_a_local_load(
 
 
 def test_the_training_record_of_a_version_is_read(store: FilesystemHost, saved: Path) -> None:
-    assert load("tysirai/toy@v1", hosts=[store]).training_record is None
+    assert load("tysirai/toy@v1", hosts=[store]).training_record == {}  # this host has none
     (saved / "training.json").write_text('{"data": []}', encoding="utf-8")
     store.publish(saved, "tysirai/toy", "v2")
     assert load("tysirai/toy@v2", hosts=[store]).training_record == {"data": []}
     (saved / "training.json").write_text('{"schema": "training-record/1"}', encoding="utf-8")
     store.publish(saved, "tysirai/toy", "v3")
-    assert load("tysirai/toy@v3", hosts=[store]).training_record is None  # asked at the host
+    assert load("tysirai/toy@v3", hosts=[store]).training_record == {}  # asked at the host
+
+
+def test_the_record_beside_the_versions_is_read_from_the_given_host(
+    store: FilesystemHost, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#1181: the evaluator could not ask a host that is not in the configuration."""
+    data = {"train": [{"dataset": "lab/Toy@v1", "split": "train"}]}
+    note = {"schema": "training-record/1", "model": "tysirai/toy", "version": "v1"}
+    note["recipe"] = {"recipe": "recipe/1", "data": data}
+    read = lambda self, repo, rel: json.dumps(note).encode()  # noqa: E731
+    monkeypatch.setattr(FilesystemHost, "read_note", read, raising=False)
+    record = load("tysirai/toy@v1", hosts=[store]).training_record
+    assert record is not None and record["init"] == "scratch"
+    assert record["data"] == [{"dataset": "lab/Toy@v1", "split": "train", "ids": None}]
 
 
 def test_package_level_functions() -> None:

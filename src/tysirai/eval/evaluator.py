@@ -689,16 +689,20 @@ def _training_record(model: GraphModel) -> dict[str, Any] | None:
     if not path.is_file():
         return None
     record: dict[str, Any] = json.loads(path.read_text(encoding="utf-8"))
-    return record
+    if "data" in record:
+        return record
+    from tysirai.hosts.exporters.huggingface import record_of_note
+
+    # a copy of a repository, with the record of its latest version
+    of = (model.card.name, model.card.version) if model.card is not None else None
+    return record_of_note(record, of)
 
 
 def _published_record(model: GraphModel) -> dict[str, Any] | None:
-    """The record (`training-record/1`) that the host of a published model keeps beside its
-    versions, in the form of `tysirai.train.recipe.training_data`. None when the host has none,
-    offline, and for a record of another version: it says nothing about this one. Only `unread`,
-    the reason, when the host cannot be asked: a model in the cache is evaluated without it."""
-    from tysirai.hosts.base import HostError, NoteReader
-    from tysirai.hosts.exporters.huggingface import TRAINING_SCHEMA
+    """The record that the host of a published model keeps beside its versions
+    (`read_training_note`). None for a model that is not from a configured host."""
+    from tysirai.hosts.base import HostError, unread_note
+    from tysirai.hosts.exporters.huggingface import read_training_note
     from tysirai.hosts.names import parse_ref
     from tysirai.hosts.resolver import open_hosts
 
@@ -706,42 +710,16 @@ def _published_record(model: GraphModel) -> dict[str, Any] | None:
     if "host" not in source or model.outside is not None:
         return None
     ref = parse_ref(source["name"])
-    try:
-        if ref.kind == "hf":
-            from tysirai.api import resolve_ref
+    if ref.kind == "hf":
+        from tysirai.api import resolve_ref
 
+        try:
             store: Any = resolve_ref(ref)[0]
-        else:
-            store = next((s for s in open_hosts() if s.name == source["host"]), None)
-        data = store.read_note(ref.repo, TRAINING_RECORD) if isinstance(store, NoteReader) else None
-    except (HostError, OSError) as exc:  # the other HTTP errors of the Hub are an OSError
-        # the run is published: the text of an OSError may have a local path, with the user name
-        why = str(exc).partition("\n")[0] if isinstance(exc, HostError) else type(exc).__name__
-        return {"unread": f"the record of its training could not be read from the host ({why})"}
-    if data is None:
-        return None
-    try:
-        note = json.loads(data)
-        if note.get("schema") != TRAINING_SCHEMA:
-            return None
-        if (note["model"], note["version"]) != (ref.repo, ref.version):
-            return None
-        recipe = note["recipe"]
-        # a field that the recipe file leaves out is not in the record. A probe is fitted on a
-        # trained encoder, and always chooses `C` on its validation; a training only with `select`
-        probe = recipe.get("recipe") == "probe/1"
-        init = "pretrained" if probe else recipe.get("init", "scratch")
-        selects = probe or recipe.get("select") is not None
-        chosen = recipe["data"].get("val", []) if selects else []
-        return {
-            "init": init if isinstance(init, str) else "pretrained",
-            "data": [{"ids": None, **split} for split in recipe["data"]["train"]],
-            "selected_on": [{"ids": None, **split} for split in chosen],
-        }
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise EvaluationError(
-            f"{source['name']}: the {TRAINING_RECORD} of its repository cannot be read ({exc!r})"
-        ) from exc
+        except (HostError, OSError) as exc:
+            return unread_note(exc)
+    else:
+        store = next((s for s in open_hosts() if s.name == source["host"]), None)
+    return read_training_note(store, ref.repo, str(ref.version))
 
 
 def _trained_on(model: GraphModel) -> list[dict[str, Any]] | None:

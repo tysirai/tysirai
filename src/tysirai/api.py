@@ -150,6 +150,13 @@ def load(
             record = json.loads(text)
             if "data" in record:  # else the record of `training_cards.py`, read from the host
                 model.training_record = record
+        if hosts is not None and model.training_record is None:
+            # only now: the evaluator can ask the configured hosts later, and not these
+            from tysirai.hosts.exporters.huggingface import read_training_note
+
+            store = next((s for s in hosts if s.name == resolved.host), None)
+            beside = read_training_note(store, resolved.repo, resolved.version)
+            model.training_record = beside or {}
         model.provenance = {
             "name": pinned,
             "host": resolved.host,

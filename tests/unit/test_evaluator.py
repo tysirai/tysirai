@@ -1644,8 +1644,22 @@ def test_a_published_model_is_checked_by_the_record_of_its_repository(
     note["version"] = "v1"  # the record of another version
     assert leaks() == plain
     note.update(version="v2", recipe={})
-    with pytest.raises(EvaluationError, match=r"lab/Toy@v2: the training.json of its repository"):
+    assert "not complete" in leaks()["A"]["reasons"][0]
+    training = {"recipe": {"data": {"train": [{"dataset": "lab/Toy-STR@v1", "split": "a"}]}}}
+    note.update(model="LAB/toy", **training)  # the Hub ignores the case of a name
+    with pytest.raises(EvaluationError, match="split a is the training data of the model"):
         leaks()
+
+    folder = env["tmp"] / "copy"  # a local copy of the repository, with its card and the record
+    folder.mkdir()
+    (folder / "training.json").write_text(json.dumps(note), encoding="utf-8")
+    model.loaded_from = "file://" + folder.as_posix()
+    used = model.card.lineage
+    model.card = SimpleNamespace(name="lab/Toy", version="v2", lineage=used)
+    with pytest.raises(EvaluationError, match="split a is the training data of the model"):
+        leaks()
+    model.card = SimpleNamespace(name="lab/Toy", version="v1", lineage=used)
+    assert leaks() == plain
 
 
 @register_node("evaltest.CutReader@1")
