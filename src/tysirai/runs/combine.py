@@ -31,7 +31,7 @@ from typing import Any, Literal, get_args
 from tysirai.eval.metrics.card import card_for
 from tysirai.eval.protocol import Protocol, load_protocol
 from tysirai.eval.scorers import pooled_scores, score_records
-from tysirai.runs.compare import CompareError, _averaged, _check, _value, compare_runs
+from tysirai.runs.compare import CompareError, _averaged, _check, _value, compare_runs, prefix_of
 from tysirai.runs.renamed import protocol_hashes
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
 
@@ -101,7 +101,7 @@ def combine_runs(
         "model": None,
         "name": name,
         "combined": {"members": listed, "missing": missing},
-        "protocol": first.record["identity"]["protocol"],
+        "protocol": _with_prefix(first.record["identity"]["protocol"], runs),
         "data": first.record["identity"]["data"],
         "limit": first.record["identity"].get("limit"),
         "tysirai": __version__,
@@ -150,6 +150,8 @@ def join_folds(
                 problems.append(f"{fold} is in the runs {by_fold[fold].id} and {run.id}")
     if absent := [e.name for e in protocol.datasets if e.name not in by_fold]:
         problems.append(f"incomplete: no run of {absent}; it needs every fold of {protocol.ref}")
+    if len(graphs := {p: r.id for r in runs if (p := prefix_of(r)) is not None}) > 1:
+        problems.append(f"the runs {[*graphs.values()]} were made with different prefix graphs")
     if problems:
         raise CombineError(problems)
     folds = [{"fold": e.name, "id": by_fold[e.name].id} for e in protocol.datasets]
@@ -157,9 +159,9 @@ def join_folds(
         "model": None,
         "name": name,
         "folds": folds,
-        "protocol": {
-            "ref": protocol.ref, "sha256": canonical_hash(protocol.identity()),
-        },
+        "protocol": _with_prefix(
+            {"ref": protocol.ref, "sha256": canonical_hash(protocol.identity())}, runs
+        ),
         "data": [
             data
             for e in protocol.datasets
@@ -172,6 +174,14 @@ def join_folds(
     records = {e.name: by_fold[e.name].predictions(e.name) for e in protocol.datasets}
     about = {"folds": [{**f, **_about(by_fold[f["fold"]])} for f in folds]}
     return _save(protocol, first, identity, name, records, about, store)
+
+
+def _with_prefix(protocol: dict[str, Any], runs: Sequence[Run]) -> dict[str, Any]:
+    """`protocol` with the prefix graph of the runs, or without one when a run has none that is
+    known (the predictions of a file)."""
+    found = {prefix_of(r) for r in runs}
+    known = {k: v for k, v in protocol.items() if k != "prefix"}
+    return known if None in found else {**known, "prefix": found.pop()}
 
 
 def _about(run: Run) -> dict[str, Any]:
@@ -314,9 +324,9 @@ def _mean_records(
         # of the answer of one model
         made = {k: v for k, v in record.items() if k not in ("cut", "mass", "first")}
         made["prediction"] = _mean(answers) if whole or (answers and missing == "others") else None
-        if "found" in made:
+        if seen := [r["found"] for r in same if "found" in r]:  # a prediction file has none
             # not found by a run: no answer of a model is missing there, so it is no failure
-            made["found"] = (any if missing == "others" else all)(r["found"] for r in same)
+            made["found"] = any(seen) if missing == "others" else all(seen)
         out.append(made)
     left = sum(r["prediction"] is None for r in out)
     return out, {"samples": len(out), "incomplete": incomplete, "missing": left}

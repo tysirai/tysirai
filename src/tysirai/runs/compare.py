@@ -144,8 +144,25 @@ def _same_protocol(a: Any, b: Any) -> bool:
     return a["sha256"] in hashes and b["sha256"] in hashes
 
 
+def prefix_of(run: Run) -> str | None:
+    """The hash of the prefix graph of the protocol; None without one, or when it is not known."""
+    protocol = run.record["identity"].get("protocol")
+    return protocol.get("prefix") if isinstance(protocol, dict) else None
+
+
+def _protocol_of(run: Run, prefix: str | None) -> Any:
+    """The protocol in the identity of a run. A run that no model made (from a prediction file, or
+    from runs of which one is such a run) does not know its prefix: it gets `prefix`."""
+    protocol = run.record["identity"].get("protocol")
+    made = any(run.record.get(k) for k in ("scored_from_file", "folds", "combined"))
+    if prefix is None or not made or prefix_of(run) is not None:
+        return protocol
+    return {**protocol, "prefix": prefix}
+
+
 def _check(runs: Sequence[Run]) -> list[str]:
     first = runs[0]
+    prefix = next((found for r in runs if (found := prefix_of(r)) is not None), None)
     problems = []
     for run in runs[1:]:
         if run.record["protocol"] != first.record["protocol"]:
@@ -153,9 +170,7 @@ def _check(runs: Sequence[Run]) -> list[str]:
                 f"run {run.id} is of {run.record['protocol']}, run {first.id} of "
                 f"{first.record['protocol']}: runs of one protocol only"
             )
-        elif not _same_protocol(
-            run.record["identity"].get("protocol"), first.record["identity"].get("protocol")
-        ):
+        elif not _same_protocol(_protocol_of(run, prefix), _protocol_of(first, prefix)):
             problems.append(f"run {run.id} was scored under another copy of the protocol")
         elif current_data(run.record["identity"].get("data")) != current_data(
             first.record["identity"].get("data")
@@ -168,10 +183,11 @@ UNKNOWN = "unknown"
 """A value that the record of a run does not have, for example in an older record."""
 
 
-def differences(runs: Sequence[Run], metric: str) -> list[dict[str, Any]]:
+def differences(runs: Sequence[Run], metric: str, *, prefix: bool = False) -> list[dict[str, Any]]:
     """The versions and settings that are not the same in all the runs: `field`, and in `values`
     the values of each run by its id. A run made in shards or in several attempts can have
-    several values. `unknown` is never equal to another value, or to itself."""
+    several values. `unknown` is never equal to another value, or to itself. `prefix` says that
+    the protocol has a prefix graph: a run from a prediction file does not know which one."""
     records = [r.record for r in runs]
     # each part has its own settings, environment and code; those of the record are the last
     parts = [[{**r, **p} for p in r.get("shards") or r.get("attempts") or [r]] for r in records]
@@ -203,6 +219,8 @@ def differences(runs: Sequence[Run], metric: str) -> list[dict[str, Any]]:
         "model.overrides": [[(r.get("model") or {}).get("overrides")] for r in records],
         "oracles": [[r.get("oracles")] for r in records],
     }
+    if prefix:
+        fields["protocol.prefix"] = [[prefix_of(r) or UNKNOWN] for r in runs]
     for section, keys in {
         "settings": ("device", "batch_size", "dtype", "autocast"),
         "code": ("commit", "dirty"),
@@ -344,7 +362,7 @@ def compare_runs(
             {"id": r.id, "model": (r.record.get("model") or {}).get("name"), "value": v}
             for r, v in zip(runs, values, strict=True)
         ],
-        "differences": differences(runs, metric),
+        "differences": differences(runs, metric, prefix=protocol.prefix is not None),
         "pairs": rows,
     }
 

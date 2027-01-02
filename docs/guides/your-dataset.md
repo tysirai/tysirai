@@ -94,8 +94,8 @@ tysirai evaluate file://runs/fold0/model --protocol my/faces/my-age@v1 --dataset
 tysirai runs folds RUN0 RUN1 RUN2 RUN3 RUN4
 ```
 
-Every fold is needed, and runs on changed images (`corruptions`) are refused. A board does not take
-such a joined run yet.
+Every fold is needed, all with the same prefix graph when the protocol has one, and runs on changed
+images (`corruptions`) are refused. A board does not take such a joined run yet.
 
 When a dataset has an official training split, name it beside the one that is scored:
 `data={"split": "val", "train": "train"}`. Then `p.folds[0].train` gives it.

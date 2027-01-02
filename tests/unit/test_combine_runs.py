@@ -19,7 +19,8 @@ from tysirai.data.loaders import register_labels
 from tysirai.eval.from_file import score_file
 from tysirai.eval.protocol import load_protocol
 from tysirai.hosts.integrity import sha256_file
-from tysirai.runs.combine import CombineError, combine_runs
+from tysirai.runs.combine import CombineError, combine_runs, join_folds
+from tysirai.runs.compare import CompareError, compare_runs
 from tysirai.runs.store import Run, RunStore, canonical_hash, run_id, write_json
 
 pytest.importorskip("scipy")
@@ -27,6 +28,7 @@ pytest.importorskip("sklearn")
 
 N = 40
 NAMES = [f"test/{i:02d}.png" for i in range(N)]
+PREFIX = {"graph": "prefixes/crop.json", "output": "faces", "found": "found"}
 KINDS: dict[str, dict[str, Any]] = {
     "single": {"metrics": ["accuracy", "auroc"], "multiclass": {"classes": ["a", "b", "c"]}},
     "many": {"metrics": ["auroc_mean"], "multilabel": {"classes": ["a", "b"]}},
@@ -34,7 +36,17 @@ KINDS: dict[str, dict[str, Any]] = {
     "classes": {"metrics": ["class_accuracy"], "classes": [0, 10]},
     "yesno": {"metrics": ["accuracy", "f1"], "binary": {}},
     "patients": {"metrics": ["accuracy"], "multiclass": {"classes": ["a", "b", "c"]}},
-}
+    "faces": {
+        "metrics": ["accuracy"], "multiclass": {"classes": ["a", "b", "c"]}, "prefix": PREFIX,
+    },
+    "folds": {
+        "metrics": ["mae"], "prefix": PREFIX,
+        "datasets": [
+            {"name": n, "dataset": "lab/Toy@v1", "split": "test", "group": "all"}
+            for n in ("fold0", "fold1")
+        ],
+    },
+}  # fmt: skip
 
 
 def _labels(root: Path, files: list[str]) -> dict[str, dict[str, Any]]:
@@ -87,10 +99,11 @@ def store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> RunStore:
             "protocol": "protocol/2", "name": f"toy/{kind}", "version": "v1", "title": "Toy",
             "task": "toy/kinds", "inputs": {"images": "image"}, "target": "label",
             "prediction": "out:y", "preprocessing": "none", "primary": fields["metrics"][0],
-            "groups": {"all": {"title": "All"}}, **fields,
+            "groups": {"all": {"title": "All"}},
             "datasets": [
                 {"name": "T", "dataset": "lab/Toy@v1", "split": "test", "group": "all"}
             ],
+            **fields,
         }  # fmt: skip
         (core / "protocols" / "toy" / f"{kind}-v1.yaml").write_text(
             yaml.safe_dump(data), encoding="utf-8"
@@ -113,34 +126,40 @@ def _probs(seed: int) -> np.ndarray:
 def scored(store: RunStore, tmp_path: Path) -> Callable[..., Run]:
     """A run of the single-label protocol, from its predictions (`None`: no answer)."""
 
-    def make(name: str, probs: Any) -> Run:
+    def make(name: str, probs: Any, kind: str = "single") -> Run:
         file = tmp_path / f"{name}.jsonl"
         rows = [
             {"sample_id": n, "prediction": None if p is None else [float(v) for v in p]}
             for n, p in zip(NAMES, probs, strict=True)
         ]
         file.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-        return score_file(file, "toy/single@v1", name=name, store=store)
+        return score_file(file, f"toy/{kind}@v1", name=name, store=store)
 
     return make
 
 
-def _made(store: RunStore, kind: str, name: str, records: list[dict[str, Any]], **more: Any) -> Run:
-    """A run of any kind, written to the store as `evaluate` does."""
+def _made(
+    store: RunStore, kind: str, name: str, records: list[dict[str, Any]],
+    prefix: str | None = None, on: str = "T", **more: Any,
+) -> Run:  # fmt: skip
+    """A run of any kind, written to the store as `evaluate` does; `on` is its dataset."""
     from tysirai.eval.scorers import score_records
 
     protocol = load_protocol(f"toy/{kind}@v1")
-    identity = {
+    protocol = protocol.subset([on]) if len(protocol.datasets) > 1 else protocol
+    identity: dict[str, Any] = {
         "model": {"weights": name},
         "protocol": {"ref": protocol.ref, "sha256": canonical_hash(protocol.identity())},
-        "data": [{"name": "T", "dataset": "lab/Toy@v1", "card_sha256": "c"}],
+        "data": [{"name": on, "dataset": "lab/Toy@v1", "card_sha256": "c"}],
         "limit": None, "tysirai": "0", **more,
     }  # fmt: skip
+    if prefix is not None:
+        identity["protocol"]["prefix"] = prefix
     rid = run_id(identity)
     work = store.partial(rid)
     text = "".join(json.dumps(r) + "\n" for r in records)
-    (work / "predictions" / "T.jsonl").write_text(text, encoding="utf-8")
-    scores = {"T": score_records(protocol, protocol.datasets[0], records)[0]}
+    (work / "predictions" / f"{on}.jsonl").write_text(text, encoding="utf-8")
+    scores = {on: score_records(protocol, protocol.datasets[0], records)[0]}
     datasets = {n: s.as_dict() for n, s in scores.items()}
     averages = protocol.averages(scores)
     write_json(work / "metrics.json", {"datasets": datasets, "averages": averages})
@@ -365,3 +384,71 @@ def test_what_belongs_to_one_model_is_not_in_the_mean() -> None:
     tables = [[{**own, "prediction": [0.2, 0.8]}], [{**own, "prediction": [0.4, 0.6]}]]
     (made,), _ = _mean_records(tables, [1, 1], "refuse")
     assert made == {"sample_id": "a", "label": 1, "prediction": pytest.approx([0.3, 0.7])}
+
+
+def _prefix(run: Run) -> str | None:
+    found: str | None = run.record["identity"]["protocol"].get("prefix")
+    return found
+
+
+def _fold(store: RunStore, k: int, prefix: str | None, off: float = 1.0) -> Run:
+    rows = _rows([5.0 + off] * N, [5.0] * N, found=[True] * N)
+    return _made(store, "folds", f"m{k}-{off}", rows, prefix=prefix, on=f"fold{k}")
+
+
+def test_joined_folds_keep_the_prefix_of_their_runs(store: RunStore) -> None:
+    joined = join_folds([_fold(store, 0, "p1"), _fold(store, 1, "p1")], store=store)
+    assert _prefix(joined) == "p1"
+    other = join_folds([_fold(store, 0, "p1", 2.0), _fold(store, 1, "p1", 2.0)], store=store)
+    found = compare_runs([other, joined], resamples=100)
+    assert found["pairs"][0]["difference"] == pytest.approx(1.0)
+    assert "protocol.prefix" not in [d["field"] for d in found["differences"]]
+
+
+def test_folds_with_other_prefixes_are_refused(store: RunStore) -> None:
+    with pytest.raises(CombineError, match="different prefix graphs"):
+        join_folds([_fold(store, 0, "p1"), _fold(store, 1, "p2")], store=store)
+    # the prefix of one fold is not known, so that of the result is not either
+    assert _prefix(join_folds([_fold(store, 0, "p1"), _fold(store, 1, None)], store=store)) is None
+
+
+def test_a_prediction_file_has_no_known_prefix(scored: Any, store: RunStore) -> None:
+    """The comparison says so; it does not take the protocol for another one."""
+    file = scored("file", _probs(1), "faces")
+    rows = [
+        {**r, "prediction": [float(v) for v in p], "found": True}
+        for r, p in zip(file.predictions("T"), _probs(2), strict=True)
+    ]
+    data = file.record["identity"]["data"]
+    run = _made(store, "faces", "x", rows, prefix="p1", data=data)
+
+    def prefixes(*runs: Run) -> list[Any]:
+        found = compare_runs(runs, resamples=100)["differences"]
+        return [d["values"] for d in found if d["field"] == "protocol.prefix"]
+
+    assert prefixes(run, file) == [{run.id: ["p1"], file.id: ["unknown"]}]
+    second = scored("second", _probs(3), "faces")
+    assert prefixes(file, second) == [{file.id: ["unknown"], second.id: ["unknown"]}]
+    same = _made(store, "faces", "y", rows, prefix="p1", data=data)
+    assert prefixes(run, same) == []
+    other = _made(store, "faces", "z", rows, prefix="p2", data=data)
+    with pytest.raises(CompareError, match="another copy of the protocol"):
+        compare_runs([run, other])
+    with pytest.raises(CompareError, match="another copy of the protocol"):
+        compare_runs([file, run, other])  # also when the prefix of the first is not known
+    plain = [scored(f"plain{k}", _probs(k)) for k in range(2)]
+    assert prefixes(*plain) == []  # the protocol has no prefix
+
+    assert _prefix(combine_runs([run, same], store=store)) == "p1"
+    mixed = [combine_runs(pair, store=store) for pair in ([run, file], [file, run])]
+    assert mixed[0].id == mixed[1].id and _prefix(mixed[0]) is None
+    # no face in the first image: not scored, whichever of the two has the first id
+    for name in "abcd":
+        rows[0] |= {"prediction": None, "found": False}
+        lost = _made(store, "faces", name, rows, prefix="p1", data=data)
+        mean = combine_runs([lost, file], store=store).predictions("T")
+        assert mean[0]["found"] is False and mean[0]["prediction"] is None
+        assert all(r["found"] for r in mean[1:])
+        others = combine_runs([lost, file], store=store, missing="others")
+        assert [r["found"] for r in others.predictions("T")] == [r["found"] for r in mean]
+        assert others.metrics["datasets"]["T"]["n"] == len(rows) - 1
