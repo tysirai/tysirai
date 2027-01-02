@@ -475,7 +475,9 @@ def _checked(record: dict[str, Any]) -> dict[str, Any]:
 
     made = dict(record)
     for name in ("data", "selected_on"):
-        made[name] = [{"ids": None, **split} for split in record.get(name, [])]
+        if not isinstance(splits := record.get(name, []), list):
+            raise TypeError(name)  # an empty object would say: no training data
+        made[name] = [{"ids": None, **split} for split in splits]
         for split in made[name]:
             split_name(split["split"])
             if not isinstance(split["dataset"], str) or not isinstance(split["ids"], str | None):
