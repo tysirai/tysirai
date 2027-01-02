@@ -9,8 +9,8 @@ authors:
     given-names: Salah Eddine
     orcid: "https://orcid.org/0000-0001-5538-7407"
 license: Apache-2.0
-version: 0.1.9
-date-released: "2026-12-29"
+version: 0.2.0
+date-released: "2027-01-02"
 doi: "10.5281/zenodo.24922611"
 identifiers:
   - type: doi

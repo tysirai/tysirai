@@ -106,7 +106,7 @@ shows how to use a GPU build with uv.
 From 0.1.3 on, the wheel and the source archive of each release (on PyPI and on the [GitHub release](https://github.com/tysirai/tysirai/releases)) carry a signed build provenance attestation: a [Sigstore](https://www.sigstore.dev/) signature that ties the file to the release workflow of `tysirai/tysirai` and to the commit it was built from. To check a file you downloaded:
 
 ```bash
-gh attestation verify tysirai-0.1.9-py3-none-any.whl --repo tysirai/tysirai \
+gh attestation verify tysirai-0.2.0-py3-none-any.whl --repo tysirai/tysirai \
   --signer-workflow tysirai/tysirai/.github/workflows/release.yml
 ```
 
@@ -124,7 +124,7 @@ published board run.
 
    ```bash
    python -m venv venv && . venv/bin/activate
-   pip install "tysirai[vision,data,matlab]==0.1.9"
+   pip install "tysirai[vision,data,matlab]==0.2.0"
    python -c "import torch; print(torch.__version__, torch.cuda.is_available())"
    pip freeze > requirements-lock.txt   # the same packages for the next environment
    ```

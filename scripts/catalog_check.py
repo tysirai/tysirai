@@ -1,6 +1,6 @@
 """Release test of the catalog: the pinned default version must hold the files of the submodule.
 
-    python scripts/catalog_check.py [--catalog catalog] [--repo tysirai/catalog@v13]
+    python scripts/catalog_check.py [--catalog catalog] [--repo tysirai/catalog@v14]
 
 A release ships with the catalog of its `catalog/` submodule, and users read the version that
 `DEFAULT_CATALOG` of `tysirai.catalog.source` pins (the default setting). Before a release, the
