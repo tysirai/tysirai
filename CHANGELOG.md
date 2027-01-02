@@ -32,9 +32,10 @@ requests of this release and reported many of the faults that it corrects.
   can be deleted (#1030).
 - A request body of the HTTP API has to be `application/json`; another type gives 415 (#1201).
 - The extra `data` needs scikit-learn 1.8 (#1056).
-- TysirAI 0.1.9 and older cannot read `tysirai/catalog@v14`. They keep the version of their release by
-  default. With the setting `catalog: tysirai/catalog`, which means the latest version, upgrade
-  TysirAI or pin `tysirai/catalog@v13`.
+- TysirAI 0.1.9 and older cannot read `tysirai/catalog@v14`. 0.1.6 to 0.1.9 keep the catalog of their
+  release by default. If `catalog` is set to `tysirai/catalog`, the latest version, upgrade TysirAI
+  or pin the catalog of your release: `@v10` for 0.1.6, `@v11` for 0.1.7, `@v12` for 0.1.8 and
+  `@v13` for 0.1.9. 0.1.5 and older take the latest version by default: upgrade them.
 
 ### Added
 
