@@ -197,21 +197,58 @@ class Executor(nn.Module):
         return self.run(inputs)["outputs"]
 
     def run(self, inputs: dict[str, Any]) -> dict[str, Any]:
-        """Run the graph; return `{"outputs": public outputs, "values": extra outputs}`."""
+        """Run the graph; return `{"outputs": public outputs, "values": extra outputs}`.
+
+        An input may be left out when all that reads it ends at optional ports (the texts of an
+        image and text model): the nodes before such a port are skipped, and an optional output
+        that its node does not give then is left out of the public outputs. It is an error when
+        another node or an extra output needs it."""
         missing = set(self.graph.document.inputs) - set(inputs)
         unknown = set(inputs) - set(self.graph.document.inputs)
-        if missing or unknown:
+        skipped = self._skipped(missing) if missing else frozenset()
+        if skipped is None or unknown:
             raise ExecutionError(f"inputs: missing {sorted(missing)}, unknown {sorted(unknown)}")
         values: dict[str, Any] = dict(inputs)
         for ref in self.unread:
-            del values[ref]
+            values.pop(ref, None)
         for name in self.order:
-            self.step(name, values)
+            if name not in skipped:
+                self.step(name, values)
             for ref in self.release[name]:
                 values.pop(ref, None)
-        outputs = {public: values[ref] for public, ref in self.graph.document.outputs.items()}
+        outputs = {
+            public: values[ref]
+            for public, ref in self.graph.document.outputs.items()
+            if ref in values or not missing
+        }
+        if absent := [key for key in self.extra_outputs if key not in values]:
+            raise ExecutionError(f"{absent} cannot be given without the inputs {sorted(missing)}")
         extra = {key: values[key] for key in self.extra_outputs}
         return {"outputs": outputs, "values": extra}
+
+    def _skipped(self, missing: set[str]) -> frozenset[str] | None:
+        """The nodes that cannot run without the inputs `missing`, or None when something that is
+        needed depends on them."""
+        if missing & set(self.unread):
+            return None
+        kept = {*self.graph.document.outputs.values(), *self.extra_outputs}
+        absent: set[str] = set(missing)
+        skipped: set[str] = set()
+        for name in self.order:
+            bound = self.graph.nodes[name]
+            lost = {port for port, ref in bound.inputs.items() if ref in absent}
+            if not lost:
+                continue
+            if all(bound.cls.inputs[port].optional for port in lost):
+                if lost == set(bound.inputs):
+                    return None  # nothing is left for this node
+                continue
+            made = {f"{name}:{port}" for port in bound.outputs}
+            if made & kept or name in self.stand_ins:
+                return None
+            skipped.add(name)
+            absent |= made
+        return frozenset(skipped)
 
     def step(self, name: str, values: dict[str, Any]) -> None:
         """Run one node on `values` (input names and `node:port` keys) and add its outputs."""
@@ -220,7 +257,13 @@ class Executor(nn.Module):
             return
         node = self.node(name)
         bound = self.graph.nodes[name]
-        kwargs = {port: values[ref] for port, ref in bound.inputs.items()}
+        for port, ref in bound.inputs.items():
+            if ref not in values and not bound.cls.inputs[port].optional:
+                raise ExecutionError(
+                    f"node {name!r} needs {ref!r} for its input {port!r}, and it has no value: an "
+                    "input of the graph was left out"
+                )
+        kwargs = {port: values[ref] for port, ref in bound.inputs.items() if ref in values}
         if self.devices:  # a transfer at the link; what a node holds wins after a later `.to()`
             device = _held_on(node) or self.devices.get(name)
             if device is not None:
@@ -240,6 +283,8 @@ class Executor(nn.Module):
             raise ExecutionError(f"node {name!r} returned {type(result).__name__}, not a dict")
         for port in node.wanted:
             if port not in result:
+                if bound.outputs[port].optional and len(kwargs) < len(bound.inputs):
+                    continue  # it belongs to an input that was left out
                 raise ExecutionError(f"node {name!r} did not return output {port!r}")
         if self.check_ports:
             _check_values(name, bound.node_type.name, "output", bound.outputs, result)

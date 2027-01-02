@@ -438,3 +438,50 @@ def test_runtime_settings_at_their_defaults_give_no_warning(classifier_doc: dict
     with warnings.catch_warnings():
         warnings.simplefilter("error")
         GraphModel(classifier_doc)
+
+
+@register_node("executortest.Both@1")
+class Both(Node):
+    """Gives each of its two inputs back, also one alone."""
+
+    inputs: ClassVar[dict[str, Port]] = {
+        "a": Tensor("B", "D", optional=True),
+        "b": Tensor("B", "D", optional=True),
+    }
+    outputs: ClassVar[dict[str, Port]] = {
+        "a": Tensor("B", "D", semantic="features", optional=True),
+        "b": Tensor("B", "D", semantic="features", optional=True),
+    }
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return dict(inputs)
+
+
+@register_node("executortest.Needs@1")
+class Needs(Node):
+    inputs: ClassVar[dict[str, Port]] = {"x": Tensor("B", "D")}
+    outputs: ClassVar[dict[str, Port]] = {"y": Tensor("B", "D", semantic="features")}
+
+    def forward(self, **inputs: Any) -> dict[str, Any]:
+        return {"y": inputs["x"]}
+
+
+def test_an_input_may_be_left_out_when_nothing_needs_it() -> None:
+    both = {"type": "executortest.Both@1", "inputs": {"a": "a", "b": "b"}}
+    needs = {"type": "executortest.Needs@1", "inputs": {"x": "both:a"}}
+    found: dict[str, Any] = {
+        "schema": "graph/1", "inputs": {"a": "tensor", "b": "tensor"}, "nodes": {"both": both},
+        "outputs": {"a": "both:a", "b": "both:b"},
+    }  # fmt: skip
+    t = torch.ones(1, 2)
+    assert set(GraphModel(found)(b=t)) == {"b"}
+    chain = {**found, "nodes": {"both": both, "needs": needs}}
+    chain["outputs"] = {"y": "needs:y", "b": "both:b"}
+    assert set(GraphModel(chain)(a=t)) == {"y"}
+    with pytest.raises(ExecutionError, match="'needs' needs 'both:a' for its input 'x'"):
+        GraphModel(chain)(b=t)
+    graph = Graph.build(load_document({**found, "outputs": {"b": "both:b"}}))
+    extra = Executor(graph, extra_outputs=["both:a"])
+    assert set(extra.run({"a": t, "b": t})["values"]) == {"both:a"}
+    with pytest.raises(ExecutionError, match=r"\['both:a'\] cannot be given .* \['a'\]"):
+        extra.run({"b": t})

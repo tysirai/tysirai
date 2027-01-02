@@ -194,7 +194,7 @@ class GraphModel(nn.Module):
         source = self._with_weights() if full else self
         folder = Path(path)
         folder.mkdir(parents=True, exist_ok=True)
-        extra = self._save_node_files(folder)
+        extra = self._save_node_files(folder, full=full)
         (folder / CONFIG_NAME).write_text(source._pinned_json(), encoding="utf-8", newline="\n")
         save_model(source.executor, str(folder / WEIGHTS_NAME))
         meta = {
@@ -281,12 +281,13 @@ class GraphModel(nn.Module):
         for name, value in self.component_weights().items():
             self.component_records[name].weights = value
 
-    def _save_node_files(self, folder: Path) -> list[str]:
+    def _save_node_files(self, folder: Path, *, full: bool = False) -> list[str]:
         """Let each node write its files; return their names, each checked as a load does."""
         names: list[str] = []
         written: set[str] = set()
         for node in self.executor.keys:
-            for name in self.executor.node(node).save_files(folder):
+            made = self.executor.node(node)
+            for name in made.save_all_files(folder) if full else made.save_files(folder):
                 check_node_file(folder, name)
                 place = os.path.realpath(folder / name).casefold()  # also through a link
                 if place in written:
