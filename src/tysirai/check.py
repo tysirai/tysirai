@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from tysirai.doctor import Check, _extra, diagnose
+from tysirai.eval.classes import Given, match_model
 
 __all__ = ["check_evaluation", "check_training"]
 
@@ -367,6 +368,8 @@ def check_evaluation(
     datasets: Sequence[str] | None = None,
     overrides: Mapping[str, Any] | None = None,
     backend: str | None = None,
+    task: str | None = None,
+    classes: Given | None = None,
 ) -> list[Check]:
     """The checks of `tysirai evaluate NAME --protocol PROTOCOL`."""
     from tysirai.api import load
@@ -402,8 +405,10 @@ def check_evaluation(
             "model",
             lambda: (
                 evaluator.load_model(name, trust_code=trust_code, overrides=overrides)
-                if backend is None
-                else load(name, trust_code=trust_code, overrides=overrides, backend=backend)
+                if backend is None and task is None
+                else load(
+                    name, trust_code=trust_code, overrides=overrides, backend=backend, task=task
+                )
             ),
         )
         if model is not None:
@@ -414,9 +419,21 @@ def check_evaluation(
             checks.skip("one batch", "it needs the model, the protocol and the data")
             return checks
 
+        said: list[str] = []
+        matched = checks.make("classes", lambda: [match_model(model, plan, classes, said.append)])
+        if matched is None:
+            checks.skip("training data", "it needs the classes of the model")
+            checks.skip("run", "it needs the classes of the model")
+            checks.skip("one batch", "it needs the classes of the model")
+            return checks
+        (match,) = matched
+        if match is not None:
+            kept = f"the {len(match.order)} classes of {plan.ref} are classes of the model"
+            checks.ok("classes", "; ".join([kept, *said]))
+
         def stored() -> str:
             sources = evaluator.resolve_sources(plan, Registry(), None)
-            identity, _ = evaluator.run_identity(model, plan, sources, limit, trust_code)
+            identity, _ = evaluator.run_identity(model, plan, sources, limit, trust_code, match)
             rid = evaluator.run_id(identity)
             if RunStore().get(rid) is not None:
                 return f"run {rid} is in the store: evaluate gives it without running the model"
@@ -468,7 +485,7 @@ def check_evaluation(
             ) as tmp:
                 evaluator.evaluate(
                     model, plan, device=device, batch_size=batch_size, limit=int(few),
-                    store=RunStore(Path(tmp)), trust_code=trust_code,
+                    store=RunStore(Path(tmp)), trust_code=trust_code, classes=classes,
                 )  # fmt: skip
             return True
 

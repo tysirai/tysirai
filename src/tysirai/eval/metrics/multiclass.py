@@ -53,6 +53,7 @@ __all__ = [
     "multiclass_scores",
     "quadratic_kappa",
     "score_multiclass",
+    "whole_softmax",
 ]
 
 MULTICLASS_METRICS = ("accuracy", "balanced_accuracy", "f1_macro", "auroc", "quadratic_kappa")
@@ -60,6 +61,9 @@ CALIBRATION_METRICS = ("ece", "brier")
 BOOTSTRAP = 2000
 TOLERANCE = 1e-3
 """Largest distance of the sum of the probabilities of a sample from 1."""
+NOT_PROBABILITIES = (
+    "the scores are not probabilities (each in [0, 1], summing to 1): give the softmax"
+)
 
 
 def multiclass_scores(
@@ -158,9 +162,11 @@ def score_multiclass(
 ) -> MulticlassScores:
     """Score one dataset: `predictions[i]` one probability per class (`None` when the model
     gave none), `labels[i]` the class number. Scores that are not probabilities (a value out of
-    [0, 1], or a sum away from 1) are refused, never turned into probabilities: the AUROC of
-    logits is not the AUROC of their softmax. With `clusters`, the cluster number of each sample
-    (the patient), the interval draws whole clusters; one cluster gives no interval."""
+    [0, 1], or a sum above 1) are refused, never turned into probabilities: the AUROC of
+    logits is not the AUROC of their softmax. A sum below 1 is that of a model with classes that
+    the protocol does not have (#1162); `whole_softmax` refuses it for the others. With `clusters`,
+    the cluster number of each sample (the patient), the interval draws whole clusters; one
+    cluster gives no interval."""
     from tysirai.eval.stats import proportion_ci, resampled_ci, row_resamples
 
     total = len(predictions)
@@ -241,8 +247,16 @@ def _check(probs: np.ndarray, labels: np.ndarray) -> tuple[np.ndarray, np.ndarra
     y = raw.astype(np.int64)
     if y.size and (np.min(y) < 0 or np.max(y) >= p.shape[1]):
         raise ValueError(f"labels are class numbers 0 to {p.shape[1] - 1}")
-    if p.size and (np.min(p) < 0 or np.max(p) > 1 or np.max(np.abs(p.sum(axis=1) - 1)) > TOLERANCE):
-        raise ValueError(
-            "the scores are not probabilities (each in [0, 1], summing to 1): give the softmax"
-        )
+    if p.size and (np.min(p) < 0 or np.max(p) > 1 or np.max(p.sum(axis=1)) > 1 + TOLERANCE):
+        raise ValueError(NOT_PROBABILITIES)
     return p, y
+
+
+def whole_softmax(rows: Sequence[Sequence[float] | None]) -> None:
+    """Refuse the answers (`None` and values that are not finite aside) that are no softmax over
+    all the classes of the model: called where the scores come in, before any is left out."""
+    given = np.array([r for r in rows if r is not None and np.isfinite(r).all()], np.float64)
+    if given.size and (
+        np.min(given) < 0 or np.max(given) > 1 or np.max(np.abs(given.sum(axis=1) - 1)) > TOLERANCE
+    ):
+        raise ValueError(NOT_PROBABILITIES)

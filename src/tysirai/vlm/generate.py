@@ -296,6 +296,8 @@ class External3(External2):
     A processor that pads a batch on the other side than `padding_side` is refused: some have a side
     of their own, and the answer would then start after the padding."""
 
+    library = "transformers"
+
     def __init__(
         self,
         source: dict[str, Any],

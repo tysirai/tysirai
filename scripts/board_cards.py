@@ -144,7 +144,7 @@ def main() -> None:
         for protocol, p in zip(protocols, built, strict=True):
             if canonical_hash(protocol.identity()) != p["sha256"]:
                 sys.exit(f"the board was built with another {protocol.ref} than the installed one")
-        for row in board_rows:
+        for row in (r for r in board_rows if not r.get("outside")):  # their cards are not ours
             by_model.setdefault(row["model"], []).append((len(boards), row))
         boards.append((repo, board["spec"]["name"], built, protocols))
     names = " and ".join(b[1] for b in boards)

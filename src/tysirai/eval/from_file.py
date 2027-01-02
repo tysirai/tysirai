@@ -37,6 +37,7 @@ from typing import Any
 from tysirai.catalog.scanner import Registry
 from tysirai.data.loaders import removal, resolve_split
 from tysirai.eval.metrics.card import card_for
+from tysirai.eval.metrics.multiclass import whole_softmax
 from tysirai.eval.protocol import Protocol, _benchmark_problems, load_protocol
 from tysirai.eval.scorers import groups_problem, pooled_scores, score_records
 from tysirai.runs.store import RUN_SCHEMA, Run, RunStore, canonical_hash, run_id, write_json
@@ -260,6 +261,8 @@ def score_file(
             scores[entry.name], line = score_records(
                 protocol, entry, records, cluster=srcs[0].card.cluster
             )
+            if protocol.is_multiclass:  # after the number of classes was checked
+                whole_softmax([r["prediction"] for r in records])
             counts[entry.name] = {"samples": len(ids), "missing": missing}
             say(f"{entry.name}: {line}; {missing} samples without a prediction in the file")
         write_json(
