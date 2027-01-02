@@ -191,6 +191,7 @@ Python: `tysirai.data.audit.audit("org/A@v1")["findings"]`.
 catalogs: [~/my_catalog]          # searched before the core catalog (cards and protocols)
 data_roots: [/data/datasets, ~/datasets]
 publishers: [tysirai, my-lab]     # models of other organizations are refused
+weights: [/shared/weights]        # copies of weights that a graph reads from another repository
 ```
 
 A catalog is a folder of cards (`<name>/card.yaml`, see [Dataset cards](../reference/dataset-cards.md)). A
@@ -207,6 +208,14 @@ uses a local folder instead, for example a clone of
 default hosts (a local store, then Hugging Face); `hosts: []` uses none.
 
 `publishers` limits the organizations that a model may come from by an `hf://` address, or by the name of a model of another library, for a shared server or for the HTTP API and the MCP server, which load models by name for other programs. Without it, any organization is allowed. `TYSIRAI_PUBLISHERS` (names separated by commas) replaces it, so a server can set it without a file. Names are compared without case, as on the Hub. The list does not cover the hosts of `hosts`, which are yours, nor the repositories that a graph names for its weights (pinned to a commit).
+
+`weights` lists folders with copies of files that a graph, a detector or the `init` of a recipe reads from another repository at a commit, for a computer without a network or for a repository that is gone. A file is looked for in the cache, then in these folders in their order, then at its address. It is used only when its SHA-256 is the one in the graph, so a copy cannot change a result; a file with another SHA-256 is left out with a warning. The path in a folder is `<org>/<name>/<path>`, as this command writes it, and only the file name for a file at a plain `https` address:
+
+```bash
+hf download org/name model.safetensors --revision <commit> --local-dir /shared/weights/org/name
+```
+
+`TYSIRAI_WEIGHTS` (folders separated as in `PATH`: `;` on Windows, `:` elsewhere) replaces the setting. TysirAI publishes no such copies: the license of the weights says whether you may keep or share one. VLMs, which `transformers` loads as a whole repository without a SHA-256 for each file, are not covered; use `HF_HOME` and `HF_HUB_OFFLINE` for them.
 
 ```bash
 tysirai catalog status            # the setting, the version in use and the latest version

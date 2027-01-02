@@ -198,13 +198,15 @@ class HubDINOv2(HubEncoder):
             from transformers import Dinov2WithRegistersConfig, Dinov2WithRegistersModel
         except ImportError as exc:  # pragma: no cover - depends on the environment
             raise ImportError("histo.HubDINOv2@1 needs transformers: tysirai[vlm]") from exc
+        import os
         import tempfile
         from pathlib import Path
 
         # a folder that holds only the checked file, so nothing else of the repository is read;
-        # next to the file, so that the link stays on one drive
+        # next to the file, so that the link stays on one drive, unless that is read-only
         source = Path(weights).resolve()  # the Hub cache links the file to a blob
-        with tempfile.TemporaryDirectory(dir=source.parent) as folder:
+        beside = source.parent if os.access(source.parent, os.W_OK) else None
+        with tempfile.TemporaryDirectory(dir=beside) as folder:
             target = Path(folder) / "model.safetensors"
             try:
                 target.hardlink_to(source)

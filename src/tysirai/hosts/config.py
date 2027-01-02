@@ -19,6 +19,11 @@ names separated by commas, replaces it); without it, any organization:
 
     publishers: [tysirai, my-lab]
 
+`weights` lists folders with copies of weights that a graph reads from another repository
+(`TYSIRAI_WEIGHTS`, folders separated as in `PATH`, replaces it; `tysirai.hosts.pinned`):
+
+    weights: [/shared/weights]
+
 `TYSIRAI_HOME` replaces `~/.tysirai`. Without a configuration file, or without `hosts` in it,
 these two hosts are the default (`hosts: []` means none); without a file, there is no extra
 catalog and no data root. The cache of fetched items lives in the user cache folder given by
@@ -85,6 +90,8 @@ class UserConfig(BaseModel):
     """Folders scanned for local copies of datasets by `tysirai data scan`."""
     publishers: list[str] | None = None
     """The organizations that `hf://` addresses may load from; `None` for any."""
+    weights: list[str] = Field(default_factory=list)
+    """Folders with files of other repositories, as `<folder>/<org>/<name>/<path>`."""
 
     @model_validator(mode="after")
     def _unique_names(self) -> UserConfig:
@@ -105,6 +112,14 @@ def cache_dir() -> Path:
     """Folder for fetched items: `TYSIRAI_CACHE`, or the user cache folder of the platform."""
     env = os.environ.get("TYSIRAI_CACHE")
     return Path(env).expanduser() if env else Path(user_cache_dir("tysirai", appauthor=False))
+
+
+def weight_folders() -> list[Path]:
+    """The folders of the user with files of other repositories: `TYSIRAI_WEIGHTS` (separated as
+    in `PATH`), else `weights` of `config.yaml`."""
+    env = os.environ.get("TYSIRAI_WEIGHTS")
+    folders = load_config().weights if env is None else env.split(os.pathsep)
+    return [Path(f.strip()).expanduser() for f in folders if f.strip()]
 
 
 def check_publisher(org: str, address: str) -> None:

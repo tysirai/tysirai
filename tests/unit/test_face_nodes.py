@@ -184,6 +184,7 @@ def test_a_busy_server_is_asked_again(tmp_path: Path, monkeypatch: pytest.Monkey
     import urllib.error
 
     from tysirai.hosts import pinned
+    from tysirai.hosts.base import NotFoundError
 
     monkeypatch.setenv("TYSIRAI_CACHE", str(tmp_path))
     monkeypatch.setattr(pinned.time, "sleep", lambda seconds: None)
@@ -200,8 +201,9 @@ def test_a_busy_server_is_asked_again(tmp_path: Path, monkeypatch: pytest.Monkey
     good = hashlib.sha256(b"right").hexdigest()
     assert pinned.fetch_pinned("a/b", "0" * 40, "f.bin", good).read_bytes() == b"right"
     answers[:] = [404]  # a missing file is not asked again
-    with pytest.raises(urllib.error.HTTPError, match="busy"):
+    with pytest.raises(NotFoundError, match="busy") as caught:
         pinned.fetch_pinned("a/b", "1" * 40, "f.bin", good)
+    assert isinstance(caught.value.__cause__, urllib.error.HTTPError)
     assert answers == []
 
 
