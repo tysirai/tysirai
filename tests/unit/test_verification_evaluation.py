@@ -857,6 +857,9 @@ def test_a_low_far_needs_enough_negatives() -> None:
     # the highest FAR of the list: one accepted negative of 1,000 is still 0.1%
     pos, neg = np.array([0.95, 0.85, 0.1]), np.r_[0.9, 0.8, np.linspace(0, 0.5, 998)]
     assert tar_at_low_far(pos, neg, "tar@far0.1") == pytest.approx(2 / 3)
+    # two tied negatives at 0.9 are one too many; the rule of `tar@far1` accepts both
+    tied = np.r_[0.9, 0.9, np.zeros(998)]
+    assert tar_at_low_far(np.array([0.95, 0.9]), tied, "tar@far0.1") == 0.5
     failed = score_trials([None, 0.95, *neg], [1, 1] + [0] * 1000, metrics=["tar@far0.1"])
     assert failed.get("tar@far0.1") == 0.5  # a failed trial is refused
 
