@@ -513,3 +513,10 @@ def _readme(dataset: Dataset, data: bool) -> str:
             f'data = load_dataset("{card.name}", revision="{card.version}")', "```", "",
         ]  # fmt: skip
     return "\n".join(lines)
+
+
+def page_settings(page: Path) -> dict[str, Any]:
+    """The settings at the top of a `README.md`, as Hugging Face reads them."""
+    from huggingface_hub import metadata_load
+
+    return metadata_load(page) or {}

@@ -9,8 +9,9 @@ from __future__ import annotations
 from collections.abc import Callable
 
 from tysirai.hosts.base import HostError, NotFoundError, Resolved, Store
-from tysirai.hosts.config import HostConfig, UserConfig, load_config
+from tysirai.hosts.config import HostConfig, UserConfig, cache_dir, check_publisher, load_config
 from tysirai.hosts.filesystem import FilesystemHost
+from tysirai.hosts.names import LATEST, Ref, RefError, check_version
 
 Factory = Callable[[HostConfig], Store]
 
@@ -47,6 +48,31 @@ def open_hosts(config: UserConfig | None = None) -> list[Store]:
     """Backends of the configured hosts, in order. Hosts without a backend are skipped."""
     config = config if config is not None else load_config()
     return [open_host(h) for h in config.hosts if h.kind in BACKENDS]
+
+
+def address_host(ref: Ref) -> Store:
+    """The host of an explicit `hf://` address. It has its own cache, apart from the configured
+    hosts."""
+    from tysirai.hosts.huggingface import HuggingFaceHost
+
+    if ref.version is not None and ref.version != LATEST:
+        try:
+            check_version(ref.version)
+        except RefError:
+            raise RefError(
+                f"{ref}: only version tags ('v1', 'v2', ...) of repositories published "
+                "by TysirAI can be loaded, not other revisions"
+            ) from None
+    assert ref.org is not None
+    check_publisher(ref.org, str(ref))
+    return HuggingFaceHost(f"hf://{ref.org}", ref.org, cache=cache_dir() / "addresses" / "hf")
+
+
+def dataset_host(org: str) -> Store:
+    """The published tables of `org`, which are dataset repositories of Hugging Face."""
+    from tysirai.hosts.huggingface import HuggingFaceHost
+
+    return HuggingFaceHost("hf", org, repo_type="dataset", cache=cache_dir() / "datasets")
 
 
 def served(org: str, stores: list[Store]) -> bool:

@@ -2547,15 +2547,12 @@ def _literature_version(name: str) -> tuple[Path, str]:
     """The folder of a published version of the tables, checked against its SHA-256 and kept in
     the cache, and the name of that version."""
     from tysirai.hosts import HostError, IntegrityError
-    from tysirai.hosts.config import cache_dir
-    from tysirai.hosts.huggingface import HuggingFaceHost
     from tysirai.hosts.names import RefError, parse_ref
+    from tysirai.hosts.resolver import dataset_host
 
     with _raised(usage=(RefError,), failed=(HostError, IntegrityError, OSError)):
         ref = parse_ref(name)
-        host = HuggingFaceHost(
-            "hf", ref.repo.partition("/")[0], repo_type="dataset", cache=cache_dir() / "datasets"
-        )
+        host = dataset_host(ref.repo.partition("/")[0])
         found = host.resolve(ref.repo, ref.version)
         return host.fetch(found), f"{found.repo}@{found.version}"
 

@@ -42,9 +42,9 @@ from tysirai.core.model import CONFIG_NAME, META_NAME, WEIGHTS_NAME, GraphModel,
 from tysirai.core.schema import GraphDocument, load_yaml
 from tysirai.hosts import resolver
 from tysirai.hosts.base import FileReader, NotFoundError, Outside, Resolved, Store
-from tysirai.hosts.config import cache_dir, check_publisher
+from tysirai.hosts.config import cache_dir
 from tysirai.hosts.integrity import sha256_file
-from tysirai.hosts.names import COMMIT, LATEST, Ref, RefError, check_version, parse_ref
+from tysirai.hosts.names import COMMIT, Ref, RefError, parse_ref
 from tysirai.hosts.outside import OutsideError, fetch_outside, settings_files, weight_files
 from tysirai.models.cards import (
     BACKENDS,
@@ -502,23 +502,8 @@ def check_model_files(
 def resolve_ref(ref: Ref, hosts: Sequence[Store] | None = None) -> tuple[Store, Resolved]:
     """The store and version of a hosted reference: an explicit `hf://` address has its own
     host, a logical name is looked up in the configured hosts."""
-    store: Store
     if ref.kind == "hf":
-        from tysirai.hosts.huggingface import HuggingFaceHost
-
-        if ref.version is not None and ref.version != LATEST:
-            try:
-                check_version(ref.version)
-            except RefError:
-                raise RefError(
-                    f"{ref}: only version tags ('v1', 'v2', ...) of repositories published "
-                    "by TysirAI can be loaded, not other revisions"
-                ) from None
-        assert ref.org is not None
-        check_publisher(ref.org, str(ref))
-        # Explicit addresses have their own cache, apart from the configured hosts.
-        cache = cache_dir() / "addresses" / "hf"
-        store = HuggingFaceHost(f"hf://{ref.org}", ref.org, cache=cache)
+        store = resolver.address_host(ref)
         return store, store.resolve(ref.repo, ref.version)
     stores = list(hosts) if hosts is not None else resolver.open_hosts()
     return resolver.resolve(ref.repo, ref.version, stores)

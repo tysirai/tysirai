@@ -71,14 +71,13 @@ class _Checks(list[Check]):
 
 def _not_cached(exc: BaseException) -> bool:
     """True when the check failed for a file that only a download would give."""
-    from huggingface_hub.errors import LocalEntryNotFoundError, OfflineModeIsEnabled
-
     from tysirai.hosts.base import NotFoundError
+    from tysirai.hosts.pinned import needs_download
     from tysirai.train.attempts import category
 
     seen: BaseException | None = exc
     while seen is not None:  # transformers and datasets raise their own error from it
-        if isinstance(seen, LocalEntryNotFoundError | OfflineModeIsEnabled | NotFoundError):
+        if isinstance(seen, NotFoundError) or needs_download(seen):
             return True
         if category(seen) == "transient":
             return True

@@ -37,7 +37,15 @@ from tysirai.hosts.config import cache_dir, weight_folders
 from tysirai.hosts.integrity import IntegrityError, check_relative
 from tysirai.hosts.names import redact
 
-__all__ = ["fetch_hub", "fetch_pinned", "fetch_url", "no_downloads", "refuse_offline"]
+__all__ = [
+    "fetch_hub",
+    "fetch_pinned",
+    "fetch_url",
+    "hub_file",
+    "needs_download",
+    "no_downloads",
+    "refuse_offline",
+]
 
 _REPOSITORY = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 _COMMIT = re.compile(r"^[0-9a-f]{40}$")
@@ -77,6 +85,14 @@ def refuse_offline(name: str) -> None:
     """Raise `HostError` inside `no_downloads`: `name` would be downloaded."""
     if _offline:
         raise HostError(f"{name} is not in the cache, and this check downloads nothing")
+
+
+def needs_download(exc: BaseException) -> bool:
+    """Whether a library of Hugging Face raised `exc` because a file is not in its cache and it
+    may not, or cannot, be downloaded."""
+    from huggingface_hub.errors import LocalEntryNotFoundError, OfflineModeIsEnabled
+
+    return isinstance(exc, LocalEntryNotFoundError | OfflineModeIsEnabled)
 
 
 class _HttpsOnly(urllib.request.HTTPRedirectHandler):
@@ -242,3 +258,13 @@ def fetch_hub(repository: str, revision: str, path: str, sha256: str) -> Path:
     if _digest(local) != sha256:
         raise ValueError(f"{name} does not match its SHA-256")
     return local
+
+
+def hub_file(repository: str, revision: str, path: str, *, dataset: bool = False) -> Path:
+    """A file of a Hugging Face repository at a revision, for one without a known SHA-256; use
+    `fetch_hub` where there is one. `dataset`: the repository is a dataset."""
+    from huggingface_hub import hf_hub_download
+
+    if dataset:
+        return Path(hf_hub_download(repository, path, revision=revision, repo_type="dataset"))
+    return Path(hf_hub_download(repository, path, revision=revision))

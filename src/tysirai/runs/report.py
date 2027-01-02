@@ -199,14 +199,10 @@ def load_report(path: str | Path) -> ReportSpec:
 
 
 def _hub_file(published: Published) -> Callable[[str], Path]:
-    from huggingface_hub import hf_hub_download
+    from tysirai.hosts.pinned import hub_file
 
     def fetch(name: str) -> Path:
-        return Path(
-            hf_hub_download(
-                published.dataset, name, repo_type="dataset", revision=published.revision
-            )
-        )
+        return hub_file(published.dataset, published.revision, name, dataset=True)
 
     return fetch
 

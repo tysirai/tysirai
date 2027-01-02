@@ -100,11 +100,11 @@ def from_files(
 
 def _declares_files(path: Path) -> bool:
     """Whether the settings that `datasets` reads in a folder name the files of the splits."""
-    from huggingface_hub import metadata_load
+    from tysirai.data.share import page_settings
 
     settings: dict[str, Any] = {}
     if (page := path / "README.md").is_file():
-        settings |= metadata_load(page) or {}
+        settings |= page_settings(page)
     if (file := path / ".huggingface.yaml").is_file():  # it goes before the page
         settings |= load_yaml(file.read_text(encoding="utf-8"), file.name, strict=False) or {}
     return any({"data_files", "data_dir"} & {*config} for config in settings.get("configs") or [])

@@ -21,7 +21,6 @@ Built on: timm (VOLO, PosEmbedRel, Mlp), torch, OpenCV, safetensors, huggingface
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from typing import Any, ClassVar
 
 import numpy as np
@@ -31,7 +30,7 @@ from torch import nn
 from tysirai.core.node import Node
 from tysirai.core.registry import register_node
 from tysirai.core.types import Port, Tensor
-from tysirai.hosts.pinned import fetch_hub
+from tysirai.hosts.pinned import fetch_hub, hub_file
 
 __all__ = ["MIVOLO_REPOSITORY", "MIVOLO_REVISION", "CrossBottleneckAttn", "MiVOLO", "MiVOLONet"]
 
@@ -212,14 +211,12 @@ class MiVOLO(Node):
     def load(self) -> MiVOLONet:
         """The network with the weights of the repository, built once, on the node's device."""
         if self._loaded is None:
-            from huggingface_hub import hf_hub_download
             from safetensors.torch import load_file
 
-            path: str | Path
             if (self.model_id, self.revision) == (MIVOLO_REPOSITORY, MIVOLO_REVISION):
                 path = fetch_hub(self.model_id, self.revision, "model.safetensors", MIVOLO_SHA256)
             else:
-                path = hf_hub_download(self.model_id, "model.safetensors", revision=self.revision)
+                path = hub_file(self.model_id, self.revision, "model.safetensors")
             weights = load_file(path)
             prefix = "mivolo.model."
             state = {
