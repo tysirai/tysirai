@@ -27,7 +27,7 @@ from __future__ import annotations
 
 import functools
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -129,7 +129,12 @@ def compose(
         if name in components and components[name].provenance is None:
             record.files = components[name].saved_files
         if name in components:
-            record.origin = SimpleNamespace(**{k: getattr(components[name], k) for k in ORIGIN})
+            part = components[name]
+            record.origin = SimpleNamespace(**{k: getattr(part, k) for k in ORIGIN})
+            changed = part.changed_components() if part.components else set()
+            record.origin.component_records = {  # the hashes above are of the weights of now
+                n: replace(r, changed=n in changed) for n, r in part.component_records.items()
+            }
         model.component_records[name] = record
     return model.eval() if components else model  # trained weights: ready to predict
 

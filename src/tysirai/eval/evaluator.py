@@ -58,11 +58,12 @@ from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+from dataclasses import replace as replace_fields
 from datetime import UTC, datetime
 from pathlib import Path
 from statistics import median
 from types import SimpleNamespace
-from typing import Any, overload
+from typing import Any, cast, overload
 
 import numpy as np
 import torch
@@ -77,7 +78,15 @@ from tysirai.catalog.source import in_use as catalog_in_use
 from tysirai.catalog.source import revision as catalog_revision
 from tysirai.core.compose import ORACLE
 from tysirai.core.graph import Graph
-from tysirai.core.model import ORIGIN, SEP, ComponentRecord, GraphModel
+from tysirai.core.model import (
+    META_NAME,
+    ORIGIN,
+    SEP,
+    ComponentRecord,
+    GraphModel,
+    IntegrityError,
+    read_components,
+)
 from tysirai.core.taxonomy import taxonomy_record
 from tysirai.data.arrays import array_meaning, compare_meanings
 from tysirai.data.broken import SOMEWHERE, Place, broken
@@ -742,6 +751,10 @@ class _Part:
     """The record of a saved stack says that its weights were changed."""
     name: str = ""
     """`det`, or `det.inner` for a component inside a component."""
+    covered: bool = False
+    """The card of the stack that it is in names the training data of the whole."""
+    recorded: bool = False
+    """That stack has the record of a training, which also says how its weights changed."""
 
 
 def _parts(model: GraphModel) -> Iterator[_Part]:
@@ -755,15 +768,23 @@ def _parts(model: GraphModel) -> Iterator[_Part]:
         }
         nodes = part.keys or ()
         own = [k for k in nodes if not k.startswith(tuple(inner.values()))]
-        yield _Part(part.label, part.origin, own, part.changed, part.name)
+        yield replace_fields(part, keys=own)
+        card = getattr(part.origin, "card", None)
+        covered = part.covered or (
+            card is not None and isinstance(card.lineage.training_data, list)
+        )
+        recorded = part.recorded or _trained_on(part.origin) is not None
         for n, begin in inner.items():
             keys = [k for k in nodes if k.startswith(begin)]
+            if not keys:  # no output needs it, so nothing of it is in the score
+                continue
             record = part.origin.component_records.setdefault(n, ComponentRecord())
             if record.origin is None:
                 given = part.origin.component_provenance.get(n)
                 record.origin = _read_origin(given, source_of(model, keys) is not None)
             name = f"{part.name}.{n}" if part.name else n
-            inside = _Part(f"component {name}: ", record.origin, keys, record.changed, name)
+            label = f"component {name}: "
+            inside = _Part(label, record.origin, keys, record.changed, name, covered, recorded)
             yield from walk(inside, begin)
 
     if getattr(model, "components", None):
@@ -773,12 +794,14 @@ def _parts(model: GraphModel) -> Iterator[_Part]:
 
 
 def _read_origin(provenance: dict[str, Any] | None, outside: bool) -> SimpleNamespace:
-    """The `origin` of a component of a saved stack, whose card is read from its host. `outside`:
-    it is a model of another library, which has no card."""
+    """The `origin` of a component of a saved stack. Its card, its training record and, when it is
+    a stack too, the record of its own components are read from its host. `outside`: it is a
+    model of another library, which has none of them."""
     from tysirai.api import fetch_build, read_card, resolve_ref
     from tysirai.hosts.base import FileReader, HostError, unread_note
+    from tysirai.hosts.exporters.huggingface import read_training
     from tysirai.hosts.names import parse_ref
-    from tysirai.models.cards import folder_card
+    from tysirai.models.cards import build_prefix, folder_card
 
     found = SimpleNamespace(**dict.fromkeys(ORIGIN))
     found.provenance, found.outside = provenance, {} if outside else None
@@ -796,11 +819,27 @@ def _read_origin(provenance: dict[str, Any] | None, outside: bool) -> SimpleName
         if ref.kind == "file":
             raise ValueError("a published component has no local address")
         store, resolved = resolve_ref(ref)
-        if isinstance(store, FileReader):
-            found.card = read_card(store, resolved)
-        else:
-            found.card = folder_card(fetch_build(store, resolved))
-    except (HostError, OSError, ValueError) as exc:
+        folder = None if isinstance(store, FileReader) else fetch_build(store, resolved)
+
+        def read(rel: str) -> bytes | None:
+            if isinstance(store, FileReader):
+                return store.read_file(resolved, rel) if rel in resolved.files else None
+            path = cast(Path, folder) / rel
+            return path.read_bytes() if path.is_file() else None
+
+        found.card = (
+            read_card(store, resolved) if isinstance(store, FileReader)
+            else folder_card(cast(Path, folder))
+        )  # fmt: skip
+
+        if (record := read(TRAINING_RECORD)) is not None:  # as `tysirai.load` reads it
+            of = (resolved.repo, resolved.version)
+            found.training_record = read_training(record, of, own=True)
+        if (meta := read(build_prefix(found.card) + META_NAME)) is not None:
+            saved = json.loads(meta)
+            inner = read_components(saved.get("components", {}) if isinstance(saved, dict) else 0)
+            found.components, found.component_provenance, found.component_records = inner
+    except (HostError, OSError, ValueError, IntegrityError) as exc:
         found.training_record = unread_note(exc)
     return found
 
@@ -1011,17 +1050,14 @@ def _leak_check(
     card of the stack names its training data."""
     compared = compared or _compared(srcs)
     chosen, reasons = [], []
-    top, *components = _parts(model)
-    card = getattr(model, "card", None)
-    whole = card is not None and isinstance(card.lineage.training_data, list)
-    trained = components and _trained_on(model) is None  # with a record, that says how
-    changed = model.changed_components() if trained else set()
-    for part in (top, *components):
+    parts = list(_parts(model))
+    changed = model.changed_components() if len(parts) > 1 else set()
+    for part in parts:
         selected, unknown = _part_reasons(model, part, srcs, names, compared)
-        if trained and (part.changed or part.name in changed):
+        if not part.recorded and (part.changed or part.name in changed):
             unknown.append("its weights were changed in the stack; that training is not recorded")
         chosen += [f"{part.label}{reason}" for reason in selected]
-        if part is top or not whole:
+        if not part.covered:
             reasons += [f"{part.label}{reason}" for reason in unknown]
     if chosen:
         return {"status": "selected", "reasons": chosen + reasons}
@@ -1103,7 +1139,8 @@ def _part_reasons(
     elif card is None and local is None:
         # a stack says nothing of itself when all its weights are in its components
         own = not getattr(model, "components", None) or any(
-            True for key in part.keys or () for _ in stack.executor.node(key).parameters()
+            node.state_dict() or getattr(node, "fetches", False)  # from a repository, by itself
+            for node in map(stack.executor.node, part.keys or ())
         )
         if own and "unread" not in record:
             reasons.append("the model has no card")

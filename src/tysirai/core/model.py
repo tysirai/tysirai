@@ -99,6 +99,27 @@ class ComponentRecord:
     Set by `compose`, else by the first evaluation; not written."""
 
 
+def read_components(
+    entries: Any,
+) -> tuple[dict[str, str], dict[str, dict[str, Any]], dict[str, ComponentRecord]]:
+    """`components`, `component_provenance` and `component_records` of a model, from the
+    `components` of its `tysirai.json`."""
+    if not isinstance(entries, dict) or not all(
+        isinstance(e, dict)
+        and isinstance(e.get("model"), str)
+        and isinstance(e.get("slot", ""), str)
+        and all(isinstance(e.get(k, {}), dict) for k in ("provenance", "files"))
+        for e in entries.values()
+    ):
+        raise IntegrityError(f"{META_NAME}: 'components' is not a record of components")
+    records = {
+        n: ComponentRecord(e.get("slot"), e.get("files", {}), changed=bool(e.get("changed")))
+        for n, e in entries.items()
+    }
+    given = {n: e["provenance"] for n, e in entries.items() if "provenance" in e}
+    return {n: e["model"] for n, e in entries.items()}, given, records
+
+
 class GraphModel(nn.Module):
     """A graph and its weights, runnable as a `torch.nn.Module`.
 
@@ -277,26 +298,12 @@ class GraphModel(nn.Module):
     def _read_components(self, entries: Any) -> None:
         """Fill the record of the components from `tysirai.json`. The oracles are not restored:
         an evaluation refuses a saved graph that asks for the ground truth."""
-        if not isinstance(entries, dict) or not all(
-            isinstance(e, dict)
-            and isinstance(e.get("model"), str)
-            and isinstance(e.get("slot", ""), str)
-            and all(isinstance(e.get(k, {}), dict) for k in ("provenance", "files"))
-            for e in entries.values()
-        ):
-            raise IntegrityError(f"{META_NAME}: 'components' is not a record of components")
+        found = read_components(entries)
         nodes = self.document.nodes
         for name in entries:
             if name not in nodes and not any(n.startswith(f"{name}{SEP}") for n in nodes):
                 raise IntegrityError(f"{META_NAME}: the graph has no nodes of component {name!r}")
-        self.components = {n: e["model"] for n, e in entries.items()}
-        self.component_provenance = {
-            n: e["provenance"] for n, e in entries.items() if "provenance" in e
-        }
-        self.component_records = {
-            n: ComponentRecord(e.get("slot"), e.get("files", {}), changed=bool(e.get("changed")))
-            for n, e in entries.items()
-        }
+        self.components, self.component_provenance, self.component_records = found
         for name, value in self.component_weights().items():
             self.component_records[name].weights = value
 
