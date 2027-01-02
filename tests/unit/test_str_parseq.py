@@ -72,6 +72,21 @@ def test_decoding_modes_give_logits_per_step(decode_ar: bool, refine_iters: int)
     assert 1 <= logits.shape[1] <= 7
 
 
+def test_an_export_has_every_step_and_the_same_logits() -> None:
+    """PyTorch cannot export a stop that depends on the data, so an export decodes to the end."""
+    model = tiny(refine_iters=0)  # a refinement gives every step
+    with torch.no_grad():
+        model.parseq.head.bias[0] += 20.0  # the end: the two images stop before the last step
+    images = torch.rand(2, 3, 32, 128)
+    with torch.no_grad():
+        stopped = model(images=images)["logits"]
+        exported = torch.export.export(model, (), {"images": images}).module()
+        every = exported(images=images)["logits"]
+    steps = stopped.shape[1]
+    assert steps < every.shape[1] == 7
+    assert torch.allclose(every[:, :steps], stopped, atol=1e-5)
+
+
 def test_invalid_arguments() -> None:
     with pytest.raises(ValueError, match="refine_iters"):
         PARSeqModel(refine_iters=-1)

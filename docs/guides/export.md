@@ -69,7 +69,7 @@ Exported on CPU from the published models. "Same outputs" is the check of Sectio
 | `tysirai/CRNN-STR@v1` | `processing:pixels` to `permute_2:out` (CNN, BiLSTM) | same outputs (1.6e-3) | same outputs (1.0e-3) |
 | `tysirai/VGG-CTC-STR@v1` | `processing:pixels` to `prediction:out` (CNN, CTC head) | same outputs (2.3e-2) | same outputs (3.1e-2) |
 | `tysirai/TPS-ResNet-BiLSTM-Attn-STR@v1` | `processing:pixels` to `prediction:logits` (TPS, ResNet, BiLSTM, attention decoder) | same outputs (6.9e-4) | same outputs (5.9e-4) |
-| `tysirai/PARSeq-STR@v1` | | fails to trace: the decoder stops when every sequence has ended, a test on the values | |
+| `tysirai/PARSeq-STR@v1` | `processing:pixels` to `model:logits` (ViT, decoder with every step, one refinement) | same outputs (2.3e-5) | not tried |
 | `tysirai/MiVOLO-v2-Age@v1`, `tysirai/RetinaFace-MobileNet0.25-FaceDet@v1` | | nothing to export: no node has torch weights | |
 
 The text decoders stay in Python, so the differences of the logits do not change the text on these samples; a sample whose two best characters are nearly tied can still read differently. Section 6 measures it on a whole test set.

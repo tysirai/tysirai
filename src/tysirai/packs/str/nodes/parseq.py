@@ -213,8 +213,12 @@ class PARSeqDecoding(nn.Module):
                     tgt_in[:, j] = p_i[:, 0].argmax(-1)
                     # the original stops when every image has an end; the earlier steps do
                     # not depend on the later ones, and the refinement masks the tokens from
-                    # the end on, so this changes no output
-                    if (tgt_in == self.eos_id).any(dim=-1).all():
+                    # the end on, so this changes no output. An export has every step, since it
+                    # cannot follow a stop that depends on the data; `torch.compile` is slower so
+                    if (
+                        not torch.compiler.is_compiling()
+                        and (tgt_in == self.eos_id).any(dim=-1).all()
+                    ):
                         break
             logits = torch.cat(steps, dim=1)
         else:

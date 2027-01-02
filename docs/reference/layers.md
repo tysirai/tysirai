@@ -159,7 +159,7 @@ The weights of `lstm` and `gru` (`params`) are, for each layer and direction: th
 
 ## 6. What it does not have
 
-1. A network whose steps depend on the image, such as the decoder of PARSeq, is refused by PyTorch. The command gives the reason.
+1. A network whose steps depend on the image, such as the decoders of MAERec, DAN and CLIP4STR, is refused. The command gives the reason.
 2. A model that runs outside PyTorch, and a node that prepares its images itself inside the network (`age.ImageClassifier@1`, `age.MiVOLO@1`), are refused.
 3. A weight of another repository that is changed at loading in a way that the node does not describe is refused with its name.
 4. The VLMs, and a translation to another framework.
