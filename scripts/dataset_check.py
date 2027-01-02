@@ -114,6 +114,12 @@ def _image(data: bytes) -> np.ndarray:
     return np.asarray(ImageOps.exif_transpose(Image.open(io.BytesIO(data))))
 
 
+def _mask(data: bytes) -> str:
+    """A mask as one value that can be compared: its size, its type and its pixels."""
+    pixels = _image(data)
+    return f"{pixels.shape} {pixels.dtype} {hashlib.sha256(pixels.tobytes()).hexdigest()}"
+
+
 def _files(archive: Path) -> Iterator[tuple[str, IO[bytes]]]:
     """The files of a tar archive in its order."""
     with tarfile.open(archive) as tar:
@@ -421,6 +427,22 @@ def _nih(folder: Path) -> Original:
     return Original({"train_val": split("train_val_list.txt"), "test": split("test_list.txt")})
 
 
+def _isic(images: str, masks: str) -> Callable[[Path], Original]:
+    """The test images in one archive, and `<image name>_segmentation.png` in the other."""
+
+    def read(folder: Path) -> Original:
+        photos, truth = ZipFile(folder / images), ZipFile(folder / masks)
+        mask_of = {Path(n).name.lower(): n for n in truth.namelist()}
+        ids = [n for n in photos.namelist() if n.endswith(".jpg")]
+        names = [mask_of.get(f"{Path(n).stem.lower()}_segmentation.png") for n in ids]
+        labels = [_mask(truth.read(name)) if name else None for name in names]
+        return Original(
+            {"test": Split({"mask": labels}, lambda i: {"image": _image(photos.read(ids[i]))}, ids)}
+        )
+
+    return read
+
+
 def _utkface(folder: Path) -> Original:
     """The labels are in the name: `[age]_[gender]_[race]_[date&time].jpg`. A name without
     one of the fields has the age only."""
@@ -495,6 +517,22 @@ NCT = (
         "md5:2fd1651b4f94ebd818ebf90ad2b6ce06",
     ),
 )
+ISIC_AT = "https://isic-archive.s3.amazonaws.com/challenges"
+ISIC = {
+    "ISIC-2016": (
+        ("2016/ISBI2016_ISIC_Part1_Test_Data.zip", 242932767),
+        ("2016/ISBI2016_ISIC_Part1_Test_GroundTruth.zip", 2376407),
+    ),
+    "ISIC-2017": (
+        ("2017/ISIC-2017_Test_v2_Data.zip", 5826753548),
+        ("2017/ISIC-2017_Test_v2_Part1_GroundTruth.zip", 19120388),
+    ),
+    "ISIC-2018-Task1-2": (
+        ("2018/ISIC2018_Task1-2_Test_Input.zip", 2370457338),
+        ("2018/ISIC2018_Task1_Test_GroundTruth.zip", 9680101),
+    ),
+}
+
 # by the version, since another one can have other splits; with `#name` that of an alternative
 READERS = {
     "tysirai/CIFAR-10@v1": Reader(
@@ -609,6 +647,15 @@ READERS = {
         _appa_real,
         one_moment="image_face is cut from the same photo by the authors.",
     ),
+    **{
+        f"tysirai/{name}@v1": Reader(
+            tuple(File(Path(at).name, f"{ISIC_AT}/{at}", size=size) for at, size in files),
+            _isic(*(Path(at).name for at, _ in files)),
+            "The official page gives no checksum: the sizes are those of its server. "
+            "The copy has the test split only.",
+        )
+        for name, files in ISIC.items()
+    },
 }
 
 
@@ -753,6 +800,8 @@ def compare(
                 ]
                 problems[layer].append(f"{split}: the loader has the classes {other or given}")
             mine, truth = ours[layer][:], theirs.labels[layer]
+            if card.layers[layer].type == "seg.mask":  # the loader gives the path of a file
+                mine = [None if _absent(m) else _mask(Path(m).read_bytes()) for m in mine]
             both = [(i, j) for i, j in pairs if not (_absent(mine[i]) and _absent(truth[j]))]
             wrong = [i for i, j in both
                      if _absent(mine[i]) or _absent(truth[j]) or mine[i] != truth[j]]  # fmt: skip
@@ -836,7 +885,10 @@ def page(card: DatasetCard, loaded: Mapping[str, Any], seed: int) -> str:
     for split, i in (places[k] for k in sorted(picked.tolist())):
         row, shown = loaded[split][i], []
         for name, value in row.items():
+            if name in card.layers and card.layers[name].type == "seg.mask" and value:
+                value = Image.open(value)
             if isinstance(value, Image.Image):
+                value.thumbnail((768, 768))  # the page shows 192 pixels, a photo can have 6,000
                 buffer = io.BytesIO()
                 value.save(buffer, "PNG")
                 data = base64.b64encode(buffer.getvalue()).decode()

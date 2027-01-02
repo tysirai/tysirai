@@ -486,6 +486,34 @@ def test_the_classes_of_nct_crc_are_numbers_in_v1_and_names_in_v2(tmp_path: Path
         }
 
 
+def test_the_masks_of_isic_are_compared_by_their_pixels(tmp_path: Path) -> None:
+    photo, mask, other = PIXELS[0], PIXELS[1, :, :, 0], PIXELS[2, :, :, 0]
+    with ZipFile(tmp_path / "ISBI2016_ISIC_Part1_Test_Data.zip", "w") as archive:
+        for name in ("A_1", "A_2"):  # not a real JPEG: its pixels would change
+            archive.writestr(f"images/{name}.jpg", _png(photo))
+        archive.writestr("images/A_1_superpixels.png", b"")
+    with ZipFile(tmp_path / "ISBI2016_ISIC_Part1_Test_GroundTruth.zip", "w") as archive:
+        archive.writestr("masks/A_1_Segmentation.png", _png(mask))
+        archive.writestr("masks/A_2_Segmentation.png", _png(mask))
+    reader = script.READERS["tysirai/ISIC-2016@v1"]
+    made = reader.read(tmp_path).splits["test"]
+    assert made.ids == ["images/A_1.jpg", "images/A_2.jpg"]
+    assert np.array_equal(made.content(1)["image"], photo)
+
+    (tmp_path / "1.png").write_bytes(_png(mask))
+    (tmp_path / "2.png").write_bytes(_png(other))
+    card = DatasetCard.load(SCRIPT.parents[1] / "catalog" / "datasets" / "ISIC-2016")
+    rows = {"sample_id": made.ids, "image": [Image.fromarray(photo)] * 2}
+    for second, differ in (("1.png", 0), ("2.png", 1)):
+        paths = [str(tmp_path / "1.png"), str(tmp_path / second)]
+        loaded = {"test": datasets.Dataset.from_dict(rows | {"mask": paths})}
+        steps, _ = script.compare(card, "release", script.Reader((), reader.read), tmp_path, loaded)
+        assert steps["labels"]["mask"]["compared"] == 2
+        assert steps["labels"]["mask"]["differ"] == differ
+        page = script.page(card, loaded, 0)
+        assert page.count("<img") == 4 and str(tmp_path) not in page
+
+
 def test_the_patches_of_patchcamelyon(tmp_path: Path) -> None:
     h5py = pytest.importorskip("h5py")
     for k, name in enumerate(("train", "valid", "test")):
@@ -542,7 +570,9 @@ def test_a_photo_and_its_crop_need_no_common_moment(tmp_path: Path) -> None:
     data = datasets.Dataset.from_dict(
         {"sample_id": ["a"], "image": ["one"], "crop": ["other"], "label": [0]}
     )
-    layers = {"label": SimpleNamespace(scheme="red, blue", values=None, coverage=1.0)}
+    layers = {
+        "label": SimpleNamespace(type="cls.label", scheme="red, blue", values=None, coverage=1.0)
+    }
     spec = SimpleNamespace(without=[], splits=["test"])
     card = SimpleNamespace(
         samples=SimpleNamespace(media={"image": "image", "crop": "image"}), layers=layers,
